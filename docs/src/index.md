@@ -24,8 +24,8 @@ M8 added the layout and the conservation. The ghost width `G` is a
 or [`edgecentered`](@ref) — so a [`GhostSchedule`](@ref) belongs to a
 *layout* rather than to a forest. A flux fixup within each right-hand
 side then makes a finite-volume scheme conservative across coarse-fine
-faces, which under one global `dt` needs nothing else; on the `m22`
-branch it is [`unify!`](@ref) on the flux set with a
+faces, which under one global `dt` needs nothing else; on closed blocks
+it is [`unify!`](@ref) on the flux set with a
 [`UnifySchedule`](@ref).
 
 M10 added reflecting boundaries: a face declared `reflecting` on the
@@ -103,14 +103,14 @@ through the application's atlas, physical ones ([`locate`](@ref),
 [`ElementPolynomial`](@ref)). M20, implemented in TreeAMR and awaiting
 TreeWave's use, fills a finite-difference set's ghosts across a glue by
 interpolation through the atlas, for the kinked maps of a cubed sphere
-(`glue = :interpolate` on a [`FieldSet`](@ref)). M22, closed blocks, is
-being built on the branch `m22`, which this documentation describes:
-step 2, the closed layout on uniform meshes with periodic and outer
-faces, step 3, coarse-fine faces on meshes refined once, step 4,
-reflecting and outflow faces, step 6, regridding, step 7, rotating
-seams, step 8, glues, and step 9's finish are implemented there; what a
-downstream changes for it is in [Moving to closed blocks](migration.md).
-Next is visualization export (M9b).
+(`glue = :interpolate` on a [`FieldSet`](@ref)). M22, closed blocks,
+which this documentation describes, came with 0.3.0; what a downstream
+changes for it is in [Moving to closed blocks](migration.md). M21, done
+and released in 0.3.1, gives a forest of patches the symmetries a brick
+has — mirror planes as faces of each patch they cut, and quarter and
+half turns as glue entries — so that a ball of patches can be computed
+in a half, a quarter or an eighth of it (see [Forests of
+patches](@ref)). Next is visualization export (M9b).
 
 This page is a guide to the package. The docstrings are in the API
 reference, one page per layer — [Tree and geometry](api/tree.md),
@@ -183,7 +183,7 @@ and the stencil for dimension `d` depends on the centering in *that*
 dimension alone.
 
 A vertex-like dimension stores one plane more, and its blocks are
-**closed** (M22, on the `m22` branch): a block owns both of its face
+**closed** (M22, since 0.3.0): a block owns both of its face
 planes, `N + 1` points, so a point on a block face is held by every block
 that touches it, and the state vector holds every copy, `∏(N + c_d)`
 values per block per variable. One copy, on the block lying lowest along
@@ -546,11 +546,31 @@ The meshes are uniform across a glued face: [`balance!`](@ref) keeps
 the leaves on either side of one at the same level. A ghost region
 beyond two glued faces at once, at a patch corner where three or more
 patches meet, is refused by the schedule for cell- and vertex-centered
-sets; element sets are filled on faces only and never reach one, so a
+sets, unless both orders of crossing the two faces agree, as at a
+turn's axis; element sets are filled on faces only and never reach one, so a
 cubed sphere runs them. Point location, and so [`interpolate`](@ref),
 refuses a forest of patches, since a logical position names a point in
 each patch. See "A multi-patch forest" under "Domain and boundaries"
 and "Glued faces" under "Ghost filling" in the design document.
+
+A forest of patches has the symmetries a brick has (M21), so that a
+ball of patches is computed in a half, a quarter or an eighth of it. A
+**mirror plane** is a face of each patch it cuts: a patch gives its own
+faces kinds, `mirror = ((k_lo, k_hi), …)`, the mirror label of each
+reflecting face — the axis its plane is normal to — and 0 elsewhere,
+and `outflow = ((lo, hi), …)`. A field set's `parity` is then declared
+per label, so a plane that is a different logical face on each patch
+reflects each variable as the plane's own axis says. A **turn** about an
+axis is a glue entry with `turn = r`, the quarter turns that carry a
+point beyond the face to its image, and the forest names the turn's
+plane by mirror labels, `rotating = (k1, k2)` for a quarter turn or
+`halfturn = (k1, k2)` for a half turn. Every set copies across a turned
+entry, mixing vector components by its `rotation` or `halfturn` map as
+at a brick's seam. Across the kinked glues of a cubed sphere, a set
+with `glue = :interpolate` folds a ghost that lands past a symmetry
+plane back into the reduced domain, and [`interpolate!`](@ref) folds a
+point the same way. The reduced balls themselves are TreeMultiPatch's.
+See "Symmetries on patches" in the design document.
 
 ## Conservation at coarse-fine faces
 
@@ -570,7 +590,7 @@ unify!(flux, s)                                       # the fixup
 map_blocks!(divergence_kernel!, state, ...)
 ```
 
-On closed blocks (M22, the `m22` branch) the fixup is stage 0 of a fill
+On closed blocks (M22) the fixup is stage 0 of a fill
 on the flux set: every block owns both of its face planes, so a face
 value at a coarse-fine face has a coarse copy and fine ones, and the
 coarse copy takes the restriction of the fine — injection along the

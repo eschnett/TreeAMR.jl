@@ -35,9 +35,11 @@ acceptance; M20's ghosts interpolated across a glue, for finite
 differences on a cubed sphere, are implemented, pending TreeWave's
 use; M22's closed blocks, in which a vertex-like dimension owns both
 face planes of a block and the fill makes every copy of a shared point
-one number, are implemented on the branch `m22`, which the 0.3 release
-will bring with the changes a downstream makes for it (the [migration
-note](docs/src/migration.md)). M7 is measured on a
+one number, came with 0.3.0 and the changes a downstream makes for it
+(the [migration note](docs/src/migration.md)); and M21's symmetries on
+patches — mirror planes and quarter and half turns on a forest of
+patches, so that a ball of patches is computed in a half, a quarter or
+an eighth of it — are done and came with 0.3.1. M7 is measured on a
 cluster: weak scaling to four nodes, the distributed run on CUDA GPUs
 with and without a CUDA-aware MPI, and checkpoints. A first checkpoint,
 one shared file written through MPI-IO, lost data between nodes on the
