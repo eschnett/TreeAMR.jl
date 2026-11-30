@@ -1017,7 +1017,10 @@ function check_glue_kept(forest::Forest{D}, newleaves::Vector{MortonKey{D}},
             "patches' glued faces"))
     end
     for k in forest.leaves
-        faces = glued_faces(conn, k)
+        # A turned face (M21) regrids freely: kinked faces only.
+        p = patch(forest, k)
+        faces = filter(((e, s),) -> conn.glue[glue_slot(p, e, s, D)].turn == 0,
+                       glued_faces(conn, k))
         isempty(faces) && continue
         insorted(k, newleaves) && continue
         e, s = first(faces)

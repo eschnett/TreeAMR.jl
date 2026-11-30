@@ -5647,7 +5647,38 @@ M12 was decided with Erik, after M7 and before M9b.
     strip and of the full plane through a turned glue; element sets
     across a turned glue, faces-only, within 1e-12 of the full plane;
     simulated ranks bit for bit (`glue_exchange_tests.jl`,
-    `interpolate_exchange_tests.jl`, 745); `gpu_tests.jl`, 1,898.
+    `interpolate_exchange_tests.jl`, 745); `gpu_tests.jl`, 1,898. The full
+    suite at eight threads, all five groups and both MPI jobs, and the
+    docs build passed on this step.
+  - *Step 5, TreeMultiPatch (2026-11-30).* The branch of #50's step 5
+    (`eschnett-claude/m21-symmetric-layouts`, on TreeAMR 0.2.12) merged
+    onto TreeMultiPatch's 0.3 `main` with nothing changed but `[sources]`:
+    its layouts already used the keyword shapes redone here (a patch's
+    `mirror`, a glue entry's `turn`, `rotating = (1, 2)` by labels), and
+    every cut is still a low face, which closed blocks no longer ask for.
+    Its suite, 112,240 assertions, passes against this checkout, the
+    reduced seven-patch ball's interpolated ghosts within 1e-12 of the
+    full ball's under all seven symmetries. Positions agree to rounding,
+    not bit for bit: a reduced patch's box starts at 0, as every
+    TreeMultiPatch layout's does, so its cut is not at the full patch's
+    zero.
+  - *Step 6, TreeWave (2026-11-30).* TreeWave's step-6 branch, on hold
+    since 2026-11-25 for the refined comparison, merged onto its 0.3 port.
+    Uniform, the seven reductions agree with their full balls to rounding
+    over `t = 2`, as on half-open blocks; refined about the origin at
+    `roots = (4, 2)`, `refine = 1/2`, now to 2.2e-14 – 3.1e-14 of the scale
+    (2.5e-5 – 8.4e-5 on half-open blocks); the reduced energies fall at
+    every sample to `t = 40`. Two findings came back. The refined quarter
+    turn stopped in stage A's build: its targets were every block on a
+    glued face, turned faces included, and a point on the turned seams
+    alone beside a coarser block along the axis was taken for a point on
+    a kinked glue; stage A's targets, its mask and `regrid!`'s check of
+    kept leaves now read kinked faces only, and `symmetry_tests.jl` has
+    the strip extruded in 3D, refined at the axis, against the full
+    strip. And the tie rule between two shells stopped mattering: on
+    closed blocks stage A makes their copies of the shared face one
+    number, so under either rule the full ball commutes with the quarter
+    turn to 9e-16 (3e-2 under `:mirror` before).
 
 ### M22 — Closed blocks
 

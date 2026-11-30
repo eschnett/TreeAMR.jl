@@ -543,17 +543,21 @@ Each step has the test that says it is done:
    derivatives at points beyond the planes, with an atlas that folds and
    one that does not; simulated ranks agree with serial bit for bit; and
    a device with the CPU.
-5. **TreeMultiPatch's symmetric layouts**, rebuilt on its 0.3 `main`
+5. **TreeMultiPatch's symmetric layouts** — done, on TreeMultiPatch's
+   local branch `eschnett-claude/m21-closed-blocks` against this checkout
+   (record under M21 in [HISTORY.md](HISTORY.md#m21--symmetries-on-patches));
+   rebuilt on its 0.3 `main`
    from its branch `eschnett-claude/m21-symmetric-layouts`: both balls
    under the bitant, quadrant and octant mirrors and under the 90° and
    180° turns about `z`, alone and with the `z` mirror, with even root
-   counts across the cuts, the cuts at logical zero. *Done when* each
+   counts across the cuts. *Done when* each
    layout's forest builds and passes its check, its atlas folds every
    point of the full ball, its `√g` integrates to its share of the
    volume, `chart_aligned` declares the new pairs, and on the
    seven-patch ball TreeAMR's interpolated ghosts equal the full ball's
    to rounding.
-6. **TreeWave on the symmetric balls**: the sum of a plane wave's images
+6. **TreeWave on the symmetric balls** — done, on TreeWave's local branch
+   `eschnett-claude/m21-closed-blocks`: the sum of a plane wave's images
    under the symmetry, an exact solution with that symmetry. *Done
    when* each reduced ball's run is the full ball's, restricted, to
    rounding, at `N = 8` over `t = 2`, refined about the origin; and the

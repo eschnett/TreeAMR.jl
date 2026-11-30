@@ -1064,7 +1064,11 @@ function glue_means(forest::Forest{D}, G::NTuple{D,Int}, c::NTuple{D,Int},
     for b in eachindex(owned)
         j = offset + b
         k = forest.leaves[j]
-        faces = filter(((e, s),) -> c[e] == 1, glued_faces(conn, k))
+        # The kinked faces only (M21): a point on turned faces alone is no
+        # target of stage A, its copies one number by stage 0.
+        p = patch(forest, k)
+        faces = filter(((e, s),) -> c[e] == 1 && conn.glue[glue_slot(p, e, s, D)].turn == 0,
+                       glued_faces(conn, k))
         isempty(faces) && continue
         bits = primary_bits(forest, j, c; acrossglue=false)
         for cls in closed_pieces(c)
@@ -1215,7 +1219,9 @@ function glue_lowest_bits(forest::Forest{D}, j::Int, c::NTuple{D,Int}, G::NTuple
     conn = forest.conn::Patches{D}
     k = forest.leaves[j]
     N = forest.N
-    faces = filter(((e, s),) -> c[e] == 1, glued_faces(conn, k))
+    p = patch(forest, k)
+    faces = filter(((e, s),) -> c[e] == 1 && conn.glue[glue_slot(p, e, s, D)].turn == 0,
+                   glued_faces(conn, k))
     isempty(faces) && return bits
     for cls in closed_pieces(c)
         (bits >> piece_index(cls)) & 0x1 == 0x1 || continue

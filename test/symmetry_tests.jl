@@ -693,3 +693,38 @@ end
     @test worst < 1e-12
     @test n > 0
 end
+
+@testset "A refinement at a turn's axis, away from the kinked glues, is the full layout's: D=$D" for
+        D in (2, 3)
+    # A turned seam regrids freely (Erik's decision), and stage A takes the
+    # kinked faces only: a refined region about the half turn's axis in the
+    # strip's centre, its coarse-fine faces on the turned seam — in 3D also
+    # across the axis itself, along `z`, where the point beside a coarser
+    # block is on turned faces only — must neither be refused nor be taken
+    # for a point on a kinked glue, and its values must be the full strip's
+    # refined alike, to rounding. TreeWave's quarter-turned ball refined
+    # about the origin found the stage A part.
+    function refined(kind)
+        forest = strip_forest(kind; n=2, D=D)
+        marked = filter(forest.leaves) do k
+            patch(forest, k) == 1 || return false
+            ext = block_extent(forest, k)
+            near(d) = d == 3 ? ext[d][1] >= 0.5 :
+                      ext[d][1] <= 0 <= ext[d][2] || (kind === :half && d == 2 && ext[d][1] == 0)
+            return all(near, 1:D)
+        end
+        refine!(forest, marked)
+        balance!(forest)
+        return forest
+    end
+    reduced, full = refined(:half), refined(:full)
+    @test any(k -> level(k) == 1, reduced.leaves)
+    for C in (vertexcentered(D), cellcentered(D))
+        fsr, _ = strip_set(reduced, :half, C)
+        fsf, _ = strip_set(full, :half, C; full=true)
+        @test !any(isnan, fsr.work)
+        worst, n = strip_difference(fsr, fsf)
+        @test worst < 1e-12
+        @test n > 0
+    end
+end

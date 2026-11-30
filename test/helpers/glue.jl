@@ -134,6 +134,14 @@ end
 const STRIP = KinkedStrip(0.8, 0.4, 0.3)
 # The strip in another number type, for a hook that runs on a device.
 strip_in(::Type{T}) where {T} = KinkedStrip{T}(STRIP.a, STRIP.b, STRIP.c)
+# The strip extruded along `z` (a 3D layout for a refinement beside the
+# turn's axis along a third dimension): the 2D maps, and `z = ξ₃`.
+TreeAMR.chart_map(t::KinkedStrip, ξ::NTuple{3}, p) =
+    (TreeAMR.chart_map(t, (ξ[1], ξ[2]), p)..., ξ[3])
+function TreeAMR.chart_locate(t::KinkedStrip, x::NTuple{3})
+    ξ, p = TreeAMR.chart_locate(t, (x[1], x[2]))
+    return (ξ..., x[3]), p
+end
 function TreeAMR.chart_map(t::KinkedStrip, ξ, p)
     p == 1 && return (ξ[1], ξ[2])
     η, ζ = ξ
@@ -157,7 +165,7 @@ function TreeAMR.chart_hessian(t::KinkedStrip, ξ, p)
     return (((sx * 2t.b, z), (z, z)), ((-2t.c * ζ, cross), (cross, z)))
 end
 
-function TreeAMR.chart_locate(t::KinkedStrip, x)
+function TreeAMR.chart_locate(t::KinkedStrip, x::NTuple{2})
     abs(x[1]) <= 1 && return ((x[1], x[2]), 1)
     X = abs(x[1]) - 1
     η = (-t.a + sqrt(t.a^2 + 4t.b * X)) / (2t.b)
@@ -168,24 +176,29 @@ end
 # `y = 0` (`:mirror`) or with the half turn's seam there (`:half`): the
 # centre's low face glued to itself reversed along `x`, and the two kinked
 # patches' low faces to each other, both turned by 2.
-function strip_forest(kind; n=1, N=8, T=Float64)
+function strip_forest(kind; n=1, N=8, T=Float64, D=2)
     lo = kind === :full ? -1.0 : 0.0
     m = kind === :full ? 2n : n
-    patches = [(roots=(2n, m), extents=((-1.0, 1.0), (lo, 1.0))),
-               (roots=(n, m), extents=((0.0, 1.0), (lo, 1.0))),
-               (roots=(n, m), extents=((0.0, 1.0), (lo, 1.0)))]
-    glue = [patch_glue_both((1, 1, 2), (2, 1, 1), (1, 2));
-            patch_glue_both((1, 1, 1), (3, 1, 1), (-1, 2))]
+    # In 3D, extruded along `z ∈ [0, 1]` with `n` roots.
+    z(r, e) = D == 3 ? (r..., n) : r
+    ze(e) = D == 3 ? (e..., (0.0, 1.0)) : e
+    zm(σ) = D == 3 ? (σ..., 3) : σ
+    patches = [(roots=z((2n, m), 0), extents=ze(((-1.0, 1.0), (lo, 1.0)))),
+               (roots=z((n, m), 0), extents=ze(((0.0, 1.0), (lo, 1.0)))),
+               (roots=z((n, m), 0), extents=ze(((0.0, 1.0), (lo, 1.0))))]
+    glue = [patch_glue_both((1, 1, 2), (2, 1, 1), zm((1, 2)));
+            patch_glue_both((1, 1, 1), (3, 1, 1), zm((-1, 2)))]
     kind === :full && return Forest{T}(patches; N=N, glue=glue)
     kind === :mirror &&
         return Forest{T}(patches; N=N, glue=glue, reflecting=((false, false), (true, false)))
     # The same mirror given patch by patch, label 2 on each low face.
     kind === :ownmirror &&
-        return Forest{T}([merge(q, (mirror=((0, 0), (2, 0)),)) for q in patches]; N=N,
+        return Forest{T}([merge(q, (mirror=D == 3 ? ((0, 0), (2, 0), (0, 0)) :
+                                            ((0, 0), (2, 0)),)) for q in patches]; N=N,
                          glue=glue)
-    turned = [(from=(1, 2, 1), to=(1, 2, 1), map=(-1, -2), turn=2),
-              (from=(2, 2, 1), to=(3, 2, 1), map=(1, -2), turn=2),
-              (from=(3, 2, 1), to=(2, 2, 1), map=(1, -2), turn=2)]
+    turned = [(from=(1, 2, 1), to=(1, 2, 1), map=zm((-1, -2)), turn=2),
+              (from=(2, 2, 1), to=(3, 2, 1), map=zm((1, -2)), turn=2),
+              (from=(3, 2, 1), to=(2, 2, 1), map=zm((1, -2)), turn=2)]
     return Forest{T}(patches; N=N, glue=[glue; turned], halfturn=(1, 2))
 end
 
@@ -213,10 +226,16 @@ strip_keywords(::Val{:half}) = (halfturn=(1, -2, -3),)
 function strip_set(forest, sym, C; full=false, T=Float64, backend=CPU(), atlas=STRIP)
     nv = length(strip_data(Val(sym), (T(0), T(0))))
     kw = full ? (;) : strip_keywords(Val(sym))
+    # In 3D the parities take a third, even entry, and the data a factor
+    # in `z`, which every symmetry leaves alone.
+    length(C) == 3 && haskey(kw, :parity) &&
+        (kw = merge(kw, (parity=[(p..., EvenParity) for p in kw.parity],)))
     fs = FieldSet{T}(forest, nv; G=3, centering=C, glue=:interpolate, backend=backend, kw...)
     # Plain data only, for a device: the symmetry as a `Val`, the atlas in `T`.
     sv, inT = Val(sym), strip_in(T)
-    f(ξ, p, v) = strip_data(sv, TreeAMR.chart_map(inT, ξ, p))[v]
+    zf(x) = length(x) == 3 ? 1 + x[3] * (1 - x[3]) / 2 : one(x[1])
+    f(ξ, p, v) = (x = TreeAMR.chart_map(inT, ξ, p);
+                  strip_data(sv, (x[1], x[2]))[v] * zf(x))
     hook = CellBoundary(WithPatch((ξ, p, v, δ) -> f(ξ, p, v)))
     sched = GhostSchedule(fs, KINKED_OPS; atlas=atlas)
     fill!(fs.work, T(NaN))
@@ -235,7 +254,8 @@ function strip_difference(fsr, fsf)
     worst, n = 0.0, 0
     for b in 1:nblocks(fsr)
         bf = index[key(fsr, b)]
-        for I in CartesianIndices(size(fsr.work)[1:2]), v in 1:fsr.nvars
+        for I in CartesianIndices(size(fsr.work)[1:(ndims(fsr.work) - 2)]),
+            v in 1:fsr.nvars
             x, y = fsr.work[I, v, b], fsf.work[I, v, bf]
             worst = max(worst, abs(x - y))
             n += 1
