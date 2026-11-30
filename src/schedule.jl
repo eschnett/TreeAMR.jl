@@ -156,7 +156,7 @@ struct TransferGroup{T,D,S<:Stencil1D{T},VB<:AbstractVector{Int32}}
     orientation::Int8                 # 0, or the seam's quarter turns of the source
     perm::NTuple{D,Int8}              # the axis map of a turned source,
     flip::NTuple{D,Bool}              # the identity for any other
-    turned::Bool                      # the map is not the identity
+    turned::Bool                      # the map is not the identity, or a turn's
     bounded::Int8                     # UNBOUNDED, or how the kernel bounds
 end
 
@@ -168,7 +168,8 @@ TransferGroup{T,D}(kind::Symbol, stencils::NTuple{D,S},
                    bounded::Integer=UNBOUNDED) where {T,D,S,VB} =
     TransferGroup{T,D,S,VB}(kind, stencils, targetblocks, sourceblocks,
                             Int32(factorcol), Int8(orientation), axes[1], axes[2],
-                            axes != identity_axes(Val(D)), Int8(bounded))
+                            axes != identity_axes(Val(D)) || orientation != 0,
+                            Int8(bounded))
 
 # The identity axis map.
 identity_axes(::Val{D}) where {D} =
@@ -397,6 +398,14 @@ end
 # target is the open interior and the high face plane, or the whole own
 # range where no block lies below. It changes the target range, so it is
 # part of the key.
+#
+# `labels` holds, per mirrored dimension of a forest of patches, the
+# mirror label of the face the target is mirrored across (M21), where it
+# differs from the dimension itself, and 0 elsewhere: the parity the
+# kernel multiplies by is the variable's under that label, so two blocks
+# whose walls mirror one logical dimension under different labels do not
+# share a group (`labelled_mirror`). Zero on a brick, whose labels are its
+# dimensions, so that a brick's keys are what they were.
 struct GroupKey{D}
     kind::Symbol
     direction::NTuple{D,Int}
@@ -406,10 +415,31 @@ struct GroupKey{D}
     orientation::Int8
     axes::Int8
     span::NTuple{D,Int8}
+    labels::NTuple{D,Int8}
 end
+GroupKey{D}(kind::Symbol, direction::NTuple{D,Int}, offset::NTuple{D,Int}, level::Int,
+            mirror::NTuple{D,Int8}, orientation::Int8, axes::Int8,
+            span::NTuple{D,Int8}) where {D} =
+    GroupKey{D}(kind, direction, offset, level, mirror, orientation, axes, span,
+                ntuple(_ -> Int8(0), D))
 GroupKey{D}(kind::Symbol, direction::NTuple{D,Int}, offset::NTuple{D,Int}, level::Int,
             mirror::NTuple{D,Int8}, orientation::Int8, axes::Int8) where {D} =
     GroupKey{D}(kind, direction, offset, level, mirror, orientation, axes, nospan(Val(D)))
+
+# A key's mirror states re-indexed by mirror label (M21): the factor table
+# is indexed by label, and a mirrored dimension's state goes to its
+# label's place, which on a brick, and wherever `labels` is 0, is the
+# dimension's own. Clamped dimensions (state 3) take no sign and count as
+# unmirrored.
+function labelled_mirror(key::GroupKey{D}) where {D}
+    signs = map(m -> m == 3 ? Int8(0) : m, key.mirror)
+    all(iszero, key.labels) && return signs
+    return ntuple(D) do k
+        d = findfirst(e -> signs[e] != 0 &&
+                           (key.labels[e] == 0 ? e : Int(key.labels[e])) == k, 1:D)
+        return d === nothing ? Int8(0) : signs[d]
+    end
+end
 
 # The code of a signed permutation of `D` axes in the gather form of
 # `GlueEntry` (axis `a` is read from axis `perm[a]`, reversed where
@@ -494,7 +524,7 @@ kindrank(kind::Symbol) =
     throw(ArgumentError("no transfer kind $kind"))
 keyorder(k::GroupKey) =
     (kindrank(k.kind), k.direction, k.offset, k.level, k.mirror, k.orientation, k.axes,
-     k.span)
+     k.span, k.labels)
 Base.isless(a::GroupKey{D}, b::GroupKey{D}) where {D} = isless(keyorder(a), keyorder(b))
 
 # Hashed through `keyorder`, the kind by its rank: the default hash of a
@@ -1536,7 +1566,8 @@ function block_sources!(pairs::TransferPairs{D},
     for δ in dirs
         record!(kind, offset, lvl, s, via::Crossing; dir=δ, span=nospan(Val(D))) =
             push!.(get!(pairs, GroupKey{D}(kind, dir, offset, lvl, ntuple(_ -> Int8(0), D),
-                                           via.turns, crossing_axes(forest, via), span),
+                                           Int8(crossing_turns(forest, via)),
+                                           crossing_axes(forest, via), span),
                         (Int32[], Int32[])),
                    (Int32(b), Int32(s)))
         region = CartesianIndices(ntuple(d -> target_range(N, G[d], c[d], δ[d], 0, false),
@@ -1765,13 +1796,15 @@ end
 function remember!(t::NeighbourTable{D}, δ::NTuple{D,Int}, crossing::Crossing,
                    nbrs::Vector{MortonKey{D}}) where {D}
     i = 1 + sum(ntuple(d -> (δ[d] + 1) * 3^(d - 1), D))
-    e = if isempty(nbrs) || (crossing.glue != 0 && !t.acrossglue)   # no copy across
+    # A set interpolated across its glues copies across a turned entry, which
+    # is aligned, and not across a kinked one (M21).
+    e = if isempty(nbrs) || (!t.acrossglue && iskinked(t.forest, crossing))   # no copy
         (-1, Tuple{Int,NTuple{D,Int},Int}[], Crossing())
     else
         (level(first(nbrs)),
          Tuple{Int,NTuple{D,Int},Int}[(find_leaf(t.forest, nbr),
                                        seam_offset(t.forest, nbr, crossing),
-                                       Int(crossing.turns)) for nbr in nbrs],
+                                       crossing_turns(t.forest, crossing)) for nbr in nbrs],
          crossing)
     end
     t.entries[i] = e
@@ -1812,7 +1845,7 @@ function piece_copies(t::NeighbourTable{D}, sub::NTuple{D,Int},
         across = ntuple(d -> δ[d] == 0 ? cls[d] : 2 - cls[d], D)
         lvl < t.level && continue                   # coarser: never the primary
         # Across a glue, the patch across and the glue's map.
-        there = via.glue == 0 ? own : (forest.conn::Patches{D}).glue[via.glue].patch
+        there = via.glue == 0 ? own : crossing_patch(forest.conn::Patches{D}, via)
         code = crossing_axes(forest, via)
         if lvl == t.level
             leaf, _, r = only(nbrs)
@@ -1885,12 +1918,15 @@ end
 function real_position(forest::Forest{D}, p::NTuple{D,Int}, r::Int, lvl::Int,
                        via::Crossing) where {D}
     via.glue == 0 && return real_position(forest, p, r, lvl)
-    entry = (forest.conn::Patches{D}).glue[via.glue]
-    return ntuple(D) do a
-        x = p[Int(entry.perm[a])]
+    conn = forest.conn::Patches{D}
+    step(q, entry) = ntuple(D) do a
+        x = q[Int(entry.perm[a])]
         o = 4 * (entry.offset[a] << lvl)
         return entry.flip[a] ? o - x : x + o
     end
+    q = step(p, conn.glue[via.glue])
+    # Across two faces at once (M21), the second after the first.
+    return via.glue2 == 0 ? q : step(q, conn.glue[via.glue2])
 end
 
 # A piece's classes `cls` seen in the virtual frame of orientation `r`,
@@ -2225,6 +2261,20 @@ seam_offset(forest::Forest, nbr::MortonKey, c::Crossing) =
     c.glue != 0 ? virtual_offset(childoffset(nbr), glue_axes(forest, c)...) :
     childoffset(nbr)
 
+# The mirror label of each reflecting face that step `δ` of leaf `k`
+# crosses (M21), kept where it is not the dimension itself, and 0
+# elsewhere (see `GroupKey`): on a brick all zero.
+function wall_labels(forest::Forest{D}, k::MortonKey{D}, δ::NTuple{D,Int},
+                     walls::NTuple{D,FaceKind}) where {D}
+    ispatched(forest) || return ntuple(_ -> Int8(0), D)
+    p = patch(forest, k)
+    return ntuple(D) do d
+        walls[d] == ReflectingFace || return Int8(0)
+        label = mirror_label(forest, p, d, δ[d] < 0 ? 1 : 2)
+        return label == d ? Int8(0) : Int8(label)
+    end
+end
+
 # The sources of a ghost region that crosses a reflecting or an outflow
 # face (M10; see "Ghost filling" in CODE.md). Mirrored (or clamped)
 # along the walls' dimensions, the region lies inside the domain: in the
@@ -2246,9 +2296,11 @@ function mirror_sources!(pairs::TransferPairs{D},
     # clamps it (state 3); along a vertex-like dimension the wall plane is
     # the block's own on both sides (M22), so the slab is ghosts only.
     state = ntuple(d -> !mask[d] ? Int8(0) : walls[d] == OutflowFace ? Int8(3) : Int8(1), D)
+    labels = wall_labels(forest, k, δ, walls)
     record!(kind, offset, lvl, s, via::Crossing; dir=δ, span=nospan(Val(D))) =
-        push!.(get!(pairs, GroupKey{D}(kind, dir, offset, lvl, state, via.turns,
-                                       crossing_axes(forest, via), span),
+        push!.(get!(pairs, GroupKey{D}(kind, dir, offset, lvl, state,
+                                       Int8(crossing_turns(forest, via)),
+                                       crossing_axes(forest, via), span, labels),
                     (Int32[], Int32[])),
                (Int32(b), Int32(s)))
 
@@ -2450,6 +2502,10 @@ nobound(key) = UNBOUNDED
 # the glue entry's own, and anything else the identity (`noaxes`, the
 # default of a builder whose transfers are neither, as the regrid's).
 function group_axes(forest::Forest{D}, key::GroupKey{D}) where {D}
+    # On a forest of patches the orientation is a turned glue's (M21), whose
+    # axis map is the key's code, not the brick seam's.
+    ispatched(forest) && return key.axes != 0 ? decode_axes(key.axes, Val(D)) :
+                                identity_axes(Val(D))
     if key.orientation != 0
         perm, flip = axismap(key.orientation, seam_plane(forest), Val(D))
         return map(Int8, perm), flip
@@ -2612,21 +2668,29 @@ function selfimage_sources!(pairs::TransferPairs{D}, forest::Forest{D}, c::NTupl
                                      face(d, 1) == ReflectingFace) : (false, false), D)
     any(r -> r[1] || r[2], refl) || return nothing
     bits = bits === nothing ? primary_bits(forest, j, c) : bits
-    bystate = Dict{NTuple{D,Int8},Vector{NTuple{D,Int}}}()
+    # The mirror label of each wall plane (M21), the dimension itself on a
+    # brick: the parity the projection takes is the variable's under it.
+    pk = patch(forest, k)
+    label(d, s) = ispatched(forest) ? mirror_label(forest, pk, d, s) : d
+    bystate = Dict{Tuple{NTuple{D,Int8},NTuple{D,Int8}},Vector{NTuple{D,Int}}}()
     for cls in closed_pieces(c)
         (bits >> piece_index(cls)) & 0x1 == 0x1 || continue
         state = ntuple(d -> (cls[d] == 0 && refl[d][1]) || (cls[d] == 2 && refl[d][2]) ?
                             Int8(2) : Int8(0), D)
         any(!iszero, state) || continue
+        labels = ntuple(d -> state[d] == 0 ? 0 : label(d, cls[d] == 0 ? 1 : 2), D)
         isempty(parities) ||
-            any(p -> any(d -> state[d] == 2 && p[d] === OddParity, 1:D), parities) ||
+            any(p -> any(d -> state[d] == 2 && p[labels[d]] === OddParity, 1:D),
+                parities) ||
             continue
-        push!(get!(bystate, state, NTuple{D,Int}[]), cls)
+        keylabels = ntuple(d -> labels[d] == d ? Int8(0) : Int8(labels[d]), D)
+        push!(get!(bystate, (state, keylabels), NTuple{D,Int}[]), cls)
     end
     zero = ntuple(_ -> 0, D)
-    for state in sort!(collect(keys(bystate)))
-        for spans in piece_box_spans(bystate[state], c)
-            key = GroupKey{D}(:copy, zero, zero, 0, state, Int8(0), Int8(0), spans)
+    for (state, keylabels) in sort!(collect(keys(bystate)))
+        for spans in piece_box_spans(bystate[(state, keylabels)], c)
+            key = GroupKey{D}(:copy, zero, zero, 0, state, Int8(0), Int8(0), spans,
+                              keylabels)
             push!.(get!(pairs, key, (Int32[], Int32[])), (Int32(b), Int32(b)))
         end
     end
@@ -2679,6 +2743,14 @@ function axis_points(forest::Forest{D}, G::NTuple{D,Int}, c::NTuple{D,Int},
             end
         end
     end
+    return axis_means(found, half, G, backend)
+end
+
+# The axis points `found`, as `(local block, stored index)`, each the
+# target of a `MeanPoints` whose members are the point itself in each
+# orientation of the orbit, ordered for the paired sum.
+function axis_means(found::Vector{Tuple{Int,NTuple{D,Int}}}, half::Bool,
+                    G::NTuple{D,Int}, backend) where {D}
     orbit = half ? (0, 2) : (0, 2, 1, 3)
     host = host_means(Val(D), length(found), length(orbit), true)
     for (i, (b, idx)) in enumerate(found)
@@ -2692,6 +2764,56 @@ function axis_points(forest::Forest{D}, G::NTuple{D,Int}, c::NTuple{D,Int},
         end
     end
     return todevice(backend, host)
+end
+
+# The points of a forest of patches that are their own image under its turn
+# (M21, "Points that are their own image" in CODE.md): found from the glue
+# table rather than from a seam's plane. A piece of a block's closed box is
+# its own image where `piece_copies` lists a copy of it on the block itself,
+# at its own class and position, under a nonzero turn: the cube's quarter
+# at its axis edge, where two faces glued to each other meet (the second
+# copy found by composing the two entries); a half turn's axis in the
+# middle of a face glued to itself; a `z` shell's quarter at its corner
+# line. The orbit is every turn of the forest's, as on a brick's axis, and
+# the piece counts where its copy is the primary. Only blocks on a turned
+# face are searched.
+function patch_axis_points(forest::Forest{D}, G::NTuple{D,Int}, c::NTuple{D,Int},
+                           backend; acrossglue::Bool=true) where {D}
+    conn = forest.conn::Patches{D}
+    turn = patch_turn(forest)
+    turn === nothing && return nothing
+    half = turn[2]
+    want = half ? [2] : [1, 2, 3]
+    N = forest.N
+    found = Tuple{Int,NTuple{D,Int}}[]
+    range = blockrange(forest)
+    for b in eachindex(range)
+        j = first(range) + b - 1
+        k = forest.leaves[j]
+        p = patch(forest, k)
+        any(f -> conn.glue[glue_slot(p, f[1], f[2], D)].turn != 0, glued_faces(conn, k)) ||
+            continue
+        t = NeighbourTable(forest, j; acrossglue=acrossglue)
+        for cls in closed_pieces(c)
+            any(d -> c[d] == 1 && cls[d] != 1, 1:D) || continue
+            copies = piece_copies(t, piece_representative(cls, c), c)
+            _, s, scls, _, _ = piece_primary(copies)
+            s == j && scls == cls || continue
+            vpos = copies[1][7]
+            rs = sort!(unique([x[6] for x in copies
+                               if x[2] == j && x[3] == cls && x[7] == vpos && x[6] != 0]))
+            isempty(rs) && continue
+            rs == want || error(
+                "piece $cls of leaf $j is its own image under the turns $rs, and the " *
+                "forest's turn has the orbit $want; this is a bug")
+            rng = ntuple(d -> piece_range(N, G[d], c[d], piece_span(cls[d])), D)
+            for I in CartesianIndices(rng)
+                push!(found, (b, Tuple(I)))
+            end
+        end
+    end
+    isempty(found) && return nothing
+    return axis_means(found, half, G, backend)
 end
 
 # The parities a schedule built from `fs` takes for stage P: the set's over
@@ -3008,13 +3130,24 @@ end
 # misses the patch across the corner: refused as well, whatever its ghost
 # widths. A set interpolated across its glues averages such copies by
 # position (stage A) and never comes here.
+#
+# A corner whose two glued faces compose (M21) — both orders of crossing
+# them reach one node with one axis map and turn, as at a turn's axis or
+# where four patches of a cut brick meet — has one block across it, which
+# the search finds, and the corner line's copies with it (`glued_anchor`,
+# `corner_composes`): not refused. A set interpolated across its glues
+# copies across turned entries, so it is checked at a corner of two of
+# them, and not at one with a kinked face.
 check_patch_corners(::OneBrick, N::Int, G, c, order::Int) = nothing
 function check_patch_corners(conn::Patches{D}, N::Int, G::NTuple{D,Int},
                              c::NTuple{D,Int}, order::Int) where {D}
-    (order > 0 || !conn.corners) && return nothing
+    conn.corners || return nothing
     for p in eachindex(conn.roots), d in 1:D, e in (d + 1):D, sd in 1:2, se in 1:2
-        conn.glue[glue_slot(p, d, sd, D)].patch != 0 || continue
-        conn.glue[glue_slot(p, e, se, D)].patch != 0 || continue
+        ed, ee = conn.glue[glue_slot(p, d, sd, D)], conn.glue[glue_slot(p, e, se, D)]
+        ed.patch != 0 || continue
+        ee.patch != 0 || continue
+        order > 0 && (ed.turn == 0 || ee.turn == 0) && continue
+        corner_composes(conn, p, d, sd, e, se) && continue
         c[d] == 1 && c[e] == 1 && throw(ArgumentError(
             "patch $p is glued at its $(sidename(sd)) face of dimension $d and at its " *
             "$(sidename(se)) face of dimension $e, and this set is vertex-like along " *
@@ -3092,7 +3225,7 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
         check_operators(N, gs, cs, order, operators)
         check_glue(glue)
         check_glue_order(glue, order)
-        if glue === :interpolate && ispatched(forest)
+        if interpolates(forest, glue)
             # Interpolated across its glue (M20): a patch corner has a
             # source like any other ghost, and the source is read in its
             # own patch's frame, so neither refusal below applies.
@@ -3112,7 +3245,7 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
                             operators.prolongation,
                             operators.restriction, operators.bounded,
                             operators.vertex_prolongation, glue, operators.glue,
-                            glue === :interpolate ? hash(atlas) : UInt(0), T,
+                            interpolates(forest, glue) ? hash(atlas) : UInt(0), T,
                             nameof(typeof(backend)))
         return (gs, cs, ss, order), layout
     end
@@ -3141,7 +3274,7 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
     chunks = threadchunks(nb)
     perpairs = [TransferPairs{D}() for _ in chunks]
     perboundaries = [BoundaryRegion{D}[] for _ in chunks]
-    interpolated = glue === :interpolate && ispatched(forest)
+    interpolated = interpolates(forest, glue)
     perglue = [GlueRegion{D}[] for _ in chunks]
     # Stage 0's transfers by neighbourhood, a memo a task (`UnifyMemo`).
     memos = [UnifyMemo{D}() for _ in chunks]
@@ -3223,7 +3356,7 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
     # orientation and takes no sign, however its axes turn: a glued
     # transfer keeps 0 unless it is also mirrored.
     function factorcol(key)
-        signs = map(m -> m == 3 ? Int8(0) : m, key.mirror)
+        signs = labelled_mirror(key)
         return any(!iszero, signs) || key.orientation != 0 ?
                mirrorcolumn(signs) + 3^D * Int(key.orientation) : 0
     end
@@ -3280,8 +3413,12 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
                                       axesof; ghosts=ghosts)
     # Stage P on a rotating seam's axis (M22 rule 3), behind a barrier, so
     # that a forest without an axis compiles none of it.
-    axis = closed && hasrotating(forest) ?
-           Base.inferencebarrier(axis_points)(forest, ghosts, stags, backend) : nothing
+    axis = !closed ? nothing :
+           hasrotating(forest) ?
+           Base.inferencebarrier(axis_points)(forest, ghosts, stags, backend) :
+           patch_turn(forest) !== nothing ?
+           Base.inferencebarrier(patch_axis_points)(forest, ghosts, stags, backend;
+                                                    acrossglue=!interpolated) : nothing
     # Stage A on a kinked glue (M22 rule 4), behind a barrier too.
     means = closed && interpolated ?
             Base.inferencebarrier(glue_means)(forest, ghosts, stags, backend) : nothing

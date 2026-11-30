@@ -639,11 +639,16 @@ run_phase!(fs::FieldSet{T,D}, groups, backend) where {T,D} =
         M = Int(mcount[i])
         # A member read in its own orientation (`mr` 0) is the stored
         # value, whose sign column is one, as is every member of stage A.
-        term(m) = mblock[m, i] == 0 ? recv[v, Int(mslot[m, i])] :
-                  mr[m, i] == 0 ? src[mpoint[m, i]..., v, Int(mblock[m, i])] :
+        # A member another rank sent is turned here too (M21: stage A's
+        # members across a turned entry), its variables having come whole.
+        term(m) = mr[m, i] == 0 ?
+                  (mblock[m, i] == 0 ? recv[v, Int(mslot[m, i])] :
+                   src[mpoint[m, i]..., v, Int(mblock[m, i])]) :
                   factors[v, 1 + ncol * Int(mr[m, i])] *
-                  src[mpoint[m, i]..., Int(rotvars[v, Int(mr[m, i]) + 1]),
-                      Int(mblock[m, i])]
+                  (mblock[m, i] == 0 ? recv[Int(rotvars[v, Int(mr[m, i]) + 1]),
+                                            Int(mslot[m, i])] :
+                   src[mpoint[m, i]..., Int(rotvars[v, Int(mr[m, i]) + 1]),
+                       Int(mblock[m, i])])
         if paired
             acc = term(1) + term(2)
             M == 4 && (acc += term(3) + term(4))
@@ -752,7 +757,9 @@ end
 # Whether `fs`'s map across its forest's seam turns any variable: where it
 # does not, the axis projection is the identity and is not launched.
 function turns_variables(fs::FieldSet)
-    map = ishalfturn(fs.forest) ? fs.halfturn : fs.rotation
+    pt = patch_turn(fs.forest)                   # a turn on patches (M21)
+    half = ishalfturn(fs.forest) || (pt !== nothing && pt[2])
+    map = half ? fs.halfturn : fs.rotation
     return map !== nothing && map != 1:fs.nvars
 end
 

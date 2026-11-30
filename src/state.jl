@@ -473,7 +473,7 @@ function primary_mask(fs::FieldSet{T,D}) where {T,D}
     # Across a glue the set is interpolated at, the copies of a point are
     # the patches' within-patch primaries, of which the lowest patch's is
     # the primary (M22 step 8, `glue_lowest_bits`).
-    kinked = fs.glue === :interpolate && ispatched(forest)
+    kinked = interpolates(forest, fs.glue)
     threaded_foreach(length(range)) do b
         j = first(range) + b - 1
         bits = primary_bits(forest, j, c; acrossglue=!kinked)

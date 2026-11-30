@@ -27,6 +27,7 @@ const TEST_FILES = ["tree_tests" => 14, "ghost_tests" => 56, "centering_tests" =
                     "reflect_tests" => 30,
                     "outflow_tests" => 11, "rotate_tests" => 50,
                     "halfturn_tests" => 35, "seam_tests" => 150, "patch_tests" => 40,
+                    "symmetry_tests" => 20,
                     "interpolate_tests" => 22, "element_interpolate_tests" => 20,
                     "atlas_tests" => 20, "glue_tests" => 10, "glue_ball_tests" => 20,
                     "glue_exchange_tests" => 20, "glue_closed_tests" => 30,

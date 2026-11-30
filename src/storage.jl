@@ -285,8 +285,12 @@ is **required** when the forest has a reflecting face (M10): whether a
 variable changes sign in a mirror is physics, which the mesh cannot
 know. It holds one entry per variable, each either a single `Parity` for
 every dimension or an `NTuple{D,Parity}`; every dimension with a
-reflecting face needs `EvenParity` or `OddParity`. Over a forest without
-reflecting faces it may be omitted, and is ignored if given.
+reflecting face needs `EvenParity` or `OddParity`. On a forest of
+patches whose patches give their own mirror faces (M21), entry `k` is
+the parity under the mirror of label `k`, the axis its plane is normal
+to, rather than along dimension `k`, and every label some face carries
+needs one. Over a forest without reflecting faces it may be omitted, and
+is ignored if given.
 
 `rotation` says how the variables turn under the quarter turn `R` of a
 rotating seam, and is **required** when the forest has one (M12; see
@@ -450,6 +454,18 @@ function FieldSet{T}(forest::Forest{D,R}, nvars::Integer;
                 (rotations, rotations, rotations) : nothing
         f, v = seamtables(T, parities, steps, Int(nvars), Val(D))
         todevice(backend, f), todevice(backend, v)
+    elseif patch_turn(forest) !== nothing
+        # A forest of patches with a turn (M21): a turned glue entry applies
+        # the set's map, as a brick seam does. Every set that fills across
+        # one turns into itself (`check_glue_layout`), so every orientation
+        # applies its own map; a half turn only orientation 2.
+        if patch_turn(forest)[2]
+            f, v = seamtables(T, parities, nothing, Int(nvars), Val(D); half=halfturns)
+        else
+            f, v = seamtables(T, parities, (rotations, rotations, rotations), Int(nvars),
+                              Val(D))
+        end
+        todevice(backend, f), todevice(backend, v)
     elseif ispatched(forest)
         # A glued face carries each variable onto itself (M17).
         f = hasreflecting(forest) ? todevice(backend, parityfactors(T, parities, Val(D))) :
@@ -516,9 +532,15 @@ function parities_of(parity, forest::Forest{D}, nvars::Int) where {D}
                 "NTuple{$D,Parity}, one per dimension; got $(repr(p))"))
         return ntuple(d -> p[d], D)
     end
+    # On a forest of patches the parity is per mirror label (M21), which on
+    # a brick is the dimension.
+    mirrored = mirrored_labels(forest)
+    where_(d) = ispatched(forest) ?
+                "under mirror label $d, which some patch's reflecting face has" :
+                "in dimension $d, which has a reflecting face"
     for (v, p) in enumerate(parities), d in 1:D
-        any(reflecting_faces(forest)[d]) && p[d] === NoParity && throw(ArgumentError(
-            "variable $v has NoParity in dimension $d, which has a reflecting face. " *
+        mirrored[d] && p[d] === NoParity && throw(ArgumentError(
+            "variable $v has NoParity $(where_(d)). " *
             "A variable without a parity has no value beyond the wall, and its " *
             "ghosts there would not stay ghosts: the first prolongation that reads " *
             "them carries them into the interior. Give it EvenParity or OddParity."))
@@ -583,10 +605,17 @@ symmetric_layout(fs::FieldSet) = symmetric_layout(fs.forest, fs.G, staggers(fs))
 # by `RotationPair`.
 function rotations_of(rotation, forest::Forest{D}, nvars::Int, G::NTuple{D,Int},
                       c::NTuple{D,Int}, parities) where {D}
-    quarter = rotating_dims(forest) !== nothing
+    # A forest of patches with a quarter turn (M21) asks the same, the plane
+    # named by mirror labels; a set that fills across its turned glue turns
+    # into itself.
+    pt = patch_turn(forest)
+    patchquarter = pt !== nothing && !pt[2]
+    quarter = rotating_dims(forest) !== nothing || patchquarter
+    seamname = patchquarter ? "a quarter turn, rotating = $(Tuple(pt[1])) (mirror labels)" :
+               "a rotating seam, rotating = $(rotating_dims(forest))"
     if rotation === nothing
         quarter && throw(ArgumentError(
-            "this forest has a rotating seam, rotating = $(rotating_dims(forest)), so " *
+            "this forest has $seamname, so " *
             "the field set needs `rotation`: one signed variable index per variable, " *
             "saying which variable, and with which sign, each one equals a quarter " *
             "turn away. How a variable turns — a scalar into itself, the x component " *
@@ -596,15 +625,14 @@ function rotations_of(rotation, forest::Forest{D}, nvars::Int, G::NTuple{D,Int},
     end
     q = signed_map(rotation, nvars, "rotation", "a quarter turn")
     quarter || return q
-    if symmetric_layout(forest, G, c)
+    if patchquarter || symmetric_layout(forest, G, c)
         steps = (q, q, q, q)
         σ, s = composed_rotation(steps, nvars)
         all(v -> σ[v] == v && s[v] == 1, 1:nvars) || throw(ArgumentError(
             "rotation = $(Tuple(q)) turned four times is not the identity: four " *
             "quarter turns are no turn at all, so applying the map four times must " *
             "return every variable to itself with its sign. (This set's layout is " *
-            "symmetric in the seam's dimensions $(rotating_dims(forest)), so it " *
-            "turns into itself.)"))
+            "symmetric in the seam's plane, so it turns into itself.)"))
         check_rotation_parity(forest, parities, parities, q, "rotation")
     end
     return q
@@ -638,9 +666,13 @@ end
 # over a half-turn forest, where its square must be the identity and it
 # must keep the parities; checked for its shape anywhere else.
 function halfturns_of(halfturn, forest::Forest, nvars::Int, parities)
+    pt = patch_turn(forest)
+    half = ishalfturn(forest) || (pt !== nothing && pt[2])
+    seamname = ishalfturn(forest) ? "halfturn = $(halfturn_dims(forest))" :
+               pt === nothing ? "" : "halfturn = $(Tuple(pt[1])) (mirror labels)"
     if halfturn === nothing
-        ishalfturn(forest) && throw(ArgumentError(
-            "this forest has a half-turn seam, halfturn = $(halfturn_dims(forest)), " *
+        half && throw(ArgumentError(
+            "this forest has a half-turn seam, $seamname, " *
             "so the field set needs `halfturn`: one signed variable index per " *
             "variable, saying which variable, and with which sign, each one equals " *
             "at the turned point. How a variable turns — a scalar into itself, a " *
@@ -649,7 +681,7 @@ function halfturns_of(halfturn, forest::Forest, nvars::Int, parities)
         return nothing
     end
     q = signed_map(halfturn, nvars, "halfturn", "a half turn")
-    ishalfturn(forest) || return q
+    half || return q
     σ, s = composed_rotation((q, q), nvars)
     all(v -> σ[v] == v && s[v] == 1, 1:nvars) || throw(ArgumentError(
         "halfturn = $(Tuple(q)) applied twice is not the identity: two half turns " *
@@ -682,8 +714,9 @@ end
 function check_rotation_parity(forest::Forest{D}, target, source, q::Vector{Int},
                                what::AbstractString) where {D}
     (target === nothing || source === nothing) && return nothing
+    mirrored = mirrored_labels(forest)
     for v in eachindex(q), d in 1:D
-        any(reflecting_faces(forest)[d]) || continue
+        mirrored[d] || continue
         w = abs(q[v])
         target[v][d] == source[w][d] || throw(ArgumentError(
             "$what sends variable $v to variable $w, but in dimension $d, which has a " *
