@@ -45,6 +45,7 @@ tried, measurements that later ones replaced, and the milestone records
   - [Point interpolation](#point-interpolation)
   - [Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches)
   - [Finite differences across a glue](#finite-differences-across-a-glue)
+  - [Symmetries on patches](#symmetries-on-patches)
   - [Folds over points](#folds-over-points)
   - [Checkpoint and restart](#checkpoint-and-restart)
 - [Application interface (sketch)](#application-interface-sketch)
@@ -1183,8 +1184,10 @@ join a low face to a low face.
   [Finite differences across a glue](#finite-differences-across-a-glue):
   stage A, the means of the within-patch primaries, in the kernel the
   seam's axis runs in.
-- *Limitations*, both kept from M17 and M20 and both for M21 to lift on
-  its multi-block forests: **no refinement boundary at a kinked glue**,
+- *Limitations*, both kept from M17 and M20, the second lifted by M21
+  at a turn's axis and where four patches of a cut brick meet
+  (*The corner at an axis* under
+  [Symmetries on patches](#symmetries-on-patches)): **no refinement boundary at a kinked glue**,
   since the interpolation and stage A's members would then span two
   levels; and **no patch corner for a set that copies**, a region beyond
   two glued faces at once, and, for a set vertex-like along both
@@ -1404,7 +1407,8 @@ still reads `p/2 − 1` planes past the face, `G ≥ p/2 − 1`.
   no low-to-low rule for a turn. A turn
   written as a glue entry needs a variable map on the entry, which the
   copy and stage A's kernel would read as a seam's `rotvars`; the
-  primary's rule already decides a patch glued to itself by position.
+  primary's rule already decides a patch glued to itself by position
+  (M21, [Symmetries on patches](#symmetries-on-patches)).
 
 The names of the half-open code are gone, not renamed: M20's appendix
 (`AppendixArray`, `isowned`, `hasappendix`, `corelength`,
@@ -1775,12 +1779,10 @@ declared up front:
   - *The seams stay as they are.* `rotating` and `halfturn` are not
     re-expressed as glue entries: the connectivity is a second mechanism
     beside them that reuses the same pieces, and a forest of patches
-    takes no seam. **(open)** Whether the seams collapse into the glue
-    table, now that both exist, is Erik's call, to be settled in M21's
-    design ([PLAN.md](PLAN.md#m21--symmetries-on-patches)), which puts
-    turns into glue entries on patches; their own rules — the shifted
-    seam slab, `RotationPair`, a vertex-like set's two owned seam planes
-    — do not fall out of the table as built.
+    takes no seam. M21 keeps it so, and puts turns into glue entries on
+    patches only (M21, "The brick's seams stay" under
+    [Symmetries on patches](#symmetries-on-patches)): moving the seams
+    into the table would first need `RotationPair` across a glue.
 
   The forest refuses, each time saying why:
 
@@ -4559,6 +4561,361 @@ need. TreeIOHDF5 saved the appendix as a dataset of its own, under the
 format feature `interpolated_glue`; on closed blocks the state is the
 closed boxes, and what a file of the old layout becomes is TreeIOHDF5's
 to decide ([Companion interface](#companion-interface)).
+
+### Symmetries on patches
+
+*(M21: the design on closed blocks, approved by Erik on 2026-11-30;
+each step brings this text up to the code as it lands. The
+plan is in [PLAN.md](PLAN.md#m21--symmetries-on-patches); the decisions
+behind it, and the first implementation on half-open ownership that
+this design replaces, are under M21 in
+[HISTORY.md](HISTORY.md#m21--symmetries-on-patches).)*
+
+A brick has its symmetries: mirror planes at reflecting faces, and a
+quarter turn and a half turn about a line ("Domain and boundaries").
+A forest of patches has none of them. Its face kinds are per `(dim,
+side)` and apply to every patch at once, so a mirror plane that is a
+different logical face on each patch cannot be said, and it refuses
+`rotating` and `halfturn`. This section adds both, for the seven- and
+thirteen-patch balls cut to a half, a quarter or an eighth, with a
+spinning black hole at the centre in mind.
+
+*What carries over, and what is new.* Erik approved the design of
+eschnett/TreeAMR.jl#50 (M21 step 1, 2026-11-25) and its refinement
+rules; this section keeps its decisions — per-patch face kinds with
+mirror labels and parity per label, turns as glue entries, the fold of
+interpolated ghosts and of `interpolate!`, the layout declaring the
+symmetry, the brick's seams kept — and drops what closed blocks made
+unnecessary. What is new on closed blocks, which he approved with the
+rest: the primary rule and
+stage 0 across a turned entry, also for a set interpolated across its
+kinked glues (*Copies across a turned entry*); points that are their
+own image found from the table (*Points that are their own image*); the
+corner at an axis on closed blocks (*The corner at an axis*); stage A's
+members as classes of exact copies (*Stage A beside a symmetry*); and a
+ghost beyond an outflow face and a kinked glue located at its clamp
+(*The fold*).
+
+**The geometry the design relies on.** Both balls are symmetric under
+the reflections through the coordinate planes and the turns about `z`
+(step 5 of M20 measured the mirror and the inversion to rounding), and
+every symmetry plane is a patch mid-plane: the cube's, or a shell's
+tangential one. So a reduced ball is a set of sub-boxes of the full
+ball's patches, cut at root boundaries when the root counts across the
+cuts are even, with the full patches' maps unchanged. A mirror plane is
+then a *face* of each patch it cuts. A turn identifies two cut faces —
+two faces of one patch about the axis (the cube's quarter, and the `z`
+shells' quarters, each glued to itself), or faces of two patches (the
+`+x` and `+y` half shells under a quarter turn) — and those faces meet
+**aligned**: the turn carries one grid onto the other node for node, so
+a copy is exact there, as at a brick's seam. The octant, for one, is the
+cube's octant and three quarter shells; the 90° turn the cube's quarter,
+the `+x` and `+y` half shells glued to each other through the turn, and
+the two `z` shells' quarters, each glued to itself.
+
+A symmetry face may be any face of a patch. Under half-open ownership a
+turn had to join a low face to a low face, so that both seam planes were
+owned, and the layout oriented every reduced patch so; closed blocks
+own both planes of every block, and a glue carries a closed range onto
+a closed range whatever it reverses (*Glues* under
+[Closed blocks](#closed-blocks)). Where a cut is at logical zero of the
+full patch — the cube's and the shells' tangential coordinates on both
+balls — positions in the reduced patch and the full one are formed from
+zero alike, and agree bit for bit (*Positions* under
+[Centerings](#centerings)).
+
+**Mirror planes: face kinds per patch face.** A forest of patches stores
+a kind for every patch face, in its connectivity rather than in a new
+field of `Forest` ("Every forest mutation is collective" under
+[Rules that span several files](#rules-that-span-several-files)):
+`Patches` gains, per glue slot, the face's kind (`OuterFace`,
+`ReflectingFace`, `OutflowFace`; a glued face is its entry's) and, for a
+reflecting face, its **mirror label**. The patches form takes them per
+patch, beside `roots` and `extents`:
+
+    (roots = (…), extents = (…), mirror = ((k_lo, k_hi), …), outflow = ((lo, hi), …))
+
+with `k` the label of a reflecting face, 0 for none. The forest-wide
+`reflecting` and `outflow` keywords keep their meaning on patches —
+every unglued face of that `(dim, side)`, label `d` — which is what the
+annulus's walls use; a face set both ways, or reflecting and glued, is
+refused, saying why. Inside the package every read goes through
+`facekind(forest, p, d, side)` and `mirror_label(forest, p, d, side)`;
+`wall_direction` reads the block's patch. `reflecting_faces(forest)`
+and the property `forest.reflecting` keep returning the forest-wide
+pairs, which is what physics packages read. The same per-patch kinds
+give the balls a reflecting or an outflow outer sphere, which M20 left
+out.
+
+*Parity is per label.* A set's `parity` keeps its shape, one entry per
+dimension for each variable, but on a forest of patches entry `k` is the
+variable's parity under the mirror labelled `k`, not along logical
+dimension `k`. The states hold Cartesian components (M20's global
+components), so the label of a mirror is the physical axis its plane is
+normal to, and a vector's `k` component is odd under label `k`, whatever
+logical dimension the face is on each patch. On a brick, and for the
+forest-wide keywords, label and dimension coincide. A group's factor
+column is taken from its blocks' labels, which the `GroupKey` gains
+(`labels`, the label of each mirrored dimension, 0 elsewhere), so that
+blocks on two patches whose walls mirror the same logical dimensions
+under different labels do not share a group; a brick's keys are
+unchanged.
+
+Everything else of a reflecting face is per face already and carries
+over to a patch face: the mirrored transfers through `δ′`, the wall
+plane an evolved own plane, stage P's projection of the self-image
+primaries on it with the label's parity, outflow's clamp to the wall
+row, stage W where a hook prescribes an outer wall, and the hook seeing
+outer faces only (*Walls*, *Stage P* under
+[Closed blocks](#closed-blocks)).
+
+**Turns: glue entries with a frame turn.** A glue entry gains `turn`, an
+`Int8`: 0 for an ordinary glue, `r ∈ {1, 2, 3}` for one that carries a
+point to its image under `R^r`, with `R` the forest's quarter turn, or
+2 alone for a half turn. The forest declares which on the patches form
+by the brick's own keywords, `rotating = (k1, k2)` or `halfturn = (k1,
+k2)`, naming **labels** rather than dimensions: the physical plane of
+the turn, from which the field sets' checks against the parities follow
+as on a brick. It is kept in `Patches`, not in `forest.rotating`, so
+that the brick seam's neighbor arithmetic never runs on patches. The
+glue list's entries take `turn` as a fourth field, `(from, to, map,
+turn)`, and the reverse of an entry turned by `r` must be turned by
+`−r mod 4`.
+
+*Copies across a turned entry.* A copy or a restriction across a turned
+entry is the glue's with the set's variable map applied: the oriented
+read through `RotatedSource` with the entry's axis map (the key's
+`axes`), the source variable from `rotvars` (`nvars × 4`, as over a
+rotating brick) at column `turn + 1` (the key's `orientation`), and the
+sign from the factor table at column `mirror column + 3^D · turn`, so
+that a turned copy that is also mirrored — the bitant's `z` mirror with
+a turn about `z` — multiplies one factor. A step across a turned entry
+is a `Crossing` with both its `turns` and its `glue` set. A field set
+over such a forest declares `rotation` or `halfturn` exactly as over a
+brick, and the same refusals apply. No `RotationPair` is needed, and
+one is refused: `check_glue_layout` already refuses a layout that does
+not survive the glue's axis map, so every set that fills across a
+turned entry turns into itself, and the partner a brick seam reads for
+a set asymmetric in its plane does not arise.
+
+The copies of a seam point are an orbit, as at a brick's seam, and
+`piece_copies` finds them across the turned entry as across any glue,
+each with its class and position taken into the patch across by the
+entry's map (`real_classes`, `real_position` with the crossing). The
+primary is decided by the rule as it stands, unchanged: the finest
+level, then the lowest patch, then the greatest position, which decides
+a patch glued to itself, then the class (rule 2 of *One value per
+point* under [Closed blocks](#closed-blocks)). Stage 0's transfers
+across the entry carry the turn, so the kernel reads the primary
+through the axis map, `rotvars` and the sign, and `ghost_plane_parts`
+copies a turned diagonal the same way.
+
+**A turned entry is copied for every set.** A set interpolated across a
+glue (`glue = :interpolate`) interpolates across the **kinked** entries
+only, those with `turn = 0`, whose maps join with a kink, and copies
+across a turned one, which is aligned by construction. So `acrossglue`,
+today one `Bool` per set, becomes a property of the entry: the
+neighbour table, the primary mask, stage 0 and the schedule's ghost
+search follow a turned entry for every set and a kinked one for a
+copying set only. A turned entry never enters the glue plan, needs no
+atlas, and needs no `chart_aligned` declaration; a forest whose glues
+are all turned is filled as a brick with seams, with no stage A.
+
+**Points that are their own image.** On a brick the axis is found from
+`seam_plane` (`axis_points`). On patches it is found from the table: a
+point is its own image where `piece_copies` lists a copy of it on its
+own leaf, at its own class and stored index, under a nonzero turn — the
+cube's quarter at its axis edge, where two faces glued to each other
+meet; a half turn's axis in the middle of the face glued to itself; a
+`z` shell's quarter at its corner line. Its members are the turns that
+reach it, and stage P projects it, the mean of `Sʳ u` over them (rule
+3), in the kernel the brick's axis runs in (`mean_gather_kernel!`).
+Derived this way, the brick's axis is the same set of points, which is
+the test of the rule; the brick keeps `axis_points` as it is.
+
+**The corner at an axis.** A ghost region beyond two glued faces of one
+patch at once is a patch corner, which "Glued faces" under
+[Ghost filling](#ghost-filling) refuses for a set that copies
+(`check_patch_corners`), since across a cubed sphere's corner there is
+no one block, and since the corner line's copies on the patch across
+the corner are not reached one glue at a time. Across a turn's axis
+there is one block: the region's image under `R²`. The neighbor search
+**composes** the two entries: a step across two glued faces at once is
+taken across one and then the other, in both orders, and is a neighbor
+when both orders reach the same block with the same axis map and turn —
+which holds about a turn's axis, and at the point where four patches of
+a cut brick meet, and fails at a cubed sphere's corner, where the
+refusal stays. The `Crossing` of such a step carries the two slots in
+order, and its key the composed map's code. The same composition gives
+`piece_copies` the corner line's copies, the axis's own image under `R²`
+among them, so that a set vertex-like along both dimensions there is
+unified rather than refused. This is the brick seam's `r = 2` case,
+found from the table instead of the level coordinates.
+
+**Regridding.** A turned entry keeps the conformity every glue has
+(M17): `balance!` refines the coarser of a leaf and its image across
+the face, and edges and corners across it keep 2:1 balance, through the
+rotated prolongations and restrictions the virtual frame already
+builds. So the central box regrids as a brick with seams does: Erik's
+decisions of 2026-11-25 — mirror planes restrict nothing, turn seams
+keep conformity, the central box regrids freely. `regrid!`'s guard,
+which keeps every leaf on a glued face at its level for a set
+interpolated across a glue (*No refinement boundary at a glue* under
+[Finite differences across a glue](#finite-differences-across-a-glue)),
+is narrowed to the kinked entries: a turned face, and the leaves its
+copies read, regrid freely. Mirror faces are not glues and restrict
+nothing. Prolongation across a seam face, which would let a coarse-fine
+face lie on a seam, is left out (M21's plan says why).
+
+**A kinked glue beside a symmetry.** On the reduced balls every glue
+between the cube and a shell, and between two shells, is kinked, and
+meets the mirror planes and the turns' seams along lines. Two things
+change there.
+
+*Stage A beside a symmetry.* Rule 4 averages the copies of a point
+across a kinked glue, one member per patch holding it. Beside a
+symmetry a patch may hold several copies that are exact images of each
+other — the cube's quarter holds `(L, 0, z)` and, through its turned
+entry, `(0, L, z)`, as the `+x` and `+y` half shells hold their images —
+and a point of the full ball is then a class of exact copies in the
+reduced one. So the members are the **classes**: the copies of a point
+found by following its glued faces (`glue_copies`), joined where a step
+is a turned entry or stays in one patch, and split where it crosses a
+kinked one. A class's member is its primary under rule 2; the mean is
+formed by each class's primary in its own frame, every other member
+read through the composed turn's variable column and sign, and stage 0
+carries it through the class. A signed permutation of the variables
+commutes with the mean's arithmetic bit for bit (a negated sum is the
+sum of the negated terms), so the class primaries hold exact images of
+one mean. The members are ordered by their primaries' patch and
+position, and the mask's primary is the first member's. That is the
+full ball's mean, member for member: at `(L, 0, z)` on the quarter-turn
+ball the classes are the cube's two copies and the shells' two, two
+members, as the full ball has the cube and the `+x` shell. Stage P runs
+after stage A, and commutes with it, since the mirror's and the turn's
+maps are the same on every patch.
+
+*The fold.* A ghost of a set interpolated across a kinked glue, beyond
+the target's face and near a mirror plane or a seam, can lie outside the
+reduced domain, and the stencil at its point can reach across the plane.
+Both are handled by folding into the domain and reading the source's
+symmetry ghosts, as #50 designed:
+
+- *The atlas may return a point past a symmetry face.* TreeAMR folds the
+  position logically, through the forest's own faces: mirrored across a
+  reflecting face, carried across a turned entry by its axis map and
+  offset into the patch across. The fold is exact, since both maps are
+  signed permutations of logical coordinates, and it collects the
+  symmetry that carried the point: a mirror mask over labels and a turn
+  `r`.
+- *Or the atlas folds the point itself* (Erik's decision for #50, for
+  extraction spheres at large radius): a point in the wedge of a patch
+  the reduction removed lies past no kept patch's cut within reach of
+  its map, so `chart_locate` may return `(ξ, p, (mirrors, turn))`, the
+  position of the point's image in a kept patch and the symmetry that
+  carries it back, which TreeAMR composes with any fold of its own. An
+  atlas returns one shape for every point, so that a kernel sees one
+  type, and a report on a forest without a symmetry of its own patches
+  is refused as a broken contract.
+- *A ghost beyond an outflow face and a kinked glue* is located at its
+  clamp: its logical position, clamped along the target patch's outflow
+  normal onto the face plane, is mapped and located as any interpolated
+  ghost, which is the outflow condition's "repeat the nearest owned
+  point" taken before the glue rather than after it. A ghost beyond an
+  outer face and a kinked glue stays the hook's.
+- *A ghost carries its symmetry.* The glue plan gains a column per
+  ghost, the factor and `rotvars` column of the symmetry its fold
+  collected, 0 for a ghost not folded. A ghost's value is the stencil's
+  for source variable `rotvars[v, col]`, times the factor; the sender
+  applies both, so a received value is copied as it is.
+- *The stencil may read symmetry ghosts.* The stencil's window runs on
+  past the source's closed box across a reflecting face or a turned
+  entry, into ghosts phase 1 fills at the source's level before the glue
+  stage, rather than being clamped to the box, so that it is centred as
+  the full ball's is: clamped, #50 measured the reduced strip 1 × 10⁻⁷
+  off the full one, the interpolation's own error, rather than rounding.
+  The overhang check accepts such a direction when its source is a
+  same-level block, as it accepts one inside the patch; `k ≤ 2(G + c)`
+  keeps the window within the ghosts.
+
+With these, the refusal of a set interpolated across a glue over a
+forest with reflecting or outflow faces (`check_glue_interpolation`) goes.
+
+**`interpolate!` on symmetric patches.** On a forest with a symmetry of
+its own patches (a turned entry, or a patch's own face kinds) a located
+point past its patch's box is folded through a per-patch table in the
+location kernel — mirrored across a mirror face, carried across a turned
+entry — and searched for in the patch it lands in, a point on a face
+shared by leaves of two levels going to the finer (rule 1, as
+`locate_point` decides elsewhere). The fold's code holds the mirror
+labels and the turns, from which the evaluation takes the variable
+column and the sign. Derivatives are carried back in physical space: the
+chain rule runs at the folded position, in the patch the leaf names, and
+each requested multi-index is permuted and signed by the fold's
+symmetry, a signed permutation of the physical axes built from the
+mirror labels and the turn in its plane. A logical transform would need
+the multi-indices permuted per point across a turned entry between two
+patches, where a brick seam's are a constant of the forest. A
+`PatchPoint` located without an atlas gets its value there, and its
+derivatives at a folded point are refused, saying why: only the atlas's
+maps give the physical frame they are carried back in. A forest whose
+only mirrors are the forest-wide keywords keeps the brick's logical
+fold. **(open)** Point interpolation on a forest of patches takes element
+sets only (M19); a set interpolated across a glue has ghosts a Lagrange
+stencil could read, which a horizon finder on a symmetric ball of a
+finite-difference code would want.
+
+**Counting needs nothing new.** With the trapezoid's weights a seam
+point is half on each of its faces and its orbit's halves make one
+point, and a point on a kinked glue is half on each patch's side, so
+`volume_weighted_norm` and `total_mass` take a reduced ball's share of
+the full one with no mask; `primaries = true` takes each orbit and each
+class once, the mask marking the primary of the rules above. The tests
+check both against the full ball.
+
+**Checkpoints.** `patch_keywords` gives the per-patch `mirror` and
+`outflow`, each entry's `turn` and the forest's `rotating` or
+`halfturn`, so a forest rebuilds as before. It is part of the companion
+interface ([Companion interface](#companion-interface)): TreeIOHDF5
+writes them as datasets of their own under a new format feature,
+`patch_symmetry`, which an older reader refuses, and a file without it
+reads as today. The release is a minor one, 0.3.x, the new keywords
+being additions.
+
+**The brick's seams stay.** A brick's `rotating` and `halfturn` keep
+their own neighbor arithmetic; the turned entry serves forests of
+patches only (Erik's approval of #50's proposal, which settles the
+question "A multi-patch forest" under
+[Domain and boundaries](#domain-and-boundaries) left open, for M21).
+Moving the brick's seams into the glue table would first need
+`RotationPair` across a glue, for the asymmetric layouts a brick seam
+fills from a partner and a glue refuses, and glue forms of what the
+brick form has beside its seam, such as a periodic dimension. Closed
+blocks made the move smaller: seam and glue copies already share
+`piece_copies`, `real_classes`, `real_position` and the primary rule.
+The test of the glue form is the brick's: a brick seam re-expressed as
+one patch glued to itself fills, regrids and evolves bit for bit as the
+seam does, so a later move is a change of representation with its test
+in hand.
+
+**The layout declares the symmetry; the forest records it.** A reduced
+ball is chosen by its layout (`SevenPatchBall(…; symmetry = :octant)`
+and the like, in TreeMultiPatch), which alone knows where the planes
+cross each patch, and passes the forest what that means logically: the
+patches, their mirror faces and labels, the turned entries and the
+turn's labels, through the keywords above. TreeAMR checks the logic it
+can see — labels in range and given a parity, an entry turned by `r`
+reversed by `−r mod 4`, the two orders of a crossing at an axis
+agreeing, the field sets' maps against their parities. That a reduced
+layout is the full one's quotient — a mirror face on its plane,
+`chart_map` across a turned entry the turn of `chart_map` on this side —
+is geometry, and TreeMultiPatch's to test.
+
+**Not in M21.** Prolongation across a seam face; refinement at a kinked
+glue (*No refinement boundary at a glue*); patch corners of a cubed
+sphere for a set that copies; a set asymmetric in a turn's plane across
+a turned entry; patch-local components; turns about any axis but the
+balls' `z`.
 
 ### Folds over points
 
@@ -8056,9 +8413,9 @@ Remaining, none blocking before their milestone:
   [Application interface](#application-interface-sketch) and the
   refusal under [Point interpolation](#point-interpolation); how it came
   about is in [HISTORY.md](HISTORY.md#m17--multi-patch-forests-uniform).
-  One decision there is Erik's to make, marked **(open)** where it
-  lives: whether the seams collapse into the glue table (Domain and
-  boundaries). Point location on a forest of patches is proposed under
+  Whether the seams collapse into the glue table, which M17 left to
+  Erik, M21 leaves for later ("The brick's seams stay" under
+  [Symmetries on patches](#symmetries-on-patches)). Point location on a forest of patches is proposed under
   [Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches).
 
   Not in M17, until an application asks: refinement across a glued face
