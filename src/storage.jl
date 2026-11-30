@@ -143,9 +143,8 @@ function element_order(P, centers::NTuple{D,Symbol}, N::Int, G::NTuple{D,Int},
         "operators between levels map a coarse element onto the two fine elements " *
         "covering it, and a fine block spans half of its parent, N/2 points. " *
         "Choose N = 2(P+1)·k."))
-    (hasrotating(forest) || patch_turn(forest) !== nothing) && throw(ArgumentError(
-        "an element-centered set cannot live on a forest with a rotating seam or a " *
-        "turned glue (M21): the " *
+    hasrotating(forest) && throw(ArgumentError(
+        "an element-centered set cannot live on a forest with a rotating seam: the " *
         "transfers across a seam are turned copies of the cell and vertex " *
         "stencils, and the element operators, which fill faces only, have no " *
         "turned form."))

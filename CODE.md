@@ -4358,7 +4358,8 @@ seven- and thirteen-patch balls in `test/glue_ball_tests.jl`, over
 simulated ranks in `test/glue_exchange_tests.jl`, through MPI in
 `test/mpi_workload.jl`'s `G2`, on a device in `test/gpu_tests.jl` and
 through MPI on a device in `test/mpi_device_workload.jl`'s `G2`.
-Reflecting or outflow faces are refused.
+Reflecting and outflow faces beside a kinked glue are M21's fold
+(*The fold* under [Symmetries on patches](#symmetries-on-patches)).
 
 **Where a ghost lies, and what fills it.** A ghost of block `b` of
 patch `p` beyond a glued face of `p` — across a face, an edge or a
@@ -4587,11 +4588,17 @@ self-image points from the table (`patch_axis_points`), the corner at an
 axis (`corner_composes`, `Crossing`'s `glue2`), and the guard narrowed
 to kinked entries; tested in `test/symmetry_tests.jl` (bit for bit
 against the brick's seams, over simulated ranks too), `patch_tests.jl`'s
-cut, the MPI workload's `T2` and the device suite. Point location does
-not yet see a patch's own mirror faces or turns (a point past one is
-outside until step 4's fold), and a set interpolated across a kinked
-glue is still refused beside reflecting and outflow faces and beside a
-turned entry's corner with a kinked one.
+cut, the MPI workload's `T2` and the device suite. And of step 4: stage
+A over classes (`glue_copies`, `glue_members`, the mean kernel turning a
+member, received ones included), the fold of interpolated ghosts
+(`fold_patch_point`, `reported_symmetry`, the plan's `fold` columns, the
+outflow clamp, the window past a symmetry face, `check_overhang` across
+mirrors and turned entries), and the fold in `interpolate!` (`patch_fold`,
+`chain_folded_point!`); tested against the full layout on the kinked
+strip (`test/helpers/glue.jl`), over simulated ranks
+(`glue_exchange_tests.jl`, `interpolate_exchange_tests.jl`) and in the
+device suite. Every step of M21 that is TreeAMR's is implemented;
+TreeMultiPatch's layouts, TreeWave's runs and the releases remain.
 
 A brick has its symmetries: mirror planes at reflecting faces, and a
 quarter turn and a half turn about a line ("Domain and boundaries").
@@ -7641,7 +7648,9 @@ with the bound `N = 2G`; the mirror symmetry of a closed box under every
 face kind, stage P, and a bitant's mass and norm),
 `reflect_tests.jl` (M10), `outflow_tests.jl`, `rotate_tests.jl` (M12), `halfturn_tests.jl` (M14), `patch_tests.jl` (M17),
 `symmetry_tests.jl` (M21: a brick's faces given patch by patch, against
-the brick),
+the brick; a brick's seams written as turned glue entries, against the
+seams; the kinked strip reduced by a mirror or a half turn, against the
+full strip, for interpolated ghosts and `interpolate!`),
 `interpolate_tests.jl` (M11), `element_interpolate_tests.jl` and
 `atlas_tests.jl` (M19), `glue_tests.jl`, `glue_ball_tests.jl` and
 `glue_exchange_tests.jl` (M20),

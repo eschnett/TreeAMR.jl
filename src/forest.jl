@@ -1624,6 +1624,23 @@ end
 crossing_patch(conn::Patches, c::Crossing) =
     conn.glue[c.glue2 != 0 ? c.glue2 : c.glue].patch
 
+# Whether a forest of patches has a symmetry of its own patches (M21): a
+# turn, or a patch face whose kind is its own rather than the forest-wide
+# keywords'. Point interpolation folds through the per-patch table there;
+# a forest whose only mirrors are the forest-wide keywords keeps the
+# brick's logical fold.
+function symmetric_patches(forest::Forest{D}) where {D}
+    forest.conn isa Patches || return false
+    conn = forest.conn::Patches{D}
+    conn.turnplane != (0, 0) && return true
+    faces = getfield(forest, :faces)
+    for p in eachindex(conn.roots), d in 1:D, s in 1:2
+        slot = glue_slot(p, d, s, D)
+        conn.glue[slot].patch == 0 && conn.kinds[slot] != faces[d][s] && return true
+    end
+    return false
+end
+
 # The turn of a forest of patches (M21), `(plane, half)` with the plane's
 # two mirror labels, or `nothing` for none and on a brick, whose seam is
 # `rotating_dims` and `halfturn_dims`.
@@ -1920,12 +1937,6 @@ Base.propertynames(forest::Forest, private::Bool=false) =
 hasreflecting(forest::Forest{D}) where {D} =
     forest.conn isa Patches ? ReflectingFace in (forest.conn::Patches{D}).kinds :
     any(f -> ReflectingFace in f, forest.faces)
-
-# Whether any face of any patch is reflecting or outflow (M21): the
-# forest-wide keywords, or a patch's own.
-haswalls(forest::Forest{D}) where {D} =
-    forest.conn isa Patches ? any(!=(OuterFace), (forest.conn::Patches{D}).kinds) :
-    any(f -> any(!=(OuterFace), f), forest.faces)
 
 # The kind and the mirror label of face `side` of dimension `d` of patch
 # `p` (M21): on a brick the forest's own, with label `d` for a reflecting

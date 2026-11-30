@@ -5588,6 +5588,66 @@ M12 was decided with Erik, after M7 and before M9b.
     step 4.
   - *Step 1 approved (2026-11-30).* Erik: "implement the new M21",
     taking the redrafted design with its five new points as written.
+  - *Steps 2 and 3 on closed blocks (2026-11-30).* #50's step-2 code
+    carried over nearly unchanged (`Patches.kinds` and `labels`,
+    `facekind(forest, p, d, side)`, parity per label, `GroupKey.labels`),
+    with one addition closed blocks ask for: stage P's projection on a
+    patch's own mirror face takes the label's parity, and its key the
+    label. #50's step-2 oracle passes as it did — the fill bit for bit
+    uniform and within 1e-14 refined, the regrid within 1e-13, three
+    Laplacian steps within 1e-12 — and with the labels ignored the same 36
+    assertions fail; new, the odd variable is zero on the plane and
+    `total_mass` is the brick's to 1e-14. Step 3 is smaller than #50's:
+    no low-to-low rule and no shifted slab. A turned entry's copies and
+    stage 0 take the brick seam's machinery through `crossing_turns` (the
+    key's orientation the turn, `group_axes` decoding the entry's map on
+    patches, `TransferGroup.turned` set by a turn too, for a turned glue
+    whose axis map is the identity); `acrossglue` became a property of
+    the entry (`iskinked`), and `interpolates` requires a kinked glue, so
+    that an interpolated set over a forest of turned glues only is a
+    copying one. The axis is found from the table (`patch_axis_points`):
+    a piece with a copy on its own leaf, class and position under a
+    nonzero turn. `Crossing` gained `glue2` for a step through two glued
+    faces that compose, as in #50, which on closed blocks also gives
+    `piece_copies` the corner line's copies, so `check_patch_corners`
+    lets such a corner through for every centering, a set vertex-like
+    along both dimensions included. One refusal is new: a face glued to
+    itself reversed along an axis with an odd root count, whose middle
+    is no root boundary. Measured: the brick's quarter and half turn as
+    glue entries, 2D and 3D under a mirror, cell and vertex, uniform and
+    refined, bit for bit with the seam through a fill, a regrid and three
+    Laplacian steps, and `patch_axis_points` equal to `axis_points`; the
+    half turn first left its axis unprojected, `turns_variables` reading
+    the brick's `ishalfturn` only. A turned glue between two patches and
+    the cut brick's four-patch corner fill as the brick bit for bit;
+    2 and 3 simulated ranks bitwise; the MPI workload's `T2` equal at one
+    and three ranks; `gpu_tests.jl` in the CPU's flat form, 1,888; the
+    full suite at eight threads, all five groups, both MPI jobs.
+  - *Step 4 on closed blocks (2026-11-30).* Stage A over classes:
+    `glue_copies` labels each copy with the turn from the first and a
+    class (a union-find over turned entries), `glue_members` takes one
+    member a class, its within-class primary, and the mean kernel reads a
+    member through its turn, a received one too, the sender packing it as
+    stored. The fold of interpolated ghosts is #50's design without the
+    appendix: `fold_patch_point` through mirror faces and turned entries,
+    an atlas's reported symmetry composed (`reported_symmetry`), a column
+    pair per ghost in the plan (`fold`, `sendfold`) applied in the
+    kernels behind a `Val` flag, the window past a symmetry face, and
+    `check_overhang` across mirrors and turned entries. New: a region
+    across a kinked glue and a reflecting or outflow face is
+    interpolated, located past the mirror or at its clamp onto the
+    outflow face. The fold in `interpolate!` is #50's, three-way merged
+    onto main's location code (the patch table's anchor fields, the
+    `lows`/`bases` arguments). Measured on the kinked strip: every stored
+    point of the strip reduced by a forest-wide mirror, a patch's own
+    mirror and a half turn within 1e-12 of the full strip, vertex and
+    cell; with the fold's symmetry dropped 8 assertions fail, with stage
+    A's classes split 2; an atlas that folds every point itself the same;
+    `interpolate!` values and second derivatives within 1e-10 of the full
+    strip and of the full plane through a turned glue; element sets
+    across a turned glue, faces-only, within 1e-12 of the full plane;
+    simulated ranks bit for bit (`glue_exchange_tests.jl`,
+    `interpolate_exchange_tests.jl`, 745); `gpu_tests.jl`, 1,898.
 
 ### M22 — Closed blocks
 

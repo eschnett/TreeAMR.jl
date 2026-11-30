@@ -512,7 +512,8 @@ Each step has the test that says it is done:
    [CODE.md](CODE.md#symmetries-on-patches), approved by Erik on
    2026-11-30; the record is under M21 in
    [HISTORY.md](HISTORY.md#m21--symmetries-on-patches).
-2. **Face kinds per patch face**, for sets that copy. *Done when*, on
+2. **Face kinds per patch face** — implemented (record under M21 in
+   [HISTORY.md](HISTORY.md#m21--symmetries-on-patches)), for sets that copy. *Done when*, on
    TreeAMR's own test layouts, a forest of patches cut by a mirror plane
    fills its ghosts, regrids and evolves as the brick it is cut from,
    bit for bit where the brick's arithmetic is the patches', in every
@@ -520,7 +521,8 @@ Each step has the test that says it is done:
    plane; an odd variable is zero on the plane; a reduced forest's
    `total_mass` is its share of the full one's; and the refusals of the
    per-`(dim, side)` kinds on patches give way.
-3. **Turns as glue entries**, with no kinked glue. *Done when* a brick
+3. **Turns as glue entries** — implemented, the device suite run in the
+   CPU's flat form only, with no kinked glue. *Done when* a brick
    seam written as a glue entry fills, regrids and evolves bit for bit as
    the brick seam does, quarter and half turn, beneath a mirror, cell and
    vertex, uniform and refined; its self-image points are the brick's
@@ -530,7 +532,8 @@ Each step has the test that says it is done:
    keeps conformity at the turned face and a leaf there regrids freely
    under `glue = :interpolate`; serially, over simulated ranks, under MPI
    and on a device.
-4. **A kinked glue beside a symmetry**: stage A over classes, the fold
+4. **A kinked glue beside a symmetry** — implemented, the device suite
+   run in the CPU's flat form only: stage A over classes, the fold
    of interpolated ghosts with an outflow face's clamp, and the fold in
    `interpolate!`. *Done when*, on the kinked strip (three patches whose
    maps kink, symmetric under a mirror and a half turn), every stored
