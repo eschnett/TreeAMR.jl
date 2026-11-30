@@ -172,12 +172,17 @@ end
 # glue and nowhere else: it leaves `k`'s patch, through glued faces only.
 # Such a region is interpolated; one that leaves through an outer face
 # too is the boundary hook's, as beyond any outer face.
+#
+# A region across turned entries only (M21) is copied, as a brick seam's
+# is: a turned entry is aligned, and every set copies across it. A region
+# that also crosses a kinked one is interpolated.
 function interpolated_region(conn::Patches{D}, k::MortonKey{D},
                              δ::NTuple{D,Int}) where {D}
     ex = patch_exits(conn, k, δ)
     all(iszero, ex) && return false
     p = searchsortedlast(conn.firstroot, Int(k.root))
-    return all(e -> ex[e] == 0 || isglued(conn, p, e, ex[e]), 1:D)
+    all(e -> ex[e] == 0 || isglued(conn, p, e, ex[e]), 1:D) || return false
+    return any(e -> ex[e] != 0 && conn.glue[glue_slot(p, e, ex[e], D)].turn == 0, 1:D)
 end
 
 # The refusal of a refinement boundary at a glue (M20): a face, edge or
@@ -192,7 +197,9 @@ function check_glue_levels(forest::Forest{D}, range) where {D}
         k = forest.leaves[b]
         p = patch(forest, k)
         lvl = level(k)
-        touched = glued_faces(conn, k)
+        # A turned face (M21) is aligned and may meet a refinement boundary.
+        touched = filter(((e, s),) -> conn.glue[glue_slot(p, e, s, D)].turn == 0,
+                         glued_faces(conn, k))
         isempty(touched) && continue
         for δ in alldirections(Val(D))
             any(((e, s),) -> δ[e] != (s == 1 ? 1 : -1), touched) || continue
@@ -241,7 +248,7 @@ function check_glue_interpolation(forest::Forest{D,R}, N::Int, G::NTuple{D,Int},
             "block reaches k ÷ 2 points beyond its owned range, so k ≤ 2(G + c) = " *
             "$(2 * (G[d] + c[d])) with G = $(G[d]) and c = $(c[d]) there"))
     end
-    any(f -> any(!=(OuterFace), f), getfield(forest, :faces)) && throw(ArgumentError(
+    haswalls(forest) && throw(ArgumentError(
         "a field set interpolated across a glue over a forest with reflecting or " *
         "outflow faces is not implemented: the edge regions beyond such a face and a " *
         "glued one are neither mirrored nor located yet (M20 step 4)"))

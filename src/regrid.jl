@@ -962,7 +962,7 @@ function glue_guarded(forest::Forest, sets)
     ispatched(forest) || return false
     for p in sets
         x = p.first
-        any(fs -> fs.glue === :interpolate, x isa RotationPair ? (x.a, x.b) : (x,)) &&
+        any(fs -> interpolates(forest, fs.glue), x isa RotationPair ? (x.a, x.b) : (x,)) &&
             return true
     end
     return false
@@ -975,7 +975,8 @@ function glue_read_leaves(forest::Forest, sets)
     reads = Int[]
     for p in sets
         fs, sched = p.first, p.second
-        fs isa FieldSet && sched isa GhostSchedule && fs.glue === :interpolate || continue
+        fs isa FieldSet && sched isa GhostSchedule && interpolates(forest, fs.glue) ||
+            continue
         append!(reads, sched.glueplan.reads)
     end
     isdistributed(forest) && (reads = allgatherv(forest.comm, reads))
@@ -987,8 +988,12 @@ end
 function keep_glued!(marks::Vector{RegridFlag}, forest::Forest{D},
                      read::Vector{Int}) where {D}
     conn = forest.conn::Patches{D}
+    # A turned face (M21) is aligned, copied for every set, and regrids
+    # freely: only a kinked one keeps its leaves.
     for (i, k) in enumerate(forest.leaves)
-        isempty(glued_faces(conn, k)) || (marks[i] = Keep)
+        p = patch(forest, k)
+        any(f -> conn.glue[glue_slot(p, f[1], f[2], D)].turn == 0, glued_faces(conn, k)) &&
+            (marks[i] = Keep)
     end
     foreach(i -> marks[i] = Keep, read)
     return marks
@@ -1387,7 +1392,7 @@ function regrid!(forest::Forest{D}, pairs;
             c = staggers(fs)
             backend = get_backend(fs.work)
             # A set interpolated across its glues has no copy across one.
-            across = fs.glue !== :interpolate
+            across = !interpolates(view, fs.glue)
             pairs = get!(kept, (c, across)) do
                 among = distributed ? kept_candidates(view, newleaves, oldleaves, newrange) :
                         nothing

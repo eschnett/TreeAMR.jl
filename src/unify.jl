@@ -110,7 +110,7 @@ function UnifySchedule(fs::FieldSet{T,D}) where {T,D}
     # a function of the tree alone — the same argument as in
     # `GhostSchedule`, and the same bit-identity obligation.
     # Across a glue the set is interpolated at, no copy (M22 step 8).
-    across = fs.glue !== :interpolate
+    across = !interpolates(forest, fs.glue)
     chunks = threadchunks(nb)
     perpairs = [TransferPairs{D}() for _ in chunks]
     memos = [UnifyMemo{D}() for _ in chunks]
@@ -138,7 +138,7 @@ function UnifySchedule(fs::FieldSet{T,D}) where {T,D}
     # across a rotating seam the turn's sign column (M12); every other is a
     # plain copy or restriction.
     factorcol(key) = any(==(Int8(2)), key.mirror) || key.orientation != 0 ?
-                     mirrorcolumn(key.mirror) + 3^D * Int(key.orientation) : 0
+                     mirrorcolumn(labelled_mirror(key)) + 3^D * Int(key.orientation) : 0
     axesof(key) = group_axes(forest, key)
     bounded(key) = UNBOUNDED
     stageof(key) = UNIFY_TAG
@@ -164,7 +164,10 @@ function UnifySchedule(fs::FieldSet{T,D}) where {T,D}
                                       axesof; ghosts=ghosts)
     # And on a rotating seam's axis (M22 rule 3).
     axis = hasrotating(forest) ?
-           Base.inferencebarrier(axis_points)(forest, ghosts, stags, backend) : nothing
+           Base.inferencebarrier(axis_points)(forest, ghosts, stags, backend) :
+           patch_turn(forest) !== nothing ?
+           Base.inferencebarrier(patch_axis_points)(forest, ghosts, stags, backend;
+                                                    acrossglue=across) : nothing
     # And stage A on a glue the set is interpolated at (M22 rule 4).
     means = !across && ispatched(forest) ?
             Base.inferencebarrier(glue_means)(forest, ghosts, stags, backend) : nothing

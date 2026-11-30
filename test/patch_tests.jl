@@ -27,9 +27,13 @@ using TreeAMR: Crossing, OneBrick, Patches, ForestDigest, patch_keywords,
     ringglue = [patch_glue_both((1, 1, 2), (2, 1, 1), (1, 2));
                 patch_glue_both((2, 1, 2), (1, 1, 1), (1, 2))]
     pair = patch_glue_both((1, 1, 2), (2, 1, 1), (1, 2))
-    # The seams are the brick form's, and a wrap is a glue.
-    @test_throws "takes no seam" Forest(ring; N=4, glue=ringglue, rotating=(1, 2))
-    @test_throws "takes no seam" Forest(ring; N=4, glue=ringglue, halfturn=(2, 1))
+    # A turn on patches is a turned glue entry (M21; `symmetry_tests.jl` has
+    # its refusals): a plane with no turned entry is refused, and a wrap is
+    # a glue.
+    @test_throws "no glue entry is turned" Forest(ring; N=4, glue=ringglue,
+                                                  rotating=(1, 2))
+    @test_throws "no glue entry is turned" Forest(ring; N=4, glue=ringglue,
+                                                  halfturn=(2, 1))
     @test_throws "a wrap is a patch glued to its own opposite face" Forest(
         ring; N=4, glue=ringglue, periodic=(true, false))
     @test_throws "a wrap is a patch glued to its own opposite face" Forest(
@@ -84,7 +88,7 @@ using TreeAMR: Crossing, OneBrick, Patches, ForestDigest, patch_keywords,
     @test_throws "is not a named tuple `(from" Forest(two; N=4, glue=[((1, 1, 2), (2, 1, 1))])
     @test_throws "list of patches is empty" Forest(NamedTuple[]; N=4)
     @test_throws "is not a named tuple `(roots" Forest([(2, 2)]; N=4)
-    @test_throws "has only `roots` and `extents`" Forest([(roots=(2, 2), glue=())]; N=4)
+    @test_throws "has only `roots`, `extents`, and the kinds" Forest([(roots=(2, 2), glue=())]; N=4)
     @test_throws "different lengths" Forest([(roots=(2, 2),), (roots=(2,),)]; N=4)
     @test_throws "must all be positive" Forest([(roots=(2, 0),)]; N=4)
     @test_throws "of patch 2 give anisotropic" Forest(
@@ -327,13 +331,15 @@ end
     end
 end
 
-@testset "Cut at a patch corner, an element set fills as the brick: D=$D" for D in (2, 3)
-    # Cut along two dimensions, every patch has a patch corner. An element
-    # set is filled on faces only and never reaches one, so it must come
-    # back as the brick's; so must a set whose ghost widths leave the corner
-    # region empty. Any other is refused at schedule build, with its reason,
-    # rather than handed to the boundary hook as though the corner were an
-    # outer face.
+@testset "Cut at a patch corner, every set fills as the brick: D=$D" for D in (2, 3)
+    # Cut along two dimensions, every patch has a patch corner, where four
+    # patches meet. The two glues agree there, so the search composes them
+    # (M21) and the corner has one block across it, as the brick has: every
+    # set must come back as the brick's — an element set, filled on faces
+    # only; a set whose ghost widths leave the corner region empty; and
+    # every centering, the corner filled and the corner line's copies
+    # unified through the composed step, bit for bit. Before the
+    # composition each of the last was refused.
     roots = ntuple(d -> d == 1 ? 4 : 2, D)
     patched, place = brick_cut(roots, ((2,), (1,)))
     @test patched.conn.corners
@@ -351,29 +357,18 @@ end
         result = compare_matching_blocks(fsp, fsb)
         @test result !== nothing && result[1] == 0
     end
-    for C in allcenterings(Val(D))
-        @test_throws "a patch corner" GhostSchedule(patch_fieldset(patched, C), PATCH_OPS)
-    end
-    # A vertex-like dimension with no ghosts has no region beyond either
-    # face on closed blocks (M22), and so no patch corner along it: a set
-    # vertex-like along dimension 1 alone, with no ghosts there, holds no
-    # point on a corner line and fills as the brick, its points on the
-    # glued faces of dimension 1 one number across the glue. Vertex-like
-    # along both cut dimensions, it holds points on the corner line, which
-    # three or more patches share and one glue at a time does not reach,
-    # and is refused whatever its ghost widths.
-    C = ntuple(d -> d == 1 ? :vertex : :cell, D)
-    G = ntuple(d -> Int(d != 1), D)
-    fsp, fsb = patch_fieldset(patched, C; G=G), patch_fieldset(brick, C; G=G)
-    for fs in (fsp, fsb)
-        fill_by_coordinates!(f, fs)
-        fill_ghosts!(fs, GhostSchedule(fs, PATCH_OPS); boundary=boundary_by_coordinates(f))
-    end
-    result = compare_matching_blocks(fsp, fsb)
-    @test result !== nothing && result[1] == 0
     V = ntuple(d -> d <= 2 ? :vertex : :cell, D)
-    @test_throws "the line where they meet" GhostSchedule(
-        patch_fieldset(patched, V; G=ntuple(d -> d <= 2 ? 0 : 1, D)), PATCH_OPS)
+    for (C, G) in [vec([(C, 1) for C in allcenterings(Val(D))]);
+                   [(ntuple(d -> d == 1 ? :vertex : :cell, D), ntuple(d -> Int(d != 1), D)),
+                    (V, ntuple(d -> d <= 2 ? 0 : 1, D))]]
+        fsp, fsb = patch_fieldset(patched, C; G=G), patch_fieldset(brick, C; G=G)
+        for fs in (fsp, fsb)
+            fill_by_coordinates!(f, fs)
+            fill_ghosts!(fs, GhostSchedule(fs, PATCH_OPS); boundary=boundary_by_coordinates(f))
+        end
+        result = compare_matching_blocks(fsp, fsb)
+        @test result !== nothing && result[1] == 0
+    end
 end
 
 @testset "Patches with swapped and reversed axes fill as the brick: $name" for (name, roots,

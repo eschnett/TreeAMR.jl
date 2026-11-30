@@ -1718,7 +1718,7 @@ declared up front:
   multi-block check" under [Distributed meshes](#distributed-meshes)
   watched for. It is declared by a second form of the constructor,
 
-      Forest(patches; N, glue, reflecting, outflow, leaves, comm)
+      Forest(patches; N, glue, reflecting, outflow, rotating, halfturn, leaves, comm)
       Forest{T}(patches; …)
 
   with `patches` a vector, or a nonempty tuple, of
@@ -1786,8 +1786,10 @@ declared up front:
 
   The forest refuses, each time saying why:
 
-  - `rotating` or `halfturn` with the patches form: one mechanism of
-    gluing faces at a time;
+  - `rotating` or `halfturn` with the patches form but no turned glue
+    entry: on patches they name the plane of a turned entry (M21,
+    "Turns" under [Symmetries on patches](#symmetries-on-patches)), whose
+    own refusals are there;
   - any `true` in `periodic`, glue or not: a wrap is a patch glued to its
     own opposite face, `(from = (p, d, 2), to = (p, d, 1), map =
     (1, 2, …))` and its reverse, which the tests check against a
@@ -1804,9 +1806,12 @@ declared up front:
     high one, `−d′` for two low or two high faces);
   - a reverse entry that is missing or not the inverse, and a face glued
     twice;
-  - a glued face that is reflecting or outflow. The face kinds are per
-    `(dim, side)` and apply to the unglued faces of every patch at once,
-    so they cannot be set where some patch is glued;
+  - a glued face that is reflecting or outflow. The forest-wide kinds
+    are per `(dim, side)` and apply to the unglued faces of every patch
+    at once, so they cannot be set where some patch is glued; a patch
+    gives its own faces kinds instead (M21, "Mirror planes" under
+    [Symmetries on patches](#symmetries-on-patches)), with their own
+    refusals;
   - more than 127 patch faces, `2D × npatches` (21 patches in 3D, 31 in
     2D; see the glue table below);
   - and the shapes: an empty list, a patch that is not a named tuple of
@@ -2586,7 +2591,9 @@ is the plain copy it always is. What is new:
   and may still be turned, and one glued by the identity is not turned
   and runs as an ordinary copy. `RotatedSource`'s type and the kernel
   are unchanged, so the device path compiles what it compiled before.
-- *No variable map.* Across a glue an application that stores physical,
+- *No variable map*, but across a turned entry (M21, "Turns" under
+  [Symmetries on patches](#symmetries-on-patches)), which applies the
+  set's `rotation` or `halfturn` map. Across a glue an application that stores physical,
   Cartesian components needs the identity: the ghost is a single-valued
   field at a point both patches have a name for. So every field set over
   a forest of patches has a one-column identity `rotvars`, the oriented
@@ -2599,7 +2606,9 @@ is the plain copy it always is. What is new:
   express one. The way around it is the application's: store Cartesian
   components in one set with faces-only ghosts, and contract with the
   Jacobian in the kernel.
-- *A patch corner is refused where it would be read.* A ghost region
+- *A patch corner is refused where it would be read*, unless its two
+  glued faces compose (M21, *The corner at an axis* under
+  [Symmetries on patches](#symmetries-on-patches)). A ghost region
   beyond two glued faces at once has no one block across it, and the
   search finds nothing there, which `block_sources!` would hand to the
   hook as though it lay beyond an outer face. So `GhostSchedule` refuses
@@ -4570,6 +4579,19 @@ plan is in [PLAN.md](PLAN.md#m21--symmetries-on-patches); the decisions
 behind it, and the first implementation on half-open ownership that
 this design replaces, are under M21 in
 [HISTORY.md](HISTORY.md#m21--symmetries-on-patches).)*
+
+*Implemented* (M21 steps 2 and 3): a patch's own faces and their labels,
+parity per label, and the `GroupKey`'s `labels`, for sets that copy; the
+turned entries, their copies and stage 0, `acrossglue` per entry, the
+self-image points from the table (`patch_axis_points`), the corner at an
+axis (`corner_composes`, `Crossing`'s `glue2`), and the guard narrowed
+to kinked entries; tested in `test/symmetry_tests.jl` (bit for bit
+against the brick's seams, over simulated ranks too), `patch_tests.jl`'s
+cut, the MPI workload's `T2` and the device suite. Point location does
+not yet see a patch's own mirror faces or turns (a point past one is
+outside until step 4's fold), and a set interpolated across a kinked
+glue is still refused beside reflecting and outflow faces and beside a
+turned entry's corner with a kinked one.
 
 A brick has its symmetries: mirror planes at reflecting faces, and a
 quarter turn and a half turn about a line ("Domain and boundaries").
@@ -7570,7 +7592,10 @@ The names TreeIOHDF5 uses, all imported by name (`using TreeAMR: …`):
   the patches form of `Forest`, `(patches, glue)` with the glue in its
   canonical order, or `nothing` for a brick. TreeIOHDF5 saves them
   under its feature `patches` and rebuilds the forest through that form,
-  which validates them; it reads no field of the connectivity;
+  which validates them; it reads no field of the connectivity. A patch
+  with faces of its own (M21) carries `mirror` and `outflow` fields,
+  every patch then, which TreeIOHDF5 must save under a new feature or
+  refuse;
 - the partition and the threads: `equalsplit`, `equalsplit_part`,
   `threaded_foreach` (`threading.jl`);
 - the device: `tohost`, `samebackend` (`device.jl`);
@@ -7615,6 +7640,8 @@ an outer face, on uniform meshes and on meshes of two and three levels,
 with the bound `N = 2G`; the mirror symmetry of a closed box under every
 face kind, stage P, and a bitant's mass and norm),
 `reflect_tests.jl` (M10), `outflow_tests.jl`, `rotate_tests.jl` (M12), `halfturn_tests.jl` (M14), `patch_tests.jl` (M17),
+`symmetry_tests.jl` (M21: a brick's faces given patch by patch, against
+the brick),
 `interpolate_tests.jl` (M11), `element_interpolate_tests.jl` and
 `atlas_tests.jl` (M19), `glue_tests.jl`, `glue_ball_tests.jl` and
 `glue_exchange_tests.jl` (M20),
@@ -7811,6 +7838,10 @@ torus and the seven-patch ball on every backend against the CPU: the
 state's round trip, the fill, the folds over the working array and over
 the state vector, a right-hand side through the whole state, and in 2D
 a regrid.
+`mpi_workload.jl`'s `T2` writes a brick's quarter and half turn as glue
+entries (M21) and prints whether the fill and a regrid at the seam are
+the brick seam's, which they are bit for bit at every rank count;
+`gpu_tests.jl` fills and regrids the same on every backend.
 
 `patch_tests.jl` holds the multi-patch forest's own tests (M17), each
 claim stated against a forest with no glue, as M12's are against the

@@ -752,7 +752,9 @@ end
 # Whether `fs`'s map across its forest's seam turns any variable: where it
 # does not, the axis projection is the identity and is not launched.
 function turns_variables(fs::FieldSet)
-    map = ishalfturn(fs.forest) ? fs.halfturn : fs.rotation
+    pt = patch_turn(fs.forest)                   # a turn on patches (M21)
+    half = ishalfturn(fs.forest) || (pt !== nothing && pt[2])
+    map = half ? fs.halfturn : fs.rotation
     return map !== nothing && map != 1:fs.nvars
 end
 
