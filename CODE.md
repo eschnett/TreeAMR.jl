@@ -4,22 +4,22 @@ TreeAMR.jl implements a tree-based (octree-style) AMR discretization for
 Julia. It provides the mesh, the storage, and the inter-grid operations —
 no physics.
 
-**Status.** Milestones M0–M8, M10, M11, M9a, M7, M12, M13, M14, M15
-and M16 are done. M17, multi-patch forests on uniform meshes, is
-implemented and accepted by TreeWaveOLDG, and awaits its release. M19,
-interpolation on element sets and forests of patches, has TreeAMR's
-steps 1–7 implemented; TreeWaveOLDG's acceptance remains. M20, finite
-differences on patches, has TreeAMR's step 4 implemented — ghosts
-interpolated across a glue; TreeWave on the patch systems remains. M22,
-closed blocks ([Closed blocks](#closed-blocks)), is released in 0.3.0,
-with TreeIOHDF5 0.2 and every downstream ported. M21, symmetries on
-patches ([Symmetries on patches](#symmetries-on-patches)), is done and
-released in 0.3.1. Next is visualization export (M9b). The plan is in
-[PLAN.md](PLAN.md).
-How the package got here — who decided what and when, the alternatives
-tried, measurements that later ones replaced, and the milestone records
-— is in [HISTORY.md](HISTORY.md); a step number such as "M7 step 6b" or
-"step 8" below names a step of the milestone records there
+**Status.** Milestones M0–M8, M10, M11, M9a, M7, M12–M17 and M21 are
+done; the latest, M21, symmetries on patches ([Symmetries on
+patches](#symmetries-on-patches)), is released in 0.3.1. M22, closed
+blocks ([Closed blocks](#closed-blocks)), is released in 0.3.0, with
+TreeIOHDF5 0.2 and every downstream ported; its step 3's vertex
+convergence table and step 9a are open. M19, interpolation on element
+sets and forests of patches, has TreeAMR's steps released (0.2.9);
+TreeWaveOLDG's acceptance has not been run. M20, finite differences on
+patches, has TreeAMR's side released (0.2.12) and TreeWave running on
+the annulus and the seven-patch ball; TreeWaveOLDG on TreeMultiPatch and
+TreeMultiPatch's registration remain. Next is visualization export
+(M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
+decided what and when, the alternatives tried, measurements that later
+ones replaced, and the milestone records — is in
+[HISTORY.md](HISTORY.md); a step number such as "M7 step 6b" or "step 8"
+below names a step of the milestone records there
 ([HISTORY.md](HISTORY.md#milestones)).
 
 **Contents**
@@ -627,9 +627,11 @@ its operators move whole elements between levels.
   a `RotationPair`, since the seam's transfers are turned copies of the
   cell and vertex stencils and the element operators have no turned
   form; a `UnifySchedule`, since a conservative element scheme needs
-  mortar fluxes, which it does not build; and `interpolate`, inside its
-  collective checks, since Gauss–Lobatto nodes need a basis of the
-  element's polynomial (**(open)**, see [Open questions](#open-questions)).
+  mortar fluxes, which it does not build; and `interpolate` with an
+  equally spaced basis such as `Lagrange`, inside its collective checks,
+  since Gauss–Lobatto nodes need the element's polynomial,
+  `ElementPolynomial` (M19, [Interpolation on element sets and
+  patches](#interpolation-on-element-sets-and-patches)).
   The boundary hooks are supported, at the face positions: refusing them
   would keep an element set out of every `regrid!` and
   `adapt_to_initial_data!` call that passes a hook for its other sets.
@@ -1748,7 +1750,8 @@ declared up front:
     So patch extents need not be distinct, nor disjoint: a cubed
     sphere's six patches may all be `[−1, 1]² × [r₀, r₁]`, their natural
     box. Nothing in the package maps a coordinate back to a block except
-    point location, which refuses a forest of patches
+    point location, which on a forest of patches takes a `PatchPoint` or
+    a physical point through the atlas
     ([Point interpolation](#point-interpolation)); everything else that
     carries a position gets it from a block. So the patch reaches a
     callback as a **number**: `patch(forest, k)` and `patch(forest,
@@ -8402,12 +8405,6 @@ Remaining, none blocking before their milestone:
   filled in one stage" under [Ghost filling](#ghost-filling) and the
   element sets under [Regridding](#regridding); how it came about is in
   [HISTORY.md](HISTORY.md#m16--element-centering).
-  - *Point interpolation of an element set.* `interpolate` refuses one:
-    its stencil assumes a uniform, continuous stored index
-    ([Point interpolation](#point-interpolation)), and an element set
-    needs a basis that maps a position to its element's nodes and
-    evaluates the element's polynomial there, which is proposed under
-    [Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches).
   - *A degree-preserving compatible coarse ghost.* `R` is exact to degree
     `P − 1` tangentially ([Operators](#operators)), and in `D ≥ 2` that
     costs an element scheme accuracy. TreeWaveOLDG measures about half an
@@ -8444,28 +8441,27 @@ Remaining, none blocking before their milestone:
   about is in [HISTORY.md](HISTORY.md#m17--multi-patch-forests-uniform).
   Whether the seams collapse into the glue table, which M17 left to
   Erik, M21 leaves for later ("The brick's seams stay" under
-  [Symmetries on patches](#symmetries-on-patches)). Point location on a forest of patches is proposed under
-  [Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches).
+  [Symmetries on patches](#symmetries-on-patches)). Point location on a
+  forest of patches, by `PatchPoint` or through an atlas, is M19's
+  ([Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches)).
 
   Not in M17, until an application asks: refinement across a glued face
   (the oriented prolongation, restriction and interface restriction, and
   2:1 balance through the table), which conformity keeps out; patch
-  corners for cell- and vertex-centered sets, which a finite-difference
-  code on a cubed sphere would need, and with them a reversed
-  vertex-like axis across a glue (Centerings), and point interpolation on a forest
-  of patches, both refused with their reasons; a per-interface variable
+  corners for cell- and vertex-centered sets that copy, but where two
+  glued faces compose, as at a turn's axis (M21), and with them a
+  reversed vertex-like axis across a glue (Centerings), refused with
+  their reasons; a per-interface variable
   map, for patch-local components; `CellBoundary(Relative(WithPatch(f)))`
   (Application interface); and the patch in `block_fold`'s
   `FoldPoint` and in the regrid criterion.
   Nonconforming or overlapping patches, whose interfaces are donor
   interpolation rather than a copy, are out of scope. The glue table's
   127 faces are a limit of the `Int8` that carries a face's index, not
-  of the design. **(proposed)** The patch layouts, their maps and their
-  atlases move from TreeWaveOLDG to a package of their own,
-  TreeMultiPatch ([PLAN.md](PLAN.md#m20--treemultipatch-and-finite-differences-on-patches));
-  and a finite-difference set is filled across a glue by
-  interpolation, and holds every glued face point on each patch holding
-  it, the copies averaged by stage A
+  of the design. The patch layouts, their maps and their atlases are a
+  package of their own, TreeMultiPatch (M20); a finite-difference set is
+  filled across a glue by interpolation, and holds every glued face
+  point on each patch holding it, the copies averaged by stage A
   ([Finite differences across a glue](#finite-differences-across-a-glue)).
   An interpolated set needs neither the patch corners nor the reversed
   vertex-like axis above.

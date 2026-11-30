@@ -21,25 +21,24 @@ the mesh with a set of finer meshes.
 See [CODE.md](CODE.md) for the full design document, [PLAN.md](PLAN.md)
 for the milestone roadmap and [HISTORY.md](HISTORY.md) for how the
 package got here, or the [documentation](https://eschnett.github.io/TreeAMR.jl/dev).
-The package has completed milestone **M16** (after M8's every
+The package has completed milestone **M21** (after M8's every
 centering, per-field-set ghost widths and conservation at coarse-fine
 faces, M10's reflecting boundaries as a property of the domain, M11's
 interpolation to arbitrary points, M9a's checkpoint and restart, M7's
 distribution over MPI, M12's rotating symmetry, M13's faster ghost
-fill on nested meshes, M14's half turn, M15's folds over points, and
-M16's element centering), and M17's multi-patch forests are
-implemented and accepted downstream, pending their release; M19's
-point interpolation on element sets and forests of patches, through an
-application's atlas, is implemented, pending TreeWaveOLDG's
-acceptance; M20's ghosts interpolated across a glue, for finite
-differences on a cubed sphere, are implemented, pending TreeWave's
-use; M22's closed blocks, in which a vertex-like dimension owns both
-face planes of a block and the fill makes every copy of a shared point
-one number, came with 0.3.0 and the changes a downstream makes for it
-(the [migration note](docs/src/migration.md)); and M21's symmetries on
-patches — mirror planes and quarter and half turns on a forest of
-patches, so that a ball of patches is computed in a half, a quarter or
-an eighth of it — are done and came with 0.3.1. M7 is measured on a
+fill on nested meshes, M14's half turn, M15's folds over points,
+M16's element centering and M17's multi-patch forests): its
+symmetries on patches — mirror planes and quarter and half turns on a
+forest of patches, so that a ball of patches is computed in a half, a
+quarter or an eighth of it — came with 0.3.1. M22's closed blocks, in
+which a vertex-like dimension owns both face planes of a block and the
+fill makes every copy of a shared point one number, came with 0.3.0 and
+the changes a downstream makes for it (the [migration
+note](docs/src/migration.md)). M19's point interpolation on element sets
+and forests of patches, through an application's atlas, came with
+0.2.9, its downstream acceptance not yet run; M20's ghosts interpolated
+across a glue, for finite differences on a cubed sphere, came with
+0.2.12, and TreeWave's wave runs on them on the seven-patch ball. M7 is measured on a
 cluster: weak scaling to four nodes, the distributed run on CUDA GPUs
 with and without a CUDA-aware MPI, and checkpoints. A first checkpoint,
 one shared file written through MPI-IO, lost data between nodes on the
@@ -69,8 +68,8 @@ M17 glues several bricks of roots, patches, at their faces, their axes
 permuted and reversed as each glue says, for an annulus or a cubed
 sphere on uniform meshes; the coordinates stay logical, patch by patch,
 and the application's map places each patch's points. It is
-implemented and accepted by TreeWaveOLDG, whose scalar wave converges
-at order `P` on a four-patch annulus, and awaits its release.
+accepted by TreeWaveOLDG, whose scalar wave converges at order `P` on a
+four-patch annulus, and was released in 0.2.8.
 Next is visualization output (M9b).
 
 This package is still under development. It is ready for experimental use.

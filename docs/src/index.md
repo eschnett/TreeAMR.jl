@@ -93,17 +93,16 @@ in one stage, with a coarse-fine coupling that keeps a
 summation-by-parts scheme's discrete energy an exact invariant. A regrid
 refines and coarsens them exactly to the element's degree.
 
-M17, implemented, accepted by TreeWaveOLDG and awaiting its
-release, glues several bricks of roots, *patches*, at their faces, for
-an annulus or a cubed sphere on uniform meshes (see
-[Forests of patches](@ref)). M19, implemented and awaiting
-TreeWaveOLDG's acceptance, interpolates element sets through the
-element's own polynomial and forests of patches at logical points or,
-through the application's atlas, physical ones ([`locate`](@ref),
-[`ElementPolynomial`](@ref)). M20, implemented in TreeAMR and awaiting
-TreeWave's use, fills a finite-difference set's ghosts across a glue by
+M17, released in 0.2.8, glues several bricks of roots, *patches*, at
+their faces, for an annulus or a cubed sphere on uniform meshes (see
+[Forests of patches](@ref)). M19, released in 0.2.9, interpolates
+element sets through the element's own polynomial and forests of
+patches at logical points or, through the application's atlas, physical
+ones ([`locate`](@ref), [`ElementPolynomial`](@ref)). M20, released in
+0.2.12, fills a finite-difference set's ghosts across a glue by
 interpolation through the atlas, for the kinked maps of a cubed sphere
-(`glue = :interpolate` on a [`FieldSet`](@ref)). M22, closed blocks,
+(`glue = :interpolate` on a [`FieldSet`](@ref)), as TreeWave's wave on
+the seven-patch ball does. M22, closed blocks,
 which this documentation describes, came with 0.3.0; what a downstream
 changes for it is in [Moving to closed blocks](migration.md). M21, done
 and released in 0.3.1, gives a forest of patches the symmetries a brick
@@ -545,12 +544,15 @@ true
 The meshes are uniform across a glued face: [`balance!`](@ref) keeps
 the leaves on either side of one at the same level. A ghost region
 beyond two glued faces at once, at a patch corner where three or more
-patches meet, is refused by the schedule for cell- and vertex-centered
-sets, unless both orders of crossing the two faces agree, as at a
-turn's axis; element sets are filled on faces only and never reach one, so a
-cubed sphere runs them. Point location, and so [`interpolate`](@ref),
-refuses a forest of patches, since a logical position names a point in
-each patch. See "A multi-patch forest" under "Domain and boundaries"
+patches meet, is refused by the schedule for a cell- or vertex-centered
+set that copies across a glue, unless both orders of crossing the two
+faces agree, as at a turn's axis. A set interpolated across a glue
+(`glue = :interpolate`) has a source there like any other ghost, and
+element sets are filled on faces only and never reach one, so a cubed
+sphere runs both. A logical position names a point in each patch, so
+point location on a forest of patches takes a [`PatchPoint`](@ref), or a
+physical point through the application's atlas (see [Interpolating to
+points](@ref)). See "A multi-patch forest" under "Domain and boundaries"
 and "Glued faces" under "Ghost filling" in the design document.
 
 A forest of patches has the symmetries a brick has (M21), so that a

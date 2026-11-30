@@ -7,13 +7,15 @@ milestone records, the downstream checks and the release history. The
 current design, with the reasons for it, is in [CODE.md](CODE.md), and
 the plan in [PLAN.md](PLAN.md). The sections follow CODE.md's.
 
-**Step numbers.** The milestones M0–M17 are those of
+**Step numbers.** The milestones M0–M22 are those of
 [PLAN.md](PLAN.md), numbered in the order they were planned and done in
-the order M0–M6, M8, M10, M11, M9a, M7, M12, M13, M14, M15, M16; M17 is
-implemented and not yet done. Several were built in
+the order M0–M6, M8, M10, M11, M9a, M7, M12, M13, M14, M15, M16, M17,
+M22 (released, two items open) and M21; M19 and M20 have TreeAMR's
+steps done and a downstream's left. Several were built in
 numbered steps — M8a steps 1–3 and M8b steps 4–5, M7 steps 0–9 with a
 step 6b, M12 steps 0–10, M13 steps 1–4, M14 steps 0–8, M16 steps 1–8,
-M17 steps 1–8 — and a reference
+M17 steps 1–8, M19 steps 1–9, M20 steps 1–6 with a step 3b, M21 steps
+1–7, M22 steps 1–11 with steps 9a and 10b–10f — and a reference
 such as "M7 step 6b", or "step 8" inside a milestone's record, names one
 of them. Each milestone's steps are listed in its record under
 [Milestones](#milestones).
@@ -4459,8 +4461,8 @@ M12 was decided with Erik, after M7 and before M9b.
 
 - **M17 — Multi-patch forests (uniform).** *(Specified 2026-11-02.
   Implemented the same day, steps 1–8; accepted by TreeWaveOLDG on
-  2026-11-07; not done — the releases remain, as
-  [PLAN.md](PLAN.md#m17--multi-patch-forests-uniform) lists.)* Several
+  2026-11-07; done that day, released in TreeAMR 0.2.8 and TreeIOHDF5
+  0.1.7.)* Several
   root bricks, patches, glued at their faces by signed axis
   permutations, on uniform meshes, so that an application can solve on
   an annulus or a cubed sphere: the patches form of `Forest`, the
@@ -4689,12 +4691,24 @@ M12 was decided with Erik, after M7 and before M9b.
   per-dimension gradient sets cannot take a cubed sphere's axis swaps —
   and diagonal metrics only.
 
+  *The releases (2026-11-07).* What PLAN.md had left after the
+  acceptance: a TreeAMR release once TreeWave's and TreeHydro's suites
+  passed against the checkout, then TreeIOHDF5's 0.1.6 (element sets)
+  and a release of its own for the feature `patches`, with `[compat]
+  TreeAMR` the new version alone, since its save calls
+  `patch_keywords`, and its `[sources]` path entries removed. TreeAMR
+  0.2.8 carries the branch (eschnett/TreeAMR.jl#35), with the CI tiers
+  and the parallel test groups merged before it; TreeIOHDF5 0.1.6 came
+  on 2026-11-01, and 0.1.7 (eschnett/TreeIOHDF5.jl#11) saves a forest of
+  patches, `[compat] TreeAMR = "=0.2.8"`.
+
 ### M19 — Interpolation on element sets and patches
 
 - **M19 — Interpolation on element sets and patches.** *(Designed with
   Erik on 2026-11-08; steps 1–7, TreeAMR's, implemented from 2026-11-09
-  on the branch `eschnett-claude/m19-implementation-40c9c9`; steps 8–9
-  are TreeWaveOLDG's.)* Point interpolation on element sets and forests
+  on the branch `eschnett-claude/m19-implementation-40c9c9` and released
+  in 0.2.9 that day (eschnett/TreeAMR.jl#39); steps 8–9 are
+  TreeWaveOLDG's, and not run.)* Point interpolation on element sets and forests
   of patches, as designed in
   [CODE.md](CODE.md#interpolation-on-element-sets-and-patches); the
   design's decisions are under [Point interpolation](#point-interpolation).
@@ -7248,6 +7262,17 @@ M12 was decided with Erik, after M7 and before M9b.
     side nor a per-step callback is added. The three options' costs
     above are the reason; the migration note's "Settle a state before
     reading it" is the rule.
+- *Step 11, the releases (2026-11-27 and 28).* `m22` merged into `main`
+  (eschnett/TreeAMR.jl#54) and TreeAMR 0.3.0 registered on 2026-11-27
+  (JuliaRegistries/General#178047), TreeIOHDF5 0.2.0
+  (eschnett/TreeIOHDF5.jl#16) with it, an API break for every
+  downstream. The ports merged on 2026-11-28: eschnett/TreeWave.jl#15,
+  eschnett/TreeHydro.jl#16, eschnett/TreeGRRMHD.jl#22,
+  eschnett/TreeGeneralizedHarmonic.jl#39, eschnett/TreeWaveGR.jl#3,
+  eschnett/TreeWaveOLDG.jl#27 and eschnett/TreeMultiPatch.jl#2. M21
+  resumed on 0.3.0 the next day. Two items stay open, marked in
+  `CODE.md`: the vertex convergence table of step 3, which awaits Erik's
+  review, and step 9a, whether stage 0 merges into phase 1.
 
 ## Downstream checks
 
