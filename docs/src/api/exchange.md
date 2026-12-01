@@ -14,6 +14,8 @@ GhostSchedule
 isstale
 fill_ghosts!
 unify!
+isunified
+unified_deviation
 boundary_by_coordinates
 CellBoundary
 Relative

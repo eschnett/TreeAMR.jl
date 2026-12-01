@@ -40,8 +40,8 @@ to make, in one place.
   shared point has its weight once in total.
 - `primary_mask(fs)` and `isprimary(mask, i…, b)` say which copies are
   primaries. `map_blocks!` does not skip secondaries; a kernel that
-  skips them through the mask must call `unify!(du, …)` afterwards,
-  since the entries it leaves are not defined.
+  skips them through the mask leaves entries that are not defined until
+  the `unify!(du, …)` every right-hand side ends with.
 
 ## Walls
 
@@ -64,30 +64,34 @@ to make, in one place.
   `unify!(flux, UnifySchedule(flux))`, which gives every secondary copy
   of a face value its primary's (the fine faces' area-weighted sum at a
   coarse-fine face). It takes no `Operators`.
-- `unify!(v, fs, schedule)` applies the same to a state vector; it is
-  optional inside a run (the fill unifies the working array on every
-  call, so no right-hand side reads a stale copy) but keeps a state's
-  secondaries equal to their primaries, and is required after a
-  right-hand side that skips secondaries.
-- **Settle a state before reading it.** The state vector an integrator
-  returns holds each secondary as integrated, with its own block's
-  stencil; only the next fill overwrites it. At a coarse-fine face the
-  fine primary's stencil reads a prolongated ghost and the coarse
-  secondary's does not, so their `du` differ by `O(h^min(q, p−2))`
-  (scheme order `q`, prolongation order `p`), which the secondary
-  integrates with no feedback: on TreeWave's sine wave after a quarter
-  period, π/2 at every `N` at `p = 2`, `O(h²)` at `p = 4` and 6. An
-  error norm, `volume_weighted_norm` or `total_mass` of a state, an
-  output, a checkpoint, a symmetry check or a `scatter!` into `regrid!`
-  without a fill reads those stale copies. Unify first,
-  `unify!(copy(u), fs, schedule)` (across an interpolated glue it makes
-  the copies their mean); where the hook prescribes a wall, `unify!`
-  cannot write it, so `scatter!`, `fill_ghosts!` with the hook and
-  `gather!` instead. An adaptive integrator's error estimate is not
-  affected (measured: the same steps raw or unified). TreeAMR does not
-  unify a state for you, at a step's end or in a right-hand side: that
-  would cost every step of every run, and one `unify!` per read is the
-  cheapest (Erik's decision, 2026-11-27).
+- `unify!(v, fs, schedule)` applies the same to a state vector, and
+  **every right-hand side ends with `unify!(du, fs, schedule)`**: every
+  state an application stores is unified at all times, every copy of a
+  shared point holding the value the fill would give it. Initial data
+  after `gather!`, a perturbation, a limiter where it wrote and a regrid
+  unify after they write, and at a prescribed wall `du` is the hook's
+  time derivative, written before the `unify!`. [Keeping every state
+  unified](unified.md) has the rule, why, what it costs and what each
+  repository changes; it replaces this note's earlier "Settle a state
+  before reading it" and Erik's decision of 2026-11-27 that TreeAMR does
+  not unify for you (Erik's decision, 2026-12-01).
+- **Why a state must not be left to drift.** The state vector an
+  integrator returns would otherwise hold each secondary as integrated,
+  with its own block's stencil; only the next fill overwrites the
+  working array's. At a coarse-fine face the fine primary's stencil
+  reads a prolongated ghost and the coarse secondary's does not, so
+  their `du` differ by `O(h^min(q, p−2))` (scheme order `q`,
+  prolongation order `p`), which the secondary would integrate with no
+  feedback: on TreeWave's sine wave after a quarter period, π/2 at every
+  `N` at `p = 2`, `O(h²)` at `p = 4` and 6. An error norm,
+  `volume_weighted_norm` or `total_mass` of a state, an output, a
+  checkpoint, a symmetry check or a `scatter!` into `regrid!` without a
+  fill reads those copies. `unify!(du)` at the end of every right-hand
+  side keeps them their primaries', bit for bit where every copy is one
+  value and to rounding where a coarse copy is a restriction along a
+  cell-like dimension; `isunified(u, fs, schedule)` checks it without a
+  second state vector. An adaptive integrator's error estimate is not
+  affected (measured: the same steps raw or unified).
 - **Decide what a Dirichlet hook does with the wall.** Under half-open
   ownership the low outer plane was evolved and the high one was a ghost
   the hook wrote; now both are own points, evolved unless the hook says
@@ -127,8 +131,12 @@ to make, in one place.
 - A hand-written loop over `interiorview` that counts or sums visits
   every copy; skip the secondaries with `isprimary(primary_mask(fs), i…,
   b)`, as `primaries = true` does.
-- After `regrid!`: rebuild the schedule, then fill or `unify!`, then
-  `gather!`. `regrid!` leaves the unification to the next fill.
+- After `regrid!`: rebuild the schedule, then `fill_ghosts!` with the
+  hook (or `unify!` the working array where no hook prescribes a wall),
+  then `gather!`, which gives a unified state. `regrid!` holds no
+  schedule of the new mesh and leaves stages W, P and 0 to that fill.
+  `adapt_to_initial_data!` ends with such a fill itself, so a `gather!`
+  after it is unified.
 
 ## Seams, glues and pairs
 

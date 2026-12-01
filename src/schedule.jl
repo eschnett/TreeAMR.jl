@@ -2657,17 +2657,24 @@ end
 # pieces of one key merge into one box where they fill one. A piece whose
 # factor is 1 for every variable is left out when the variables' parities
 # are known (`parities`, empty when they are not), so a set of even
-# variables has no stage P.
+# variables has no stage P. Across a glue the set is interpolated at
+# (`acrossglue = false`) every patch's copy of a point is a primary of its
+# own, which stage 0 does not reach from another patch, so each is
+# projected: projecting only the lowest patch's left the others' odd
+# values standing, and the next stage A averaged them with the projected
+# zero, halving an odd variable on a mirror plane at a glue at every
+# unification instead of zeroing it (HISTORY.md, "M22 — Closed blocks").
 function selfimage_sources!(pairs::TransferPairs{D}, forest::Forest{D}, c::NTuple{D,Int},
                             j::Int, b::Int,
-                            parities::Vector{NTuple{D,Parity}}; bits=nothing) where {D}
+                            parities::Vector{NTuple{D,Parity}}; bits=nothing,
+                            acrossglue::Bool=true) where {D}
     any(==(1), c) || return nothing
     k = forest.leaves[j]
     face(d, s) = wall_direction(forest, k, ntuple(e -> e == d ? s : 0, D))[2][d]
     refl = ntuple(d -> c[d] == 1 ? (face(d, -1) == ReflectingFace,
                                      face(d, 1) == ReflectingFace) : (false, false), D)
     any(r -> r[1] || r[2], refl) || return nothing
-    bits = bits === nothing ? primary_bits(forest, j, c) : bits
+    bits = bits === nothing ? primary_bits(forest, j, c; acrossglue=acrossglue) : bits
     # The mirror label of each wall plane (M21), the dimension itself on a
     # brick: the parity the projection takes is the variable's under it.
     pk = patch(forest, k)
@@ -3404,8 +3411,10 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
     ppairs = TransferPairs{D}()
     if closed
         for b in 1:nb
+            # The bits stage 0's search decided, with `acrossglue =
+            # !interpolated`: a patch's own primaries on an interpolated glue.
             selfimage_sources!(ppairs, forest, stags, offset + b, b, parity;
-                               bits=interpolated ? nothing : allbits[b])
+                               bits=allbits[b])
         end
     end
     selfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, factorcol, axesof)

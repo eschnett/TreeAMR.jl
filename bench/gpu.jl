@@ -134,6 +134,10 @@ function main()
 
     u = statevector(fs)
     gather!(u, fs)
+    # Every right-hand side ends with `unify!(du, …)`, and initial data are
+    # unified after `gather!` ("Copies in a state" in CODE.md); on this
+    # cell-centered set it finds nothing to do.
+    unify!(u, fs, schedule)
     du = similar(u)
     dua = statearray(du, fs)
 
@@ -141,6 +145,7 @@ function main()
         scatter!(fs, u)
         fill_ghosts!(fs, schedule)
         map_blocks!(bench_rhs_kernel!, fs, dua, fs.work, spacings, Val(D), Val(fs.G))
+        unify!(du, fs, schedule)
     end
 
     # The device flagging sweep, over a threshold that fires somewhere.

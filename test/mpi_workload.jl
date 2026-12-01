@@ -173,6 +173,9 @@ function wave_rhs!(du, u, fs, sched, spacings, ::Val{D}, ::Val{G}, boundary) whe
     scatter!(fs, u)
     fill_ghosts!(fs, sched; boundary=boundary)
     map_blocks!(wave_kernel!, fs, statearray(du, fs), fs.work, spacings, Val(D), Val(G))
+    # Every right-hand side ends here: the state stays unified ("Copies in
+    # a state" in CODE.md).
+    unify!(du, fs, sched)
     return du
 end
 
@@ -229,10 +232,11 @@ function wave_case(tag, forest::Forest{D}; G, centering, ops, steps, parity=noth
     emit(tag, "filled", digest(gathered(forest, fs.work)))
 
     u = statevector(fs)
-    gather!(u, fs)
+    gather!(u, fs)                      # unified: the fill above wrote every copy
     dt = 0.2 * minimum_spacing(forest)
     rk4!(u, fs, sched, dt, steps, Val(D), Val(fs.G), boundary)
     emit(tag, "state", digest(gathered(forest, u)))
+    emit(tag, "unified", isunified(u, fs, sched))
     scatter!(fs, u)
     fill_ghosts!(fs, sched; boundary=boundary)
     work = digest(gathered(forest, fs.work))
@@ -465,6 +469,7 @@ function burgers_rhs!(du, u, state, fluxes, sched, ischeds, spacings, ::Val{D},
     end
     map_blocks!(divergence_kernel!, state, statearray(du, state),
                 map(f -> f.work, fluxes), spacings, Val(D), Val(GF))
+    unify!(du, state, sched)
     return du
 end
 
@@ -498,6 +503,7 @@ function burgers_case(tag, forest::Forest{D}; G, ops, steps) where {D}
         @. u = (u + 2 * (u2 + dt * k)) / 3
     end
     emit(tag, "state", digest(gathered(forest, u)))
+    emit(tag, "unified", isunified(u, state, sched))
     # The fluxes of the final state, after the fixup, ghosts and all.
     burgers_rhs!(k, u, args...)
     for d in 1:D
@@ -590,11 +596,15 @@ function tracked_pulse_case(tag; cycles, steps)
         regridded("$tag.$cycle", forest, (fs => sched,); flags=pulse_flags(fs, 2),
                   buffer=2, boundary=boundary)
         sched = GhostSchedule(fs, OPS4)
+        # The regrid recipe: rebuild, fill, gather, which leaves the state
+        # unified.
+        fill_ghosts!(fs, sched; boundary=boundary)
         u = statevector(fs)
         gather!(u, fs)
         rk4!(u, fs, sched, 0.2 * minimum_spacing(forest), steps, Val(D), Val(fs.G),
              boundary)
         emit("$tag.$cycle", "state", digest(gathered(forest, u)))
+        emit("$tag.$cycle", "unified", isunified(u, fs, sched))
         scatter!(fs, u)
         emit("$tag.$cycle", "sum l2", @sprintf("%.17g", volume_weighted_norm(fs, u)))
     end
@@ -655,6 +665,7 @@ function burgers_regrid_case(tag; cycles, steps)
         end
         scatter!(state, u)
         emit("$tag.$cycle", "state", digest(gathered(forest, u)))
+        emit("$tag.$cycle", "unified", isunified(u, state, sched))
         emit("$tag.$cycle", "sum mass", @sprintf("%.17g", total_mass(state, 1)))
     end
     mass = total_mass(state, 1)
@@ -880,6 +891,7 @@ function empty_rank_case(tag)
     gather!(u, fs)
     rk4!(u, fs, sched, 0.2 * minimum_spacing(forest), 3, Val(D), Val(fs.G), EMPTY_HOOK)
     emit(tag, "state", digest(gathered(forest, u)))
+    emit(tag, "unified", isunified(u, fs, sched))
     scatter!(fs, u)
     reductions(tag, fs, u)
 
@@ -1049,6 +1061,7 @@ function rotating_empty_case(tag)
     gather!(u, fs)
     rk4!(u, fs, sched, 0.2 * minimum_spacing(forest), 3, Val(2), Val(fs.G), QUAD_HOOK)
     emit(tag, "state", digest(gathered(forest, u)))
+    emit(tag, "unified", isunified(u, fs, sched))
     scatter!(fs, u)
     reductions(tag, fs, u)
     _, pair = quad_sets(forest)
@@ -1299,8 +1312,13 @@ function glue_case(tag)
     emit(tag, "leaves", nleaves(forest), maxlevel(forest), digest(string(forest.leaves)))
     fs = FieldSet(forest, 2; G=3, centering=vertexcentered(2), glue=:interpolate)
     u = glue_state(fs)
-    scatter!(fs, u)
     sched = GhostSchedule(fs, OPSG; atlas=GlueTorus())
+    # A writer of the state unifies after it writes: the copies of a glued
+    # point, evaluated at positions that differ, become their mean.
+    emit(tag, "written-unified", isunified(u, fs, sched))
+    unify!(u, fs, sched)
+    emit(tag, "unified", isunified(u, fs, sched))
+    scatter!(fs, u)
     fill_ghosts!(fs, sched)
     emit(tag, "transfers", transfers(forest, sched))
     emit(tag, "filled", digest(gathered(forest, fs.work)))

@@ -37,7 +37,10 @@
 #     R  <mesh>  N  <form>  <best s>  <ns per own point>
 #
 # with `unify` timed alone too (the cost b and c add to their kernels),
-# and `fill` for scale. "Own point" is every point of `statelength`, so
+# and `fill` for scale. Every right-hand side now ends with `unify!(du)`,
+# a included ("Copies in a state" in `CODE.md`), so a complete right-hand
+# side of form a costs `a + unify`, and skipping the secondaries saves
+# what `a − b` and `a − c` say, the `unify` being paid either way. "Own point" is every point of `statelength`, so
 # the three forms share a denominator.
 #
 #     TREEAMR_BENCH_N        points per block edge (default 16)

@@ -175,6 +175,9 @@ function wave_rhs!(du, u, fs, sched, spacings, ::Val{D}, ::Val{G}, boundary) whe
     scatter!(fs, u)
     fill_ghosts!(fs, sched; boundary=boundary)
     map_blocks!(wave_kernel!, fs, statearray(du, fs), fs.work, spacings, Val(D), Val(G))
+    # Every right-hand side ends here, so the state stays unified ("Copies in
+    # a state" in CODE.md).
+    unify!(du, fs, sched)
     return du
 end
 
@@ -227,6 +230,7 @@ function wave_case(tag, forest::Forest{D}; G, centering, ops, steps,
     dt = T(0.2) * T(minimum_spacing(forest))
     rk4!(u, fs, sched, dt, steps, Val(D), Val(fs.G), boundary)
     emit(tag, "state", digest(gathered(forest, u)))
+    emit(tag, "unified", isunified(u, fs, sched))
     scatter!(fs, u)
     fill_ghosts!(fs, sched; boundary=boundary)
     emit(tag, "work", digest(gathered(forest, fs.work)))
@@ -308,6 +312,7 @@ function burgers_rhs!(du, u, state, fluxes, sched, ischeds, spacings, ::Val{D},
     end
     map_blocks!(divergence_kernel!, state, statearray(du, state),
                 map(f -> f.work, fluxes), spacings, Val(D), Val(GF))
+    unify!(du, state, sched)
     return du
 end
 
@@ -414,11 +419,14 @@ function tracked_pulse_case(tag; cycles, steps)
         regridded("$tag.$cycle", forest, (fs => sched,); flags=flags, buffer=2,
                   boundary=boundary)
         sched = GhostSchedule(fs, ops)
+        # The regrid recipe: rebuild, fill, gather — a unified state.
+        fill_ghosts!(fs, sched; boundary=boundary)
         u = statevector(fs)
         gather!(u, fs)
         rk4!(u, fs, sched, T(0.2) * T(minimum_spacing(forest)), steps, Val(D), Val(fs.G),
              boundary)
         emit("$tag.$cycle", "state", digest(gathered(forest, u)))
+        emit("$tag.$cycle", "unified", isunified(u, fs, sched))
         scatter!(fs, u)
         emit("$tag.$cycle", "sum l2", fmt(volume_weighted_norm(fs, u)))
     end
@@ -537,8 +545,10 @@ function glue_case(tag)
     fs = FieldSet{T}(forest, 2; G=3, centering=vertexcentered(2), glue=:interpolate,
                      backend=BACKEND)
     u = glue_state(fs)
-    scatter!(fs, u)
     sched = GhostSchedule(fs, ops; atlas=GlueTorus())
+    unify!(u, fs, sched)                # a writer of the state unifies after it
+    emit(tag, "unified", isunified(u, fs, sched))
+    scatter!(fs, u)
     fill_ghosts!(fs, sched)
     emit(tag, "filled", digest(gathered(forest, fs.work)))
     emit("#", tag, "glue", glue_messages(forest, sched)...)

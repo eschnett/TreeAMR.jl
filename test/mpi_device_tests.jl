@@ -87,6 +87,10 @@ numbers(lines, words...) =
     @test count(l -> occursin(" state ", l), serial) >= 4
     @test "B2 conserved true" in serial
     @test "M conserved true" in serial
+    # Every state printed after its steps is unified bit for bit ("Copies
+    # in a state" in CODE.md).
+    @test count(l -> occursin(r" unified true$", l), serial) >= 3
+    @test !any(l -> occursin(r" unified false$", l), serial)
     @test count(startswith("# pending until M22 step "), serial) == 0
     for n in RANKCOUNTS
         out = workload(n)

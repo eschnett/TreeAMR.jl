@@ -23,6 +23,22 @@
 #     TREEAMR_BENCH_N      cells per block edge (default 16)
 #     TREEAMR_BENCH_ROOTS  roots per edge (default 4)
 #     TREEAMR_BENCH_REPS   timed repetitions (default 10)
+#
+# Every right-hand side ends with `unify!(du, fs, schedule)` and the
+# initial data are unified after `gather!`, as every state an application
+# stores is unified at all times ("Copies in a state" under "Closed blocks"
+# in `CODE.md`). The default study's set is cell-centered, where `unify!`
+# finds nothing to do.
+#
+#     TREEAMR_BENCH_UNIFY  1: instead, the price of that `unify!(du)`
+#
+# prices it on vertex-centered sets in 3D at `N` (2 and 20 variables): a
+# uniform periodic brick of `ROOTS³` roots, the two-level brick below, and
+# the seven-patch ball of `test/helpers/ball.jl` (a cube of `2³` roots and
+# shells of `2` radial roots, `glue = :interpolate`, glue order 6). Per
+# mesh it prints the right-hand side without the `unify!` (scatter, fill
+# and kernel), the `unify!(du)` alone, its share of the two, and one RK4
+# step of IMEXRungeKutta by owner with the `unify!` in every evaluation.
 
 using TreeAMR
 using TreeAMR: threadchunks
@@ -67,13 +83,14 @@ function rhs!(du, u, p, t)
     fill_ghosts!(p.fs, p.schedule)
     map_blocks!(bench_rhs_kernel!, p.fs, statearray(du, p.fs), p.fs.work, p.spacings,
                 Val(D), Val(p.fs.G))
+    unify!(du, p.fs, p.schedule)
     return nothing
 end
 
 # The ownership partition of the state vector, as `test/imex_tests.jl`
 # defines and checks it.
 function state_partition(fs)
-    L = fs.forest.N^D * fs.nvars
+    L = prod(fs.forest.N .+ staggers(fs)) * fs.nvars
     parts = UnitRange{Int}[(first(r) - 1) * L + 1:last(r) * L
                            for r in threadchunks(nblocks(fs))]
     append!(parts, fill(1:0, Threads.nthreads() - length(parts)))
@@ -109,6 +126,7 @@ function main()
     fill_by_coordinates!((x, v) -> sin(2π * x[1]) + v, fs)
     u0 = statevector(fs)
     gather!(u0, fs)
+    unify!(u0, fs, p.schedule)
     du = similar(u0)
     dt = 0.1 * minimum_spacing(forest)
     far = 1e6 * dt                               # never reached
@@ -150,4 +168,92 @@ function main()
     return nothing
 end
 
-main()
+# The price of `unify!(du)` (`TREEAMR_BENCH_UNIFY=1`).
+
+# The index-free Laplacian of every variable over the spacing, the
+# five-point stencil of `bench_rhs_kernel!` per variable: on the ball the
+# spacing is the logical one, which prices the same reads.
+@kernel function unify_rhs_kernel!(du, @Const(work), @Const(spacings), ::Val{DD},
+                                   ::Val{GG}, nvars::Int) where {DD,GG}
+    I = @index(Global, NTuple)
+    b = I[DD + 1]
+    c = ntuple(d -> I[d] + GG[d], Val(DD))
+    h = spacings[b]
+    for v in 1:nvars
+        u0 = work[c..., v, b]
+        laplacian = zero(eltype(du))
+        for d in 1:DD
+            up = Base.setindex(c, c[d] + 1, d)
+            um = Base.setindex(c, c[d] - 1, d)
+            laplacian += work[up..., v, b] - 2 * u0 + work[um..., v, b]
+        end
+        du[ntuple(d -> I[d], Val(DD))..., v, b] = laplacian / (h * h)
+    end
+end
+
+struct UnifyProblem{F,S,V,H}
+    fs::F
+    schedule::S
+    spacings::V
+    hook::H
+end
+
+function rhs_nounify!(du, u, p::UnifyProblem, t)
+    scatter!(p.fs, u)
+    fill_ghosts!(p.fs, p.schedule; boundary=p.hook)
+    map_blocks!(unify_rhs_kernel!, p.fs, statearray(du, p.fs), p.fs.work, p.spacings,
+                Val(D), Val(p.fs.G), p.fs.nvars)
+    return nothing
+end
+
+function rhs_unify!(du, u, p::UnifyProblem, t)
+    rhs_nounify!(du, u, p, t)
+    unify!(du, p.fs, p.schedule)
+    return nothing
+end
+
+function unify_meshes()
+    D == 3 || error("TREEAMR_BENCH_UNIFY prices 3D meshes; got TREEAMR_BENCH_D=$D")
+    ops = Operators(prolongation=4, restriction=4)
+    uniform = Forest(ntuple(_ -> ROOTS, D); N=N, periodic=ntuple(_ -> true, D),
+                     extents=ntuple(_ -> (0.0, 1.0), D))
+    ball = seven_ball(2, 2)
+    return [("uniform", uniform, G, ops, nothing, nothing),
+            ("refined", build_forest(), G, ops, nothing, nothing),
+            ("ball", ball_forest(ball; N=N), 3, BALL_OPS, ball,
+             ball_hook((x, p) -> 0.0))]
+end
+
+function unify_main()
+    @printf("threads=%d D=%d N=%d roots=%d\n", Threads.nthreads(), D, N, ROOTS)
+    @printf("#mesh\tnvars\tblocks\trhs_ms\tunify_ms\tshare_pct\tstep_ms\tstep_share_pct\n")
+    for (name, forest, g, ops, atlas, hook) in unify_meshes(), nvars in (2, 20)
+        fs = FieldSet(forest, nvars; G=g, centering=vertexcentered(D),
+                      glue=atlas === nothing ? :copy : :interpolate)
+        sched = atlas === nothing ? GhostSchedule(fs, ops) :
+                GhostSchedule(fs, ops; atlas=atlas)
+        p = UnifyProblem(fs, sched, block_spacings(forest), hook)
+        fill_by_coordinates!((x, v) -> sin(2π * x[1]) * cos(2π * x[2]) + v, fs)
+        u0 = statevector(fs)
+        gather!(u0, fs)
+        unify!(u0, fs, sched)
+        du = similar(u0)
+        t_rhs = best(() -> rhs_nounify!(du, u0, p, 0.0))
+        t_unify = best(() -> unify!(du, fs, sched))
+        dt = 0.01 * minimum_spacing(forest)
+        integ = IRK.init(IRK.IMEXProblem(rhs_unify!, nothing, u0, (0.0, 1e6 * dt), p),
+                         IRK.RK4(); dt=dt, partition=state_partition(fs))
+        t_step = best(() -> IRK.step!(integ))
+        @printf("%s\t%d\t%d\t%.3f\t%.3f\t%.1f\t%.3f\t%.1f\n", name, nvars, nblocks(fs),
+                1e3 * t_rhs, 1e3 * t_unify, 100 * t_unify / t_rhs, 1e3 * t_step,
+                100 * 4 * t_unify / t_step)
+    end
+    return nothing
+end
+
+if get(ENV, "TREEAMR_BENCH_UNIFY", "0") == "1"
+    include(joinpath(@__DIR__, "..", "test", "helpers", "ball.jl"))
+    Base.invokelatest(unify_main)
+else
+    main()
+end

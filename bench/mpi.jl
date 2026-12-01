@@ -32,7 +32,8 @@
 #
 #     rhs                 scatter! → fill_ghosts! → map_blocks! of a wave
 #                         right-hand side (bench/threads.jl's, over every
-#                         pair of variables)
+#                         pair of variables) → unify!(du), which on this
+#                         cell-centered set finds nothing to do
 #     fill_ghosts         the ghost fill alone
 #     fill_locals         its local groups alone, stage by stage, no packs,
 #                         unpacks or messages (internal calls)
@@ -336,6 +337,10 @@ function run_mesh(mesh)
 
     u = statevector(fs)
     gather!(u, fs)
+    # Every right-hand side ends with `unify!(du, …)`, and initial data are
+    # unified after `gather!` ("Copies in a state" in CODE.md); on this
+    # cell-centered set it finds nothing to do.
+    unify!(u, fs, schedule)
     du = similar(u)
     dua = statearray(du, fs)
     sync() = synchronize(BACKEND)
@@ -345,6 +350,7 @@ function run_mesh(mesh)
         fill_ghosts!(fs, schedule)
         map_blocks!(bench_rhs_kernel!, fs, dua, fs.work, spacings, Val(D), Val(fs.G),
                     Val(NVARS))
+        unify!(du, fs, schedule)
         sync()
     end
     # The pieces of a fill, through the internals `run_stage!` calls.

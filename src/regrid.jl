@@ -1212,14 +1212,20 @@ every stored copy of a point, own or ghost, the value of the finest
 level holding it; where a *kept* block holds the
 same point at the finest level holding it, a second pass gives the
 created copy the kept block's value, which is evolved where the created
-one is interpolated. Stages P and 0 are not run: the first
-[`fill_ghosts!`](@ref) or [`unify!`](@ref) with the rebuilt schedule
-runs them, so the order is regrid, rebuild the schedule, fill or
-`unify!`, then [`gather!`](@ref). A `gather!` before that takes every
-copy as the transfer left it: the copies of a point on one level equal,
-a coarse copy its fine primary's restriction only to the operators'
-order along a cell-like dimension (exactly along a vertex-like one), and
-an odd variable on a reflecting wall zero.
+one is interpolated. Stages W, P and 0 are not run, since they need the
+schedule of the new mesh, which the application builds next: the first
+[`fill_ghosts!`](@ref) with the rebuilt schedule runs them, so the order
+is regrid, rebuild the schedule, fill, then [`gather!`](@ref), and the
+state gathered is unified, as every stored state must be ("Copies in a
+state" under "Closed blocks" in `CODE.md`). Where no hook prescribes a
+wall, [`unify!`](@ref) on the working array does as well as the fill. A
+`gather!` without either takes every copy as the transfer left it: the
+copies of a point on one level equal, a coarse copy its fine primary's
+restriction only to the operators' order along a cell-like dimension
+(exactly along a vertex-like one), an odd variable on a reflecting wall
+zero, and a prescribed wall's points of a refined block interpolated,
+not the hook's. Building the schedule here to unify with it would double
+the most expensive part of a regrid.
 
 An element-centered set (M16, [`ElementLocal`](@ref) operators) is
 refined by its elements' polynomials evaluated at the fine nodes and
@@ -1242,10 +1248,10 @@ stale and the state vector has changed length, so an application must
 rebuild both:
 
 ```julia
-if regrid!(forest, fs => schedule; flags = flags)
+if regrid!(forest, fs => schedule; flags = flags, boundary = hook)
     schedule = GhostSchedule(fs, operators)
-    unify!(fs, schedule)                     # one value per point (M22)
-    u = statevector(fs); gather!(u, fs)      # then reinit! the integrator
+    fill_ghosts!(fs, schedule; boundary = hook)  # one value per point (M22)
+    u = statevector(fs); gather!(u, fs)          # unified; reinit! the integrator
 end
 ```
 
@@ -1465,7 +1471,10 @@ with `f(x) -> vals`, which the cycle simply hands on, and which is what
 an initial state definable only as a whole needs; `buffer` is passed on
 to [`regrid!`](@ref). Returns `(schedule, passes, converged)`;
 `converged` is `false` if the hierarchy was still changing when
-`maxpasses` ran out.
+`maxpasses` ran out. The cycle ends with a fill of the data on the final
+mesh, with `boundary`, so the working array is unified and a `gather!`
+gives the unified state a run starts from ("Copies in a state" under
+"Closed blocks" in `CODE.md`).
 
 The criterion is given exactly one of two ways:
 
@@ -1534,8 +1543,14 @@ function adapt_to_initial_data!(fs::FieldSet{T,D}, operators::Operators;
                           boundary=boundary, transfer=false)
         schedule = GhostSchedule(fs, operators; atlas=atlas)
         fill_by_coordinates!(initial, fs)
-        changed || return (schedule, pass, true)
+        if !changed
+            # The data on the final mesh, unified: a `gather!` gives a
+            # unified state ("Copies in a state" in CODE.md).
+            fill_ghosts!(fs, schedule; boundary=boundary)
+            return (schedule, pass, true)
+        end
     end
+    fill_ghosts!(fs, schedule; boundary=boundary)
     return (schedule, Int(maxpasses), false)
 end
 
@@ -1564,8 +1579,12 @@ function adapt_to_initial_data!(pair::RotationPair, operators::Operators;
         schedules = (GhostSchedule(a, operators), GhostSchedule(b, operators))
         fill_by_coordinates!(inits[1], a)
         fill_by_coordinates!(inits[2], b)
-        changed || return (schedules, pass, true)
+        if !changed
+            fill_ghosts!(pair, schedules; boundary=boundary)   # unified, as above
+            return (schedules, pass, true)
+        end
     end
+    fill_ghosts!(pair, schedules; boundary=boundary)
     return (schedules, Int(maxpasses), false)
 end
 
@@ -1583,20 +1602,27 @@ function adapt_to_initial_data!(pairs::Tuple{Vararg{Pair}}; initial::Tuple,
                        GhostSchedule(e.fs, e.ops; atlas=atlas), entries)
     refill() = foreach(e -> e.init === nothing || fill_by_coordinates!(e.init, e.fs),
                        entries)
-    schedules = build()
-    refill()
-
-    for pass in 1:maxpasses
+    function fillall()
         for (e, sched) in zip(entries, schedules)
             sched === nothing && continue
             fill_ghosts!(e.fs, sched; boundary=(e.hook === nothing ? boundary : e.hook))
         end
+    end
+    schedules = build()
+    refill()
+
+    for pass in 1:maxpasses
+        fillall()
         changed = regrid!(forest, map((e, sched) -> e.fs => sched, entries, schedules);
                           flags=criterion(sets), buffer=buffer, transfer=false)
         schedules = build()
         refill()
-        changed || return (schedules, pass, true)
+        if !changed
+            fillall()                          # unified, as in the one-set form
+            return (schedules, pass, true)
+        end
     end
+    fillall()
     return (schedules, Int(maxpasses), false)
 end
 

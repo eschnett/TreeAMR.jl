@@ -7,7 +7,7 @@
 # does that and formats the result.
 #
 # What is measured is the per-evaluation path an application actually
-# pays for — scatter, ghost fill, RHS kernel — plus the two
+# pays for — scatter, ghost fill, RHS kernel, `unify!(du)` — plus the two
 # regrid-frequency host-side passes (building the schedule, regridding),
 # because those are the parts that would otherwise cap the speedup by
 # Amdahl's law.
@@ -101,6 +101,10 @@ function main()
 
     u = statevector(fs)
     gather!(u, fs)
+    # Every right-hand side ends with `unify!(du, …)`, and initial data are
+    # unified after `gather!` ("Copies in a state" in CODE.md); on this
+    # cell-centered set it finds nothing to do.
+    unify!(u, fs, schedule)
     du = similar(u)
     dua = statearray(du, fs)
 
@@ -108,6 +112,7 @@ function main()
         scatter!(fs, u)
         fill_ghosts!(fs, schedule)
         map_blocks!(bench_rhs_kernel!, fs, dua, fs.work, spacings, Val(D), Val(fs.G))
+        unify!(du, fs, schedule)
     end
 
     # Refine a slab, so the regrid really moves blocks around.

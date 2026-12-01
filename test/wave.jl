@@ -101,11 +101,15 @@ function to_backend(backend, a::AbstractArray)
     return dev
 end
 
+# Ends with `unify!(du, …)`, as every right-hand side does: every copy of
+# a shared point then moves with its primary's `du`, so a state that
+# starts unified stays so ("Copies in a state" in CODE.md).
 function wave_rhs!(du, u, p, t)
     scatter!(p.fs, u)
     fill_ghosts!(p.fs, p.schedule)
     map_blocks!(wave_rhs_kernel!, p.fs, statearray(du, p.fs), p.fs.work,
                 p.spacings, p.valD, p.valG)
+    unify!(du, p.fs, p.schedule)
     return nothing
 end
 
@@ -206,6 +210,9 @@ function wave_errors(::Val{D}; N, G=1, ops=Operators(prolongation=2, restriction
     fill_by_coordinates!(exact(D, L, m, zero(T)), fs)
     u0 = statevector(fs)
     gather!(u0, fs)
+    # Initial data are unified after the gather: a point's copies across a
+    # periodic wrap are at different positions.
+    unify!(u0, fs, problem.schedule)
 
     h = minimum_spacing(forest)
     t_end = T(periods) * 2 * T(π) / wave_omega(D, L, m)
@@ -222,12 +229,9 @@ function wave_errors(::Val{D}; N, G=1, ops=Operators(prolongation=2, restriction
     uexact = statevector(final)
     gather!(uexact, final)
 
-    # A secondary's state entry is integrated along and never read (M22,
-    # "Closed blocks" in CODE.md): its value is its primary's after a fill,
-    # and `unify!` gives the state that value, as an application's output
-    # would.
-    u = copy(sol.u[end])
-    unify!(u, fs, problem.schedule)
+    # The state is unified, every right-hand side having ended with
+    # `unify!` ("Copies in a state" in CODE.md), so it is read as it is.
+    u = sol.u[end]
     err = u .- uexact
     return (l2=volume_weighted_norm(fs, err),
             linf=volume_weighted_norm(fs, err; p=Inf),
@@ -356,6 +360,7 @@ function track_pulse(::Val{D}; N=8, G=2, roots=8, L=1.0, σ=0.05, x0=0.25,
         fill_ghosts!(fs, schedule)
         if regrid!(forest, fs => schedule; flags=flags_now(), buffer=buffer)
             schedule = GhostSchedule(fs, ops)
+            fill_ghosts!(fs, schedule)      # the next chunk gathers a unified state
         end
     end
 
@@ -381,6 +386,7 @@ function uniform_pulse(::Val{D}; roots, N, G=2, L=1.0, σ=0.08, x0=0.25,
     fill_by_coordinates!(pulse_exact(D, L, x0, σ, zero(T)), fs)
     u = statevector(fs)
     gather!(u, fs)
+    unify!(u, fs, schedule)
     dt = cfl * minimum_spacing(forest)
     nsteps = ceil(Int, t_end / dt)
     sol = solve(ODEProblem(wave_rhs!, u, (zero(T), t_end), WaveProblem(fs, schedule)),
