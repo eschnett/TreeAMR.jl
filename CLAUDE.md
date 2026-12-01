@@ -430,8 +430,13 @@ the one that says why.
   takes `primaries = true`. An asymmetric set on a quarter turn is
   filled and unified as a `RotationPair`, both members' stage P before
   either's stage 0. Read the seam through `seam_plane`, `ishalfturn` and
-  `seam_keywords`, never `forest.rotating` raw. The [migration
-  note](docs/src/migration.md) lists what changed for downstreams.
+  `seam_keywords`, never `forest.rotating` raw. **Every stored state is
+  unified** ("Copies in a state"): a right-hand side in `test/` or
+  `bench/` ends with `unify!(du, …)`, every other writer of a state
+  unifies after it writes, and `unify!` stays idempotent, since
+  `isunified` checks with zero tolerance. The [migration
+  note](docs/src/migration.md) and [docs/src/unified.md](docs/src/unified.md)
+  list what changed for downstreams.
 - **Reflecting and outflow faces are transfers, not hooks**, and
   **rotating seams are oriented transfers**; the boundary hook sees only
   outer faces ("Domain and boundaries", "Ghost filling"). The face kinds

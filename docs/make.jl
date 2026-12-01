@@ -13,6 +13,7 @@ makedocs(;
     pages=[
         "Home" => "index.md",
         "Moving to closed blocks" => "migration.md",
+        "Keeping every state unified" => "unified.md",
         "API reference" => [
             "Tree and geometry" => "api/tree.md",
             "Storage" => "api/storage.md",

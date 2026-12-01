@@ -199,12 +199,14 @@ root), is the **primary**, and the fill gives every other copy, a
   `statearray` (a plain reshape), `map_blocks!` and the reductions run
   over the own range, and the layout stays uniform. A cell-centered or
   element set has `c = 0` and `N^D` as before.
-- A right-hand side computes `du` at every copy. The fill reads the
-  primaries only, so a secondary's deviation is integrated along and
-  never read ("Copies in a state" under [Closed
-  blocks](#closed-blocks)); `unify!` makes `du` or `u` unified when an
-  application wants the state tidy, and is required after a right-hand
-  side that computes the primaries only (`isprimary`).
+- A right-hand side computes `du` at every copy, or at the primaries
+  only (`isprimary`), and **ends with `unify!(du, fs, schedule)`**:
+  every state an application stores is unified at all times, every copy
+  of a shared point holding the value the fill would give it ("Copies in
+  a state" under [Closed blocks](#closed-blocks)). The fill reads the
+  primaries only, so the dynamics would not need it; everything that
+  reads the state itself does. `isunified` checks it without a second
+  state vector.
 - A sum or a count over such a set says whether it takes each point once
   (`primaries = true`) or every copy (`false`), and the norms take the
   trapezoid's weights (*Norms and reductions* under [Closed
@@ -650,7 +652,9 @@ multi-patch forest" under [Domain and boundaries](#domain-and-boundaries)).
 record of each step and the measurements of code that later steps
 changed are under M22 in [HISTORY.md](HISTORY.md#m22--closed-blocks).
 What a downstream changes for it is in the [migration
-note](docs/src/migration.md).)* A vertex-like dimension owns its closed
+note](docs/src/migration.md), and the rule that every stored state is
+unified in [Keeping every state unified](docs/src/unified.md).)* A
+vertex-like dimension owns its closed
 range, and a point on a block face is a **shared point**, with a copy on
 every block holding it, made one number by the fill: across levels,
 walls, rotating seams and glues alike. The paragraphs below give why, the
@@ -910,39 +914,112 @@ values do not depend on the state's copies at all.
   drift π/2 in 1D and 2.7 in 2D at `p = 2`, where the fine primary's
   second difference is `1.5 φ″`.
 - *What reads a raw state reads the drift*: an error norm,
-  `volume_weighted_norm` or `total_mass` of a state, output, a
-  checkpoint, a `scatter!` into a `regrid!` without a fill between. The
-  raw state's L2 error carries it (rate 0.54 against 0.97 unified at `p
-  = 2` in 1D). Such a reader takes the state after `unify!`, or after
-  `scatter!`, `fill_ghosts!` and `gather!` where a prescribed wall is
-  involved, since `unify!` has no hook. An adaptive integrator's error
-  estimate does not see it: on the 2D sine wave BS3 took the same
-  steps, 46 and 61 accepted and none rejected at tolerances `1e-4` and
-  `1e-6`, raw or unified.
+  `volume_weighted_norm` or `total_mass` of a state, an L∞, a validity
+  check or a limiter, output, a checkpoint, a comparison of two states,
+  a `scatter!` into a `regrid!` without a fill between. The raw state's
+  L2 error carries it (rate 0.54 against 0.97 unified at `p = 2` in 1D).
+  An adaptive integrator's error estimate does not see it: on the 2D
+  sine wave BS3 took the same steps, 46 and 61 accepted and none
+  rejected at tolerances `1e-4` and `1e-6`, raw or unified.
+- **Every state an application stores is unified at all times**: every
+  copy of a shared point holds the value the fill would give it (Erik's
+  decision, 2026-12-01). The rule is kept by construction, in three
+  parts:
+  1. *Every right-hand side ends with `unify!(du, fs, schedule)`* (the
+     tuple form for a state of several sets, the `RotationPair` form for
+     a pair). At a prescribed wall (`CellBoundary(g; wall =
+     :prescribed)`) the application first writes `du` there, the hook's
+     time derivative (zero for constant data), as `CellBoundary` has
+     always made those entries its own; `unify!` then makes copies whose
+     positions differ in the last bit across a glue one number.
+  2. *Every other writer of a state unifies after it writes*: initial
+     data after `gather!`, a perturbation, a limiter or projection where
+     it wrote (only there, so that a run in which it never fires stays
+     bit for bit the run without it), a regrid, a restart from an older
+     checkpoint. TreeAMR's own entry points that leave data for a
+     `gather!` do this themselves where they hold the schedule:
+     `adapt_to_initial_data!` ends with a fill of the final mesh, with
+     the hook. `regrid!` does not, since the schedule of the new mesh is
+     the caller's to build and building one inside it would double the
+     most expensive part of a regrid; the caller's order is regrid,
+     rebuild the schedule, fill (or `unify!` the working array where no
+     wall is prescribed), `gather!` (*Regridding* below).
+  3. *A zero-tolerance check*, `isunified(u, fs, schedule)`, the same as
+     `isequal(u, unify!(copy(u), fs, schedule))` without the copy: the
+     suite asserts it after every step of short integrations on every
+     kind of shared point (`test/unified_tests.jl`), and a production
+     run can afford it every chunk. `unified_deviation` gives the
+     largest difference instead.
+
+  *Why it is exact.* An explicit Runge–Kutta step and a linear
+  multistep step form pointwise linear combinations of states and `du`,
+  the same operations at every copy, so copies equal in `u` and in every
+  `du` stay equal bit for bit. `unify!` is linear — a copy, an
+  injection or restriction, a parity projection, a mean — and
+  idempotent, which the suite asserts; and a right-hand side reads only
+  the unified working array, so unifying `du` gives the trajectory that
+  settling the state at the end would, to rounding, and changes only the
+  copies nobody should read. An implicit stage whose solve couples
+  points keeps the copies equal too, or unifies after it.
+
+  *Why.* The earlier rule, that a reader settles a state before reading
+  it, is a convention nothing enforces, and it failed downstream: on a
+  refined brick with a black hole the copies of `du` at a coarse-fine
+  face differ by the size of `du` itself, and every raw read of `u` saw
+  coarse copies drifted by the coarse grid's truncation error
+  ([HISTORY.md](HISTORY.md#m22--closed-blocks) has the evidence and the
+  rule this replaces).
+
+  *What it costs*, `unify!(du)` against the rest of a right-hand side
+  (`bench/stepping.jl`, `BENCH_UNIFY`; TreeGeneralizedHarmonic's
+  against one ghost fill and its kernel, at four threads):
+
+  | mesh (3D vertex, `N = 16`) | blocks | variables | threads | fill + kernel | `unify!(du)` | share | of an RK4 step |
+  |---|---|---|---|---|---|---|---|
+  | uniform periodic brick | 64 | 2 | 1 / 4 | 5.58 / 2.80 ms | 0.27 / 0.20 ms | 4.8 / 7.3 % | 4.0 / 6.0 % |
+  | uniform periodic brick | 64 | 20 | 1 / 4 | 58.1 / 25.1 ms | 4.83 / 2.38 ms | 8.3 / 9.5 % | 7.4 / 7.5 % |
+  | refined brick, two levels | 120 | 2 | 1 / 4 | 12.7 / 6.09 ms | 0.55 / 0.46 ms | 4.3 / 7.6 % | 3.8 / 6.5 % |
+  | refined brick, two levels | 120 | 20 | 1 / 4 | 124.7 / 54.0 ms | 12.9 / 4.72 ms | 10.3 / 8.7 % | 9.2 / 7.1 % |
+  | seven-patch ball, interpolated glues | 56 | 2 | 1 / 4 | 56.0 / 16.5 ms | 1.31 / 0.64 ms | 2.3 / 3.9 % | 2.2 / 3.8 % |
+  | seven-patch ball, interpolated glues | 56 | 20 | 1 / 4 | 498 / 156 ms | 18.8 / 5.99 ms | 3.8 / 3.8 % | 3.7 / 3.4 % |
+  | TreeGeneralizedHarmonic: thirteen-patch ball, `N = 8` | | 20 | 4 | 68 ms | 1.2 ms | 1.8 % | |
+  | TreeGeneralizedHarmonic: thirteen-patch ball, `N = 16` | | 20 | 4 | 201 ms | 6.6 ms | 3.3 % | |
+  | TreeGeneralizedHarmonic: refined brick with a hole | | 20 | 4 | 29.5 ms | 0.6 ms | 2.0 % | |
+
+  TreeAMR's rows are on the laptop (12 CPUs), best of 10,
+  `TREEAMR_BENCH_UNIFY=1 TREEAMR_BENCH_N=16 TREEAMR_BENCH_REPS=10 julia
+  -t 1 --project=test bench/stepping.jl` and the same at `-t 4`; "of an
+  RK4 step" is four `unify!(du)` against IMEXRungeKutta's RK4 by owner
+  with them.
+
+  It touches the face planes only, where a fill moves `G` ghost layers
+  and prolongates. Against TreeAMR's test right-hand side, a five-point
+  Laplacian that costs less than the fill, the share is the largest it
+  gets, up to a tenth on a brick, where a periodic wrap's copies are
+  shared points too; against a real application's kernel it is a few
+  percent.
 - *`unify!`* applies `U` to a state-shaped vector — `u`, or `du` at the
-  end of a right-hand side — with copies, injections and the kinked
-  glue's mean, and with one message round of face planes over a
-  distributed forest: `unify!(v, fs, schedule)`. After it the
-  secondaries of `du` are their primaries', so a state that starts
-  unified stays so to rounding (exactly, where `U` copies). It is
-  optional for the dynamics, which never read a secondary, and needed
-  by a raw read of the state, as above, and after a right-hand side
-  that skips the secondaries (*The primary mask* below). The fill never
-  trusts the state: `fill_ghosts!` unifies on every call, because a
-  state that was not unified would feed back. A prescribed wall's
-  entries are the application's to write (zero, or the hook's time
-  derivative). On a field set's working array it is `unify!(fs,
-  schedule)`, stages A, P and 0 alone, which is what a flux set needs
-  (*Across levels* below).
-- *TreeAMR never unifies a state by itself*: a reader unifies first
-  (Erik's decision, 2026-11-27: "make it so"). Keeping the state from
-  parting would cost `unify!(du)` at the end of every right-hand side,
-  about `+11 %` to `+24 %` of a right-hand side's cost, or a callback
-  unifying `u` once a step, `+3 %` to `+6 %` (and an extra evaluation of
-  a first-same-as-last method, `+32 %` with BS3), every step of every
-  run; a reader that unifies pays one `unify!` per read, which is the
-  cheapest of the three ([HISTORY.md](HISTORY.md#m22--closed-blocks) has
-  the measurement).
+  end of a right-hand side — with copies, injections, the parity
+  projection and the kinked glue's mean, and with one message round of
+  face planes over a distributed forest: `unify!(v, fs, schedule)`. The
+  fill never trusts the state: `fill_ghosts!` unifies the working array
+  on every call. A prescribed wall's entries are the application's to
+  write (zero, or the hook's time derivative), since `unify!` runs no
+  hook. On a field set's working array it is `unify!(fs, schedule)`,
+  stages A, P and 0 alone, which is what a flux set needs (*Across
+  levels* below). It is idempotent: on a unified vector it changes no
+  bit, which the zero-tolerance check needs and the suite asserts on
+  every kind of shared point.
+- *Exactly or to rounding.* Where every copy of a point is one value —
+  a copy, an injection along a vertex-like dimension, a parity
+  projection, a glue's mean, a seam's turn — the state stays unified
+  bit for bit. Where a coarse copy is the restriction of fine values
+  along a cell-like dimension (a face-centered set at a coarse-fine
+  face), `R(u + dt k)` and `R(u) + dt R(k)` round differently, and the
+  coarse copy stays its fine primaries' restriction to rounding only:
+  0.4–0.7 ulp of `u` over 40 RK4 steps of a face-centered set on the
+  refined brick, integrated along and never read. A check there is
+  `unified_deviation` against a few ulp, not `isunified`.
 
 **Walls.** A reflecting face mirrors the ghosts about the wall plane,
 `j* = 2(G+1) − j` below and `2(G+N+1) − j` above, and the wall is the
@@ -974,7 +1051,14 @@ Measured (`GhostSchedule`, 3D vertex set of three variables, `N = 16`,
 `G = 2`, a reflecting `4³` box): no stage P group for even variables, 56
 for a vector (one variable odd a dimension); stage 0 as the outer box's,
 19 + 0 uniform and 19 + 61 with one corner refined; the build 5.3 and
-7.2 ms against 5.3 and 6.9 ms (laptop).
+7.2 ms against 5.3 and 6.9 ms (laptop). Across a glue the set is
+interpolated at, every patch's copy of a point is a primary of its own,
+which stage 0 does not reach from another patch, so stage P projects
+each patch's copy, with the primary bits stage 0's search decides
+(`acrossglue = false`): projecting only the lowest patch's let stage A
+average a zero with unprojected copies, halving an odd variable on a
+mirror plane at every fill instead of zeroing it, and `unify!` was not
+idempotent ([HISTORY.md](HISTORY.md#m22--closed-blocks)).
 
 **Across levels.**
 
@@ -1246,15 +1330,25 @@ precondition, an old storage in which every copy at a level is equal
 and a coarse copy is its fine primary's restriction, is `regrid!`'s own:
 it fills every set it moves before the transfer, and the fill's stage 0
 makes it so; a set whose copies drifted is unified then, never moved as
-it is. `regrid!` runs neither stage P nor stage 0 after the transfer,
+it is. `regrid!` runs none of stages W, P and 0 after the transfer,
 which would build a second stage 0 per regrid beside the schedule the
-caller rebuilds anyway: the first `fill_ghosts!` or `unify!`
-with the rebuilt schedule does, so the order is regrid, rebuild the
-schedule, fill or `unify!`, then `gather!`. A `gather!` before that
-takes the copies as the transfer left them: equal on one level, a
-coarse copy its fine primary's restriction only to the operators' order
-along a cell-like dimension (exactly along a vertex-like one), and an
-odd variable on a reflecting wall zero. Flagging sweeps
+caller rebuilds anyway, and could not write a prescribed wall without
+the new schedule's stage W: the first `fill_ghosts!` with the rebuilt
+schedule does, so the order is regrid, rebuild the schedule, fill (or
+`unify!` the working array where no hook prescribes a wall), then
+`gather!`, and the state gathered is unified, as every stored state
+must be (*Copies in a state* above; `test/unified_tests.jl` checks the
+recipe). A `gather!` before that takes the copies as the transfer left
+them: equal on one level, a coarse copy its fine primary's restriction
+only to the operators' order along a cell-like dimension (exactly along
+a vertex-like one), an odd variable on a reflecting wall zero, and a
+prescribed wall's points of a refined block interpolated, not the
+hook's. For a vertex-centered set with no prescribed wall that is
+already unified (the suite's 1D–3D refinement of a periodic brick:
+`isunified` true straight after `regrid!`), but nothing promises it.
+The initial-data cycle, `adapt_to_initial_data!`, does hold its
+schedule, and ends with a fill of the final mesh with the hook, so a
+`gather!` after it is unified. Flagging sweeps
 the closed box, so a point on a face fires in every block holding it,
 and along a vertex-like dimension `firing_boxes` reports the cells
 touching the firing nodes, `max(1, lo − 1) … min(N, hi)`: flag boxes
@@ -1295,9 +1389,9 @@ lowest patch. It has two uses, and they are the same query:
   twice is the mistake to prevent.
 - *A right-hand side that skips the secondaries.* A kernel asks
   `isprimary(mask, I…, b)` and returns early; the application passes
-  the mask as it passes any argument. The entries of `du` it leaves are then not defined, so
-  `unify!(du, …)` must follow, which gives every secondary its
-  primary's value: for such a right-hand side it is not optional.
+  the mask as it passes any argument. The entries of `du` it leaves are
+  then not defined until the `unify!(du, …)` every right-hand side ends
+  with gives every secondary its primary's value.
 
 **`map_blocks!` computes at every own point**, every copy; skipping the
 secondaries is the caller's choice through the mask, not a default, and
@@ -5363,9 +5457,12 @@ every copy; `volume_weighted_norm`'s trapezoid weights count it once.
 
 A right-hand side on closed blocks (M22) computes `du` at every copy of a
 shared point, or at the primaries only, skipping the others with
-`isprimary` and then calling `unify!(du, fs, schedule)`, which gives every
-secondary its primary's value; `unify!` on `du` is optional otherwise,
-since the fill unifies the working array before anything reads it.
+`isprimary`, and ends with `unify!(du, fs, schedule)`, which gives every
+secondary its primary's value; at a prescribed wall it writes `du` there
+first. Initial data, a perturbation, a limiter where it wrote and a
+regrid unify after they write. The state is then unified at all times,
+and the integrator's output, a norm, a checkpoint or a limiter read it as
+it is ("Copies in a state" under [Closed blocks](#closed-blocks)).
 
 ## Parallelism
 
@@ -7234,7 +7331,7 @@ two package extensions in `ext/`; each layer uses only the ones before it:
 | storage | `storage.jl` | `FieldSet`: one `(N+2G₁+c₁, …, N+2G_D+c_D, nvars, nblocks)` array over all leaves, ghosts included; the per-dimension `G` and the centering live here, not on the forest, and so do `parity`, `rotation` and their tables; `RotationPair` |
 | operators | `operators.jl` | `Operators` (family + orders), `check_operators`, Lagrange weights |
 | exchange | `schedule.jl`, `ghosts.jl` | `GhostSchedule` (built when the tree changes) and `fill_ghosts!` (replays it) |
-| conservation | `unify.jl` | `UnifySchedule`: stage 0 alone, `unify!` on a flux set as the flux fixup at coarse-fine faces, over the same `TransferGroup`/`run_phase!` machinery |
+| conservation | `unify.jl` | `UnifySchedule`: stage 0 alone, `unify!` on a flux set as the flux fixup at coarse-fine faces, over the same `TransferGroup`/`run_phase!` machinery; `isunified` and `unified_deviation`, the read-only check that a state is unified (save the face planes, unify in place, compare, restore) |
 | ODE | `state.jl` | flat interior-only state vector, `scatter!`/`gather!`, `map_blocks!`, the reductions `block_mapreduce` (per block) and `mesh_mapreduce` (one number; its cross-rank step is the rank-order fold of gathered partials in `combine_blocks`), `volume_weighted_norm`; the folds over points `block_fold` and `mesh_fold` with `FoldPoint`, `Sum`/`Max`/`Min`, `combine` and `addto` |
 | regrid | `regrid.jl` | flags → `buffered_flags` → `complete_marks` → rebuild → transfer; `adapt_to_initial_data!` |
 | interpolation | `interpolate.jl` | `locate_point` (one binary search) and `interpolate`: a batch of arbitrary points, tensor-product `Lagrange(n)` over one block's stored array, first and second derivatives, periodic wrap and reflecting fold, `exclude` region flags |
@@ -7716,7 +7813,12 @@ M7 files `partition_tests.jl`, `exchange_tests.jl`,
 `regrid_tests.jl`, `bounded_tests.jl` (the bounded prolongation),
 `staggered_conservative_tests.jl`,
 `relative_tests.jl` (the relative boundary hook), `wave_tests.jl`,
-`wave_cell_tests.jl`, `burgers_tests.jl`, `imex_tests.jl`,
+`wave_cell_tests.jl`, `unified_tests.jl` (every stored state unified:
+`unify!` idempotent on every kind of shared point, `isunified` against
+`isequal(v, unify!(copy(v)))`, a state unified bit for bit after every
+RK4 step on refined bricks, walls, glues, a mirror at a glue, a seam's
+turn and a pair, and the initial-data cycle and the regrid recipe
+leaving it so), `burgers_tests.jl`, `imex_tests.jl`,
 `type_tests.jl`, `thread_tests.jl`, `mpi_tests.jl` (M7) and
 `gpu_tests.jl` (M2–M8). The closed blocks of M22 are tested in
 `closed_tests.jl` (the layout, stage 0, the mask, walls, levels,

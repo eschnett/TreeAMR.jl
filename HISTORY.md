@@ -7276,6 +7276,79 @@ M12 was decided with Erik, after M7 and before M9b.
   resumed on 0.3.0 the next day. Two items stay open, marked in
   `CODE.md`: the vertex convergence table of step 3, which awaits Erik's
   review, and step 9a, whether stage 0 merges into phase 1.
+- *Every stored state unified (2026-12-01).* Erik decided that every
+  state an application stores is unified at all times, every copy of a
+  shared point holding the value the fill would give it, which replaces
+  his decision of 2026-11-27 above ("Callers unifying before they read is
+  the most efficient") and the migration note's "Settle a state before
+  reading it". The evidence came from TreeGeneralizedHarmonic the same
+  day: its `evolve!` on the thirteen-patch ball recorded copies nobody had
+  settled, a reader that forgot; and on a refined brick with a black hole
+  the copies of `du` at a coarse-fine face differ by the size of `du`
+  itself (2.9e3 in the damping layer, 1.4e-2 far from the hole), so every
+  raw read of `u` — an L∞, a validity row, a limiter, a checkpoint — saw
+  coarse copies drifted by the coarse grid's truncation error. The rule
+  is kept by construction: every right-hand side ends with `unify!(du,
+  …)` (at a prescribed wall after writing the hook's time derivative
+  there), every other writer unifies after it writes, and a
+  zero-tolerance check after every step in the tests. The earlier reason,
+  the cost per step, does not hold against a real right-hand side: the
+  11–24 % of step 10 was measured against TreeAMR's test Laplacian, a
+  kernel cheaper than the fill, and TreeGeneralizedHarmonic measured
+  `unify!(du)` against one fill and its kernel at four threads at 1.8 %
+  (ball, `N = 8`: 1.2 against 68 ms), 3.3 % (ball, `N = 16`: 6.6 against
+  201 ms) and 2.0 % (refined brick: 0.6 against 29.5 ms); and a
+  convention that nothing enforces had failed. TreeAMR's own numbers,
+  with `bench/stepping.jl`'s new `TREEAMR_BENCH_UNIFY` mode, are in
+  `CODE.md` ("Copies in a state"): 2–10 % of the test Laplacian's
+  right-hand side, the largest on a brick with 20 variables. What
+  TreeAMR changed with it:
+  - `isunified` and `unified_deviation`, the read-only check, which saves
+    the face planes `unify!` writes into buffers kept with the set,
+    unifies in place, compares and restores, so that a production run on
+    a device can check every chunk without a second state vector. A
+    comparing variant of every stage's kernels (A, P, the axis, 0 and
+    their messages) was the alternative; the planes are everything
+    `unify!` can write, so saving them gives `isequal`'s answer exactly
+    at a fraction of the work.
+  - `adapt_to_initial_data!` ends with a fill of the final mesh with the
+    hook. `regrid!` does not unify: it holds no schedule of the new mesh,
+    and building one inside it would double the most expensive part of a
+    regrid, while a `UnifySchedule` alone would restrict along a
+    cell-like dimension by the exact average rather than the operators'
+    and could not write a prescribed wall; its recipe's fill does it.
+    Measured on the way: a vertex-centered set refined on a periodic
+    brick (1D–3D) is already unified straight after `regrid!`, the fill
+    before the transfer and the kept-over-created pass making every copy
+    one number.
+  - The exactness argument holds where every copy of a point is one
+    value. Writing the zero-tolerance test found the one place it does
+    not: along a cell-like dimension at a coarse-fine face a coarse copy
+    is the restriction of fine values, and `R(u + dt k)` rounds
+    differently from `R(u) + dt R(k)`, so a face-centered set stays
+    unified to rounding only (0.4–0.7 ulp of `u` over 40 RK4 steps).
+  - Every right-hand side in `test/` and `bench/` ends with `unify!`,
+    their initial data are unified after `gather!`, and the settling
+    before reads is gone or a check; the workloads print `unified true`
+    after their steps, serially, over threads and over two and three MPI
+    ranks. Numbers that read the raw state changed where copies used to
+    drift (the workloads' `state`, `l2` and `linf` lines of the cases
+    with coarse-fine faces, walls or seams; the travelling pulse's worst
+    error, now read from a unified state).
+  - *Stage P at an interpolated glue.* TreeGeneralizedHarmonic found that
+    `unify!` was not idempotent on a thirteen-patch ball reduced by a
+    mirror (a set interpolated across its glues, odd components on the
+    `z = 0` plane where it meets a glued face halved by every `unify!`:
+    1.69e-23, 8.47e-24, 4.24e-24, …), which the zero-tolerance rule cannot
+    live with. Across such a glue every patch keeps a primary of its own,
+    but stage P took its primaries with `acrossglue = true` and projected
+    only the lowest patch's copy; stage A then averaged that zero with the
+    other patches' unprojected copies. A fill had the same flaw. Stage P
+    now takes the primary bits stage 0's search decides with `acrossglue
+    = !interpolated`. Reproduced on the kinked strip under a mirror, given
+    as a reflecting face and patch by patch: before, random data kept 1.09
+    after a second `unify!` and an odd variable 2.18 on the plane after a
+    fill; after, both are idempotent and the odd variable zero.
 
 ### M23 — Lagrange on sets interpolated across a glue
 

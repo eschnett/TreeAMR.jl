@@ -215,11 +215,14 @@ number through the turn, and a point on the axis is projected onto the
 turn's invariant part. Across a glue that copies, the copy on the
 lowest-numbered patch is the primary; across a glue the set is
 interpolated at (`glue = :interpolate`), every patch evolves its own
-copy, and the fill makes them their mean. After a regrid,
-rebuild the schedule and fill or [`unify!`](@ref) before
-[`gather!`](@ref): `regrid!` leaves stages P and 0 to the next fill, and a
-kept block's evolved value on a plane it shares with a created block is
-the one that survives.
+copy, and the fill makes them their mean. **Every state an application
+stores is unified at all times**: every right-hand side ends with
+[`unify!`](@ref)`(du, fs, schedule)`, every other writer of the state
+unifies after it writes, and [`isunified`](@ref) checks it ([Keeping
+every state unified](unified.md)). After a regrid, rebuild the schedule
+and fill before [`gather!`](@ref): `regrid!` leaves stages W, P and 0 to
+the next fill, and a kept block's evolved value on a plane it shares
+with a created block is the one that survives.
 
 [`interiorview`](@ref) returns the own points — a block's `N+1` faces in
 a staggered dimension, which is what a flux kernel launched with
@@ -624,14 +627,19 @@ function rhs!(du, u, p, t)
     scatter!(p.fs, u)                    # flat vector -> working array
     fill_ghosts!(p.fs, p.schedule)       # copies, restrictions, prolongations
     map_blocks!(my_kernel!, p.fs, statearray(du, p.fs), p.fs.work, ...)
+    unify!(du, p.fs, p.schedule)         # every copy of a shared point one value
 end
 
 dt = cfl * minimum_spacing(forest)       # global step, set by the finest level
 solve(ODEProblem(rhs!, u, tspan, p), RK4(); dt = dt, adaptive = false)
 ```
 
-Because the integrator owns the stages, ghosts are refilled at *every*
-evaluation; the classic wide-ghost optimization is unavailable by
+The last line keeps the state unified, every copy of a shared point
+holding its primary's value, so that whatever reads `u` — a norm, an
+output, a checkpoint, a limiter — reads the values the fill would give
+it; the initial data are unified after their `gather!` ([Keeping every
+state unified](unified.md)). Because the integrator owns the stages,
+ghosts are refilled at *every* evaluation; the classic wide-ghost optimization is unavailable by
 construction, which `CODE.md` accepts.
 
 Errors and tolerances on an adaptive mesh want
@@ -649,6 +657,7 @@ coarsened blocks restricted from their children.
 flags = flag_blocks((b, key) -> needs_refining(fs, b) ? Refine : Keep, forest)
 if regrid!(forest, fs => schedule; flags = flags)
     schedule = GhostSchedule(fs, operators)       # the old one is now stale
+    fill_ghosts!(fs, schedule)                    # unified, then gathered
     u = statevector(fs); gather!(u, fs)           # and u changed length
     # ... then reinit! the integrator
 end
