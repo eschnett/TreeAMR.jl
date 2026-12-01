@@ -157,7 +157,8 @@ function UnifySchedule(fs::FieldSet{T,D}) where {T,D}
     ppairs = TransferPairs{D}()
     parities = stage_p_parities(fs)
     for b in 1:nb
-        selfimage_sources!(ppairs, forest, stags, offset + b, b, parities)
+        selfimage_sources!(ppairs, forest, stags, offset + b, b, parities;
+                           acrossglue=across)
     end
     selfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, factorcol, axesof)
     stateselfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, factorcol,
