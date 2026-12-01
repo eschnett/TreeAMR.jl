@@ -37,7 +37,9 @@ use; M22's closed blocks, in which a vertex-like dimension owns both
 face planes of a block and the fill makes every copy of a shared point
 one number, are implemented on the branch `m22`, which the 0.3 release
 will bring with the changes a downstream makes for it (the [migration
-note](docs/src/migration.md)). M7 is measured on a
+note](docs/src/migration.md)). M23 lets `Lagrange` interpolate a
+finite-difference set at physical points on a forest of patches, once
+its ghosts are interpolated across the glues. M7 is measured on a
 cluster: weak scaling to four nodes, the distributed run on CUDA GPUs
 with and without a CUDA-aware MPI, and checkpoints. A first checkpoint,
 one shared file written through MPI-IO, lost data between nodes on the

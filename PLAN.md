@@ -32,6 +32,7 @@ milestones were planned in, and the list below is in execution order.
   - [M20 — TreeMultiPatch, and finite differences on patches](#m20--treemultipatch-and-finite-differences-on-patches)
   - [M21 — Symmetries on patches](#m21--symmetries-on-patches)
   - [M22 — Closed blocks](#m22--closed-blocks)
+  - [M23 — Lagrange on sets interpolated across a glue](#m23--lagrange-on-sets-interpolated-across-a-glue)
 
 ## Milestones
 
@@ -763,3 +764,11 @@ set that copies; `map_blocks!` skipping the secondaries by itself,
 unless step 5's numbers ask for it.
 
 *Done when* steps 1–11 pass.
+
+### M23 — Lagrange on sets interpolated across a glue
+
+Done in TreeAMR (2026-11-30), for TreeGeneralizedHarmonic's horizon
+finder in the thirteen-patch ball's cube; the release remains. The
+design is under "Interpolation on element sets and patches" in
+[CODE.md](CODE.md#interpolation-on-element-sets-and-patches); the record
+is in [HISTORY.md](HISTORY.md#m23--lagrange-on-sets-interpolated-across-a-glue).

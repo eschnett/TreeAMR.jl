@@ -31,6 +31,14 @@ function TreeAMR.chart_map(t::KinkedTorus, ξ, p)
     return (t.a * η + t.b * η^2, ζ + t.c * η * (1 - η))
 end
 
+# The maps' Jacobians, for an interpolation's physical first derivatives.
+function TreeAMR.chart_jacobian(t::KinkedTorus, ξ, p)
+    z = zero(ξ[1])
+    p == 1 && return ((one(z), z), (z, one(z)))
+    η = ξ[1]
+    return ((t.a + 2t.b * η, z), (t.c * (1 - 2η), one(z)))
+end
+
 function TreeAMR.chart_locate(t::KinkedTorus, x)
     L = kinked_period(t)
     X = mod(x[1] + 1, L) - 1                 # into [-1, a + b)

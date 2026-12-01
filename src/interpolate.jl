@@ -1301,7 +1301,11 @@ the same polynomials either way — which is what makes a field set with
 instead, whose stencil is the containing element's own nodes; it reads
 no ghosts, and so can read a state vector `u` as well, in the form
 `interpolate(fs, u, xs, basis)`, which a basis that reads ghosts
-refuses.
+refuses. On a forest of patches (M17) `Lagrange` takes a set built with
+`glue = :interpolate` (M20, M23), whose ghosts across a glue are
+interpolated onto each patch's own grid, and refuses one that copies
+them across a glue whose maps kink, since those ghosts are another
+chart's points.
 
 A point is wrapped along a periodic dimension and mirrored once across a
 reflecting face; a mirrored value takes the variable's parity sign and a
@@ -1442,6 +1446,14 @@ function interpolate_points!(values, excluded, fs::FieldSet{T,D}, u, xs::Abstrac
     return values, excluded
 end
 
+# Whether a set copies its ghosts across a kinked glue entry (M20, M21):
+# there they are the neighbour patch's own points, off this patch's grid,
+# so no stencil may read them. A set interpolated across its glues has
+# them on its grid, and a turned entry, aligned by construction, is copied
+# exactly for every set; a forest whose glues are all turned has none.
+copiesacrosskink(fs::FieldSet) =
+    ispatched(fs.forest) && haskinked(fs.forest) && fs.glue !== :interpolate
+
 # Every argument check of `interpolate!`, returning the checked `derivs`.
 function check_interpolation(values, excluded, fs::FieldSet{T,D}, u, xs, basis, derivs,
                              vars) where {T,D}
@@ -1454,13 +1466,15 @@ function check_interpolation(values, excluded, fs::FieldSet{T,D}, u, xs, basis, 
         "equally spaced points through the stored array, ghosts included, and an " *
         "element set's Gauss–Lobatto nodes are not equally spaced. Its interpolant is " *
         "the containing element's polynomial: use ElementPolynomial()."))
-    ispatched(fs.forest) && readsghosts(basis) && throw(ArgumentError(
-        "$basis reads ghost points, and on a forest of patches no stencil reads them: " *
-        "across a glued face the ghosts hold the neighbour patch's own points, which " *
-        "lie on this patch's grid only where the two charts continue each other " *
-        "smoothly, as a cubed sphere's quarter turns do not. An element set's " *
-        "ElementPolynomial() reads none (CODE.md, \"Interpolation on element sets and " *
-        "patches\")."))
+    readsghosts(basis) && copiesacrosskink(fs) && throw(ArgumentError(
+        "$basis reads ghost points, and this field set copies its ghosts across the " *
+        "forest's glued faces (glue = :$(fs.glue)): there they hold the neighbour " *
+        "patch's own points, which lie on this patch's grid only where the two charts " *
+        "continue each other smoothly, as a cubed sphere's do not. Build the set with " *
+        "glue = :interpolate, whose ghosts across a glue are interpolated onto this " *
+        "patch's grid, so that a stencil may read them; an element set's " *
+        "ElementPolynomial() reads no ghosts (CODE.md, \"Interpolation on element sets " *
+        "and patches\")."))
     if u !== nothing
         readsghosts(basis) && throw(ArgumentError(
             "$basis reads ghost points, and a state vector holds only the owned ones: " *

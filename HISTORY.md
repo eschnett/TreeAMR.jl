@@ -65,6 +65,7 @@ of them. Each milestone's steps are listed in its record under
   - [M20 — TreeMultiPatch, and finite differences on patches](#m20--treemultipatch-and-finite-differences-on-patches)
   - [M21 — Symmetries on patches](#m21--symmetries-on-patches)
   - [M22 — Closed blocks](#m22--closed-blocks)
+  - [M23 — Lagrange on sets interpolated across a glue](#m23--lagrange-on-sets-interpolated-across-a-glue)
 - [Downstream checks](#downstream-checks)
 - [Development environment and CI](#development-environment-and-ci)
 - [Releases](#releases)
@@ -425,6 +426,8 @@ Derivatives were first order until 2026-10-03, when the second order was added.
 Point location refuses a forest of patches (M17 step 5, 2026-11-02), as the plan decided, in `PointGeometry`, which every path to it builds, so that the distributed interpolation refuses on every rank before anything is gathered. The step made the refusal cover a forest of one patch built through the `patches` form as well, a self-glued wrap among them, whose wrap `PointGeometry` would not see: the conservative choice, left open for Erik. He decided (2026-11-03) to keep it: the brick form builds and locates in every one-patch forest that matters. He also set the direction for lifting the refusal: a mechanism that maps a global coordinate to a `(patch, local coordinates)` tuple, which point location will then take as its input, with folding done on the global coordinate before the patch lookup, so that only patch boundaries needing a fold in local coordinates stay refused ([CODE.md](CODE.md#point-interpolation)).
 
 Interpolation on element sets and patches (M19) was designed with Erik on 2026-11-08, for TreeWaveOLDG's annulus and seven-patch ball, an apparent horizon finder and a viewer ([CODE.md](CODE.md#interpolation-on-element-sets-and-patches)). It follows the direction of 2026-11-03 above: the application's atlas is the map from a global coordinate to a `(local coordinates, patch)` pair, and a `PatchPoint` is that pair as an input. The one fold it keeps in local coordinates is the mirror at a reflecting face, for the parity. Erik decided: to extend `interpolate` rather than give the API a new name; that the atlas returns a `ξ` inside its patch's box, rather than TreeAMR following a glue for one just outside it; that the chain rule runs on the calling rank, not on the block's owner; that the grids and `element_lattice` belong to the interpolator, not to visualization export (M9b); and that an atlas is recognised by its methods alone. An abstract type `Atlas`, like TreeAMR's other extension points, was recommended and declined. He dropped a Newton helper for inverting the map (not needed now, and a problem for the package that owns the patch system), left a per-variable rank table for later, and decided that on a forest of patches no stencil reads ghosts for now: no stencil clamped to owned points next to a glue, perhaps later as an opt-in, and `Lagrange` there only once inter-patch ghosts are filled by interpolation. Averaging over shared nodes was first taken as an opt-in of `ElementPolynomial`, then dropped the same day as more complicated than anticipated: face ghosts do not reach the sharers across a block's edges and corners, and the seven-patch ball has three elements around each cube edge.
+
+`Lagrange` on a forest of patches was allowed on 2026-11-30 (M23), on the condition of 2026-11-08 above: M20's `glue = :interpolate` fills the ghosts across a glue — faces, edges and patch corners — by interpolation onto each patch's own grid. Until then `check_interpolation` refused `Lagrange` on every forest of patches. The refusal now covers only a set that copies across a kinked glue; a set that copies on a forest whose glues are all turned, aligned by construction, takes it too, a choice made in the implementation within the refusal's own reason, and tested bit for bit against the brick seam the forest re-expresses.
 
 The type a batch is located in was settled on 2026-11-09, planning M19's implementation: `locate(T, forest, xs)` with `T` defaulting to the forest's geometry type, and `interpolate` refusing a batch of another type than the field set's, rather than converting its positions, which would not be bit for bit M11's path at a face for a `Float32` set (Erik's choice of the two offered).
 
@@ -7158,6 +7161,42 @@ M12 was decided with Erik, after M7 and before M9b.
     side nor a per-step callback is added. The three options' costs
     above are the reason; the migration note's "Settle a state before
     reading it" is the rule.
+
+### M23 — Lagrange on sets interpolated across a glue
+
+- **M23 — Lagrange on sets interpolated across a glue.** *(Asked for on
+  2026-11-30, from TreeGeneralizedHarmonic's work on black holes in the
+  thirteen-patch ball's cube, and done that day in TreeAMR.)* Erik
+  decided on 2026-11-29 that orbiting black holes go on the
+  thirteen-patch ball, and TreeAMR 0.3.1 (M21) and TreeMultiPatch 0.1.1
+  were released for it on 2026-11-30. On TreeGeneralizedHarmonic's
+  branch `eschnett-claude/hole-in-cube` everything for a hole in the
+  cube ran except its horizon finder, fitted targets and ADM provider,
+  which call `interpolate(fs, pts, Lagrange(q + 2); derivs, exclude,
+  atlas)` on a set built with `glue = :interpolate` and `G = q/2 + 1`,
+  and which `check_interpolation` refused on any forest of patches. The
+  record of the change:
+
+  - *What changed.* The refusal (`copiesacrosskink`), now only for a set
+    that copies across a kinked glue, with a message naming `glue =
+    :interpolate`; nothing else. The located path, M21's fold in the
+    location kernel (`patch_fold`) and the chain rule at the folded
+    point, and the routed paths over ranks (`interpolate_routed!`, and
+    `interpolate_distributed!` for plain positions on a brick) were
+    already basis-agnostic and read the working array with the ghosts
+    the fill left.
+  - *The tests* (`test/glue_lagrange_tests.jl`, one testset in each of
+    `symmetry_tests.jl` and `interpolate_exchange_tests.jl`), and the
+    `chart_jacobian` the kinked torus and the test balls lacked. The
+    rates are in [CODE.md](CODE.md#interpolation-on-element-sets-and-patches).
+    One finding: on the kinked strip the reduced and the full layout
+    first differed by `2 × 10⁻⁶` at one test point, `y = −0.75`, which
+    lies on a stored node; an even-`n` stencil switches at a node, and the
+    image of the full strip's stencil there is not the reduced strip's,
+    so the derivatives along the plane's normal are each side's own. The
+    test's points were moved off the nodes, and CODE.md says so.
+  - *Not done:* the release (proposed as 0.3.2), TreeIOHDF5's
+    `[compat]` list, and TreeGeneralizedHarmonic's use.
 
 ## Downstream checks
 

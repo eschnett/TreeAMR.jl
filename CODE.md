@@ -15,7 +15,10 @@ closed blocks, is implemented in TreeAMR on the integration branch `m22`
 ([Closed blocks](#closed-blocks)), step 9's repeat of step 5's
 measurements taken on the finished branch, and TreeIOHDF5 and the
 downstreams ported on branches of their own (step 10); the releases
-follow. Next is visualization export
+follow. M23, `Lagrange` on a forest of patches for a set interpolated
+across its glues, is implemented
+([Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches)).
+Next is visualization export
 (M9b). The plan is in [PLAN.md](PLAN.md).
 How the package got here — who decided what and when, the alternatives
 tried, measurements that later ones replaced, and the milestone records
@@ -4015,7 +4018,9 @@ twisted wrap has no user. The brick form is unaffected.
 ### Interpolation on element sets and patches
 
 M19 in [PLAN.md](PLAN.md#m19--interpolation-on-element-sets-and-patches),
-built in TreeAMR (its steps 1–7); TreeWaveOLDG's acceptance remains. It
+built in TreeAMR (its steps 1–7); TreeWaveOLDG's acceptance remains;
+`Lagrange` on a set interpolated across its glues is M23
+([PLAN.md](PLAN.md#m23--lagrange-on-sets-interpolated-across-a-glue)). It
 extends [Point interpolation](#point-interpolation)
 to the two things that refuses, element sets and forests of patches,
 for two uses on TreeWaveOLDG's annulus and seven-patch ball:
@@ -4202,13 +4207,56 @@ multi_indices(Val(D), maxorder)
   element faces: the value jumps by the solution's own `O(h^{P+1})`, the
   derivatives by `O(h^P)`, which a horizon finder flows through and a
   viewer shows as part of the data.
-- **On a forest of patches no stencil reads ghosts,** so `Lagrange` is
-  refused there. Across a glued face the ghosts hold the neighbour
-  patch's own points, which lie on this patch's chart grid only where
-  the charts continue each other smoothly, as the annulus's do and a
-  cubed sphere's quarter turns do not. Refusing only the points whose
-  stencil reaches a glue would keep `Lagrange` inside each patch, but a
-  grid would then fail at scattered points along every glue.
+- **On a forest of patches a stencil reads ghosts only where they lie on
+  its patch's grid.** A set interpolated across its glues (`glue =
+  :interpolate`, [Finite differences across a glue](#finite-differences-across-a-glue))
+  has them there: every ghost across a glue — beyond a face, an edge or
+  a patch corner — is interpolated in the patch across at the physical
+  point this patch's own map names, so `Lagrange` reads it as it reads
+  any filled ghost, and the window near a glued face needs nothing new.
+  So does a set that copies on a forest whose glues are all turned,
+  since a turned entry is aligned and its copies exact (*Turns: glue
+  entries with a frame turn* under
+  [Symmetries on patches](#symmetries-on-patches)); `Lagrange` there is
+  the brick seam's bit for bit (`symmetry_tests.jl`). A set that copies
+  across a kinked glue is refused, naming `glue = :interpolate`
+  (`copiesacrosskink`): its ghosts there hold the neighbour patch's own
+  points, which lie on this patch's grid only where the charts continue
+  each other smoothly, as the annulus's do and a cubed sphere's do not,
+  and TreeAMR cannot tell which. Refusing only the points whose stencil
+  reaches a glue would keep `Lagrange` inside each patch, but a grid
+  would then fail at scattered points along every glue. The ghosts must
+  be filled, with the atlas's schedule and the boundary hook, as for any
+  stencil; the rate is then `Lagrange`'s, `min(n, k)` for the value and
+  `min(n, k) − 1` for a first derivative with the glue interpolated at
+  order `k` (its ghosts' error divided by `h`), the same arithmetic as at
+  a coarse-fine face. Measured at `G = n/2` and `k = n`, as
+  TreeGeneralizedHarmonic's `G = q/2 + 1` and `Lagrange(q + 2)`, by the
+  largest error at the test's random physical points near the glues,
+  through the atlas, the resolution doubling at each step
+  (`glue_lagrange_tests.jl`; the suite asserts the first step on the
+  balls, the second and third on the torus):
+
+  | layout, points | `n` | value | gradient |
+  |---|---|---|---|
+  | kinked torus, 80 near both glues and the wrap, roots 1 → 2 → 4 → 8 | 4 | 3.99, 3.87, 3.96 | 2.66, 2.84, 3.25 |
+  | kinked torus, the same | 6 | 5.90, 5.90, 5.93 | 4.78, 4.84, 5.14 |
+  | seven-patch ball, 5 × 10, `N` 8 → 16 → 32 | 6 | 5.81, 7.11 | 5.15, 4.09 |
+  | thirteen-patch ball, 7 × 10, `N` 8 → 16 → 32 | 6 | 5.57, 6.18 | 4.58, 4.99 |
+  | seven-patch ball, 241 at a shell corner, `N` 8 → 16 → 32 | 6 | 6.10, 6.05 | 5.22, 5.04 |
+
+  The balls' points are ten within 0.15 of each of the cube's corner,
+  edge and face, the shells' edge and corner and, on the thirteen-patch
+  ball, the middle sphere and the outer shells' edge, inside the outer
+  sphere. The largest error over ten points is noisy: the seven-patch
+  ball's 4.09 is its shell corner's, which over 241 points converges at
+  5.04, maximum and root mean square alike; the thirteen-patch ball's
+  first step is its middle sphere's, not yet asymptotic at `N = 8`. A
+  point on a glue is
+  answered by either patch to the interpolation error, each reading its
+  own points and its ghosts interpolated from the other (on the torus
+  the gradients of the two sides differ by `1.7 × 10⁻³` and `6.6 ×
+  10⁻⁵` at roots 2 and 4, the gradient's own error).
 - **The basis interface takes a position.** An element set's stored
   index is not linear in position, so the kernel gives a basis `t`, with
   the set's ghost width, stagger and stored size along the dimension,
@@ -4283,7 +4331,8 @@ multi_indices(Val(D), maxorder)
   lattice — are the serial ones at 3 ranks.
 - **Refused**, each with its reason: `Lagrange` on an element set and
   `ElementPolynomial` on any other set, naming the basis to use;
-  `Lagrange` on a forest of patches; a plain position on a forest of
+  `Lagrange` on a set that copies across a kinked glue, naming `glue =
+  :interpolate`; a plain position on a forest of
   patches without an atlas; a `chart_locate` result whose `p` is not a
   patch or whose `ξ` is outside its box, except past a reflecting face;
   a `LocatedPoints` from another forest or an earlier generation; a
@@ -4295,9 +4344,6 @@ Not part of it, until an application asks:
 - a per-variable rank table, so that TreeAMR transforms a component in
   a patch's logical basis, as the per-interface variable map M17 leaves
   open would let the glue do;
-- `Lagrange` on a forest of patches, once inter-patch ghosts, corners
-  included, are filled by interpolation onto each patch's grid for
-  finite-difference stencils; then a stencil may read them;
 - a stencil clamped to the owned points next to a glued face, as an
   opt-in;
 - averaging over shared nodes, which makes an element set's value, not
@@ -4360,6 +4406,9 @@ simulated ranks in `test/glue_exchange_tests.jl`, through MPI in
 through MPI on a device in `test/mpi_device_workload.jl`'s `G2`.
 Reflecting and outflow faces beside a kinked glue are M21's fold
 (*The fold* under [Symmetries on patches](#symmetries-on-patches)).
+`interpolate`'s `Lagrange` stencils read these ghosts as a derivative
+stencil does (M23, under
+[Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches)).
 
 **Where a ghost lies, and what fills it.** A ghost of block `b` of
 patch `p` beyond a glued face of `p` — across a face, an edge or a
@@ -4889,10 +4938,23 @@ patches, where a brick seam's are a constant of the forest. A
 derivatives at a folded point are refused, saying why: only the atlas's
 maps give the physical frame they are carried back in. A forest whose
 only mirrors are the forest-wide keywords keeps the brick's logical
-fold. **(open)** Point interpolation on a forest of patches takes element
-sets only (M19); a set interpolated across a glue has ghosts a Lagrange
-stencil could read, which a horizon finder on a symmetric ball of a
-finite-difference code would want.
+fold. The basis enters only through the stencil it builds at the folded
+point: an element set's polynomial reads no ghost, and `Lagrange` on a
+set interpolated across its glues (M23; *On a forest of patches a
+stencil reads ghosts only where they lie on its patch's grid* under
+[Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches))
+reads the ghosts the symmetry fills beside the plane and those
+interpolated across the kinks, so a horizon finder on a symmetric ball
+of a finite-difference code gets the full ball's answers. On the kinked
+strip, past the mirror (forest-wide or a patch's own) and past the half
+turn's seam, through an atlas that returns positions past the plane and
+through one that folds them itself, the value and its first and second
+physical derivatives at `n = 6` are the full strip's to `10⁻¹⁰` of the
+largest (`glue_lagrange_tests.jl`). Off the stored nodes, that is: on a
+node along the plane's normal an even-`n` stencil, which switches at
+the node, takes the upper side's points and its image the lower side's,
+so the derivatives along the normal differ there by their
+interpolation error, as at a brick's mirror (`2 × 10⁻⁶` on the strip).
 
 **Counting needs nothing new.** With the trapezoid's weights a seam
 point is half on each of its faces and its orbit's halves make one
@@ -7650,10 +7712,11 @@ face kind, stage P, and a bitant's mass and norm),
 `symmetry_tests.jl` (M21: a brick's faces given patch by patch, against
 the brick; a brick's seams written as turned glue entries, against the
 seams; the kinked strip reduced by a mirror or a half turn, against the
-full strip, for interpolated ghosts and `interpolate!`),
+full strip, for interpolated ghosts and `interpolate!`; `Lagrange` on a
+set that copies across turned glues only, against the seam),
 `interpolate_tests.jl` (M11), `element_interpolate_tests.jl` and
 `atlas_tests.jl` (M19), `glue_tests.jl`, `glue_ball_tests.jl` and
-`glue_exchange_tests.jl` (M20),
+`glue_exchange_tests.jl` (M20), `glue_lagrange_tests.jl` (M23),
 `interface_tests.jl`, the four in-process
 M7 files `partition_tests.jl`, `exchange_tests.jl`,
 `regrid_exchange_tests.jl` and `interpolate_exchange_tests.jl`,
@@ -7847,6 +7910,21 @@ torus and the seven-patch ball on every backend against the CPU: the
 state's round trip, the fill, the folds over the working array and over
 the state vector, a right-hand side through the whole state, and in 2D
 a regrid.
+`glue_lagrange_tests.jl` holds `Lagrange` on sets interpolated across a
+glue (M23), through atlases with physical first derivatives: its rates
+near both glues and the wrap of the kinked torus at `n = 4` and 6, and
+near the faces, edges and patch corners of the seven- and thirteen-patch
+balls at `n = 6` (`chart_jacobian` for both layouts is in their
+helpers); one value from either side of a glue, through an atlas that
+places the glue's points in the other patch, and on the ball at the
+cube's face, edge and corner points named in each patch holding them;
+the kinked strip reduced by a mirror or a half turn against the full
+strip, values and first and second derivatives past the planes; and the
+refusal of a set that copies across a kinked glue.
+`interpolate_exchange_tests.jl` has the same over simulated ranks: on
+the kinked torus, the strip's own mirror and half turn and the
+seven-patch ball, each rank fills its ghosts and interpolates, bit for
+bit the serial values.
 `mpi_workload.jl`'s `T2` writes a brick's quarter and half turn as glue
 entries (M21) and prints whether the fill and a regrid at the seam are
 the brick seam's, which they are bit for bit at every rank count;
