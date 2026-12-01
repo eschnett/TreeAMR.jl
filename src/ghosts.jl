@@ -1392,7 +1392,11 @@ the wall's primaries from the hook first, in any of the forms above, the
 relative one from the point one plane in, and gives every other copy
 their value, so that the copies of a prescribed point are one number.
 The entries of `du` at a prescribed wall are the application's to write,
-zero or the hook's time derivative. Any other `wall` is refused.
+zero or the hook's time derivative, and it writes them before the
+`unify!(du, …)` that ends its right-hand side ([`unify!`](@ref)), so that
+copies whose positions differ in the last bit across a glue become one
+number and the state's wall stays the hook's. Any other `wall` is
+refused.
 
     fill_ghosts!(fs, schedule; boundary = CellBoundary(g; wall = :prescribed))
 
@@ -1829,12 +1833,28 @@ copies are read. The second unifies a state-shaped vector — `u`, or `du`
 at the end of a right-hand side — through the same transfers moved past
 the ghosts, which a state does not have, with one message round over a
 distributed forest: after it every secondary of `du` is its primary's,
-so a state that starts unified stays so, exactly where the copies are
-copies. It is optional, since [`fill_ghosts!`](@ref) unifies the working
-array on every call and a right-hand side reads nothing else, but not for
-a right-hand side that computes the primaries only, whose secondaries of
-`du` are otherwise undefined. The tuple forms run each set with its own
-schedule, a state's segments as [`stateview`](@ref) lays them out.
+so a state that starts unified stays so, bit for bit.
+
+**Every right-hand side ends with `unify!(du, fs, schedule)`**, and every
+other writer of a state — initial data after [`gather!`](@ref), a
+perturbation, a limiter where it wrote — unifies after it writes: every
+state an application stores is unified at all times, every copy of a
+shared point holding the value the fill would give it ("Copies in a
+state" under "Closed blocks" in `CODE.md`). The dynamics would not need
+it, since [`fill_ghosts!`](@ref) unifies the working array on every call
+and a right-hand side reads nothing else, but everything that reads the
+state itself — a norm, an output, a checkpoint, a limiter — would read
+copies drifted by the coarse grid's truncation error. An explicit
+Runge–Kutta or linear multistep step forms pointwise linear combinations
+of states and `du`, so copies equal in both stay equal bit for bit. At a
+prescribed wall (`CellBoundary(g; wall = :prescribed)`) write `du` there
+first, the hook's time derivative, since `unify!` runs no hook.
+[`isunified`](@ref) checks the rule without a second state vector. The
+tuple forms run each set with its own schedule, a state's segments as
+[`stateview`](@ref) lays them out; a [`RotationPair`](@ref) has a form of
+its own.
+
+`unify!` is idempotent: unifying a unified vector changes no bit.
 
 On a set without a vertex-like dimension every point is a primary and
 nothing is done. The call is collective over a distributed forest, as a

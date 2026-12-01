@@ -37,7 +37,7 @@ const TEST_FILES = ["tree_tests" => 14, "ghost_tests" => 56, "centering_tests" =
                     "state_tests" => 10, "fold_tests" => 8, "regrid_tests" => 14,
                     "bounded_tests" => 36, "staggered_conservative_tests" => 8,
                     "relative_tests" => 6, "wave_tests" => 25,
-                    "wave_cell_tests" => 2, "burgers_tests" => 15, "imex_tests" => 15,
+                    "wave_cell_tests" => 2, "unified_tests" => 20, "burgers_tests" => 15, "imex_tests" => 15,
                     "type_tests" => 15, "thread_tests" => 67, "mpi_tests" => 70,
                     "gpu_tests" => 47]
 

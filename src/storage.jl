@@ -411,6 +411,10 @@ mutable struct FieldSet{T,D,R,A<:AbstractArray{T}}
     # (`primary_mask`); `nothing` until then. Untyped, so that a set's type
     # does not depend on it.
     primary::Any
+    # The buffers `isunified` and `unified_deviation` save a state's shared
+    # planes in, kept for the next check of a state of the same shape;
+    # `nothing` until the first. Untyped for the same reason.
+    planes::Any
 end
 
 # `G` as a sentinel-defaulted keyword rather than a required one, so that
@@ -482,7 +486,7 @@ function FieldSet{T}(forest::Forest{D,R}, nvars::Integer;
     zerofill!(work, backend)
     return FieldSet{T,D,R,typeof(work)}(forest, Int(nvars), ghosts, centers, order,
                                         glue, parities, rotations, halfturns, factors,
-                                        rotvars, work, nothing)
+                                        rotvars, work, nothing, nothing)
 end
 FieldSet(forest::Forest{D,R}, nvars::Integer; kwargs...) where {D,R} =
     FieldSet{R}(forest, nvars; kwargs...)

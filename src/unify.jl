@@ -182,3 +182,150 @@ function Base.show(io::IO, s::UnifySchedule{T,D}) where {T,D}
     print(io, "UnifySchedule{", T, ",", D, "}(", bykind(:copy), " copies, ",
           bykind(:restrict), " restrictions", messages_summary(s.stages), ")")
 end
+
+# Checking that a state is unified, without a second state vector.
+#
+# Every state an application stores is unified at all times ("Copies in a
+# state" under "Closed blocks" in CODE.md), and the check of that rule is
+# `isequal(v, unify!(copy(v), fs, schedule))`, which takes a second state
+# vector — on a device, where the state is most of the memory, more than a
+# production run can spare. What `unify!` writes lies on the face planes
+# of the vertex-like dimensions alone (stage A's copies at a glue, stage
+# P's wall planes and a seam's axis, stage 0's secondaries), so the check
+# saves those planes into buffers kept with the set, unifies the state in
+# place, compares the planes with what it saved, and writes them back. The
+# state comes back bit for bit, and the answer is the one `isequal` gives,
+# since the planes are everything `unify!` can change.
+
+"""
+    isunified(v::AbstractVector, fs::FieldSet, schedule) -> Bool
+    isunified(v::AbstractVector, sets::Tuple, schedules::Tuple) -> Bool
+    isunified(v::AbstractVector, pair::RotationPair, (schedule_a, schedule_b)) -> Bool
+
+Whether the state-shaped vector `v` is unified: whether every copy of a
+shared point holds the value [`unify!`](@ref) gives it, bit for bit (M22,
+"Copies in a state" under "Closed blocks" in `CODE.md`). It is
+`isequal(v, unify!(copy(v), fs, schedule))` without the copy, and agrees
+with it entry for entry: a `-0.0` where `unify!` writes `+0.0` is not
+unified, and two `NaN` copies are. The schedules are those `unify!`
+takes, a [`GhostSchedule`](@ref) or a [`UnifySchedule`](@ref) per set.
+
+Every state an application stores is unified at all times, which every
+right-hand side keeps by ending with `unify!(du, …)` and every other
+writer of the state by unifying after it writes; this is the read-only
+check of that rule, cheap enough for a production run to make at every
+chunk. It saves the face planes of `v`'s vertex-like dimensions, the
+only points `unify!` writes, into buffers kept with the set, unifies `v`
+in place, compares, and writes the planes back, so `v` is left as it was
+bit for bit, and nothing but those buffers is allocated: no second state
+vector. `v` must not be read or written by anyone else meanwhile.
+
+A prescribed wall's values (`CellBoundary(g; wall = :prescribed)`) are
+the hook's, which `unify!` does not write and this does not check. The
+call is collective over a distributed forest, as `unify!` is, and every
+rank gets the same answer. See also [`unified_deviation`](@ref).
+"""
+isunified(v::AbstractVector, x, schedules) = unified_check(v, x, schedules)[1] == 0
+
+"""
+    unified_deviation(v::AbstractVector, fs::FieldSet, schedule)
+    unified_deviation(v::AbstractVector, sets::Tuple, schedules::Tuple)
+    unified_deviation(v::AbstractVector, pair::RotationPair, (schedule_a, schedule_b))
+
+The largest `|v[i] − (U v)[i]|` over the state's entries, `U v` what
+[`unify!`](@ref) makes of `v`: how far the copies of a shared point stray
+from the values the fill gives them, `NaN` if one of them is a `NaN` that
+its unified value is not. Zero for a unified state, and for one whose
+copies differ only in the sign of a zero, which [`isunified`](@ref)
+reports as not unified. Read-only, collective and allocation-free but for
+the buffers it keeps, as `isunified` is, with which it shares its
+implementation; a production run records it where a test asserts
+`isunified`.
+"""
+unified_deviation(v::AbstractVector, x, schedules) = unified_check(v, x, schedules)[2]
+
+unified_check(v::AbstractVector, fs::FieldSet, schedule) =
+    unified_check(() -> unify!(v, fs, schedule), (statearray(v, fs),), (fs,))
+
+function unified_check(v::AbstractVector, sets::Tuple{Vararg{FieldSet}}, schedules::Tuple)
+    check_unify_tuple(sets, schedules)
+    check_statelength(v, sets)
+    arrays = ntuple(i -> statearray(stateview(v, sets, i), sets[i]), length(sets))
+    return unified_check(() -> unify!(v, sets, schedules), arrays, sets)
+end
+
+function unified_check(v::AbstractVector, pair::RotationPair, schedules::Tuple)
+    sets = (pair.a, pair.b)
+    check_statelength(v, sets)
+    arrays = ntuple(i -> statearray(stateview(v, sets, i), sets[i]), 2)
+    return unified_check(() -> unify!(v, pair, schedules), arrays, sets)
+end
+
+# Save the shared planes of every segment, unify, compare and restore,
+# whatever `apply!` throws; then combine the ranks' partials, a count of
+# the entries `isequal` tells apart and the largest difference, through
+# the one cross-rank site of a reduction (`combine_blocks`).
+function unified_check(apply!, arrays::Tuple, sets::Tuple)
+    planes = map(shared_planes, arrays, sets)
+    buffers = map(plane_buffers!, sets, planes)
+    foreach(save_planes!, buffers, planes)
+    R = typeof(abs(zero(eltype(first(arrays)))))
+    partial = (0, zero(R))
+    try
+        apply!()
+        for (ps, bs) in zip(planes, buffers), (p, b) in zip(ps, bs)
+            bc = Broadcast.instantiate(Broadcast.broadcasted(unified_entry, p, b))
+            partial = unified_combine(partial,
+                                      mapreduce(identity, unified_combine, bc;
+                                                init=(0, zero(R))))
+        end
+    finally
+        foreach(restore_planes!, planes, buffers)
+    end
+    fs = first(sets)
+    values = nblocks(fs) == 0 ? typeof(partial)[] : [partial]
+    return combine_blocks(unified_combine, (0, zero(R)), fs, values, nothing)
+end
+
+# One entry: whether the saved value `b` and the unified one `a` are told
+# apart by `isequal`, and by how much.
+@inline function unified_entry(a, b)
+    same = isequal(a, b)
+    return (same ? 0 : 1, same ? zero(abs(a - b)) : abs(a - b))
+end
+
+@inline unified_combine(x, y) = (x[1] + y[1], max(x[2], y[2]))
+
+# The points of a state array `A` of `fs` that `unify!` may write, the face
+# planes of its vertex-like dimensions, as disjoint views, one per
+# dimension: along `d` the two planes `1` and `N+1`, along a vertex-like
+# dimension before it the open interior `2:N` (its planes are an earlier
+# view's), the whole own range along every other. Every range is a
+# `StepRange`, so that the views have one type; a cell-like dimension's
+# view is empty.
+function shared_planes(A::AbstractArray, fs::FieldSet{T,D}) where {T,D}
+    N = fs.forest.N
+    c = staggers(fs)
+    return ntuple(Val(D)) do d
+        ranges = ntuple(Val(D)) do k
+            k == d ? (c[d] == 1 ? (1:N:(N + 1)) : (1:1:0)) :
+            k < d && c[k] == 1 ? (2:1:N) : (1:1:(N + c[k]))
+        end
+        view(A, ranges..., :, :)
+    end
+end
+
+# A buffer for each of `planes`, on the state's backend, kept with the set
+# and made again when the shapes change (a regrid, another set's state).
+function plane_buffers!(fs::FieldSet, planes::Tuple)
+    shapes = map(size, planes)
+    cached = fs.planes
+    cached !== nothing && cached[1] == shapes && cached[2] === typeof(planes) &&
+        return cached[3]
+    buffers = map(similar, planes)
+    fs.planes = (shapes, typeof(planes), buffers)
+    return buffers
+end
+
+save_planes!(buffers::Tuple, planes::Tuple) = foreach((b, p) -> (b .= p), buffers, planes)
+restore_planes!(planes::Tuple, buffers::Tuple) = foreach((p, b) -> (p .= b), planes, buffers)
