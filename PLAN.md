@@ -123,45 +123,11 @@ virtual datasets, as the layout under
 
 ### Release 0.2.0 with TreeIOHDF5
 
-The checkpoints moved to the companion package TreeIOHDF5, which removes
-exported functions, so the next release is 0.2.0 (`Project.toml` says so
-already). In order, each step Erik's to take:
-
-1. Tag and register TreeAMR 0.2.0, after TreeIOHDF5's suite, TreeWave's
-   and TreeHydro's (checkpoint tests included) have passed against the
-   checkout.
-2. Release TreeIOHDF5 0.1.0, and make the downstream changes, as
-   TreeIOHDF5's `PLAN.md` lists them.
-
-*Done when* TreeAMR 0.2.0 and TreeIOHDF5 0.1.0 are registered and the
-three downstreams resolve them.
+Done, 2026-10-09: TreeAMR 0.2.0 and TreeIOHDF5 0.1.0 registered, the checkpoints moved to TreeIOHDF5; the release history is in [HISTORY.md](HISTORY.md#releases).
 
 ### M17 — Multi-patch forests (uniform)
 
-Implemented on 2026-11-02 (steps 1–8), on the branch
-`eschnett-claude/multi-patch`, and not yet done. The design is under "A
-multi-patch forest" in "Domain and boundaries", "Glued faces" in "Ghost
-filling" and the passages they cite in [CODE.md](CODE.md#domain-and-boundaries),
-and what it leaves open under "Open questions" there; the record, steps
-and measurements are in
-[HISTORY.md](HISTORY.md#m17--multi-patch-forests-uniform), and
-TreeIOHDF5's side, which saves a forest of patches under a new feature
-`patches` with no format-version bump, is on its branch of the same
-name. TreeWaveOLDG's acceptance, its scalar wave on the four-patch
-annulus, passed on 2026-11-07 against `adc7edb` with no change to
-TreeAMR; its numbers are in
-[HISTORY.md](HISTORY.md#m17--multi-patch-forests-uniform). What remains:
-
-1. **The releases.** A TreeAMR release (TreeWave's and TreeHydro's
-   suites pass against the checkout); then TreeIOHDF5's 0.1.6 (element
-   sets, pending), and a release of its own for the feature `patches`,
-   with `[compat] TreeAMR` the new version alone, since its save calls
-   `patch_keywords`, and its `[sources]` path entries removed
-   ("Companion interface" in [CODE.md](CODE.md#companion-interface)).
-
-*Done when* TreeWaveOLDG's scalar wave converges at the expected order on
-the annulus, with its discrete energy conserved across the glued faces,
-and TreeAMR and TreeIOHDF5 are released with it.
+Done, 2026-11-07 (steps 1–8 and TreeWaveOLDG's acceptance), released in TreeAMR 0.2.8 and TreeIOHDF5 0.1.7. The design is under "A multi-patch forest" in "Domain and boundaries" and "Glued faces" in "Ghost filling" in [CODE.md](CODE.md#domain-and-boundaries), and what it leaves open under "Open questions"; the record is in [HISTORY.md](HISTORY.md#m17--multi-patch-forests-uniform).
 
 ### M18 — KernelAbstractions 0.10
 
@@ -189,9 +155,13 @@ TreeIOHDF5 and the downstreams are released with `"0.10"` in their
 
 ### M19 — Interpolation on element sets and patches
 
-*(Designed; TreeAMR's steps in progress on the branch
-`eschnett-claude/m19-implementation-40c9c9`, their record in
-[HISTORY.md](HISTORY.md#m19--interpolation-on-element-sets-and-patches).)*
+*(Designed 2026-11-08. TreeAMR's steps 1–7 implemented 2026-11-09 and
+released in 0.2.9, their record in
+[HISTORY.md](HISTORY.md#m19--interpolation-on-element-sets-and-patches).
+TreeWaveOLDG's steps 8 and 9 are not run: it locates points on the
+seven-patch ball by `PatchPoint` and evaluates them by
+`ElementPolynomial` for its waveform extraction, but its acceptance as
+planned below has not been measured.)*
 Point interpolation on the two things M11's
 `interpolate` refuses, element sets (M16) and forests of patches (M17),
 for TreeWaveOLDG's annulus and seven-patch ball: a horizon finder that
@@ -252,7 +222,11 @@ says it is done:
 
 *(Proposed 2026-11-22; its design decisions taken 2026-11-23; the
 TreeAMR side designed in CODE.md, "Finite differences across a glue",
-and implemented in step 4.)*
+implemented in step 4 and released in 0.2.12. Steps 1, 3, 3b, 4 and 5
+are done; step 2 and the rest of step 6 remain. The closed ownership
+at glued faces and the appendix described below were M20's; M22's
+closed blocks replaced both in 0.3.0, every block owning its closed
+range.)*
 TreeWave's scalar wave, a finite-difference scheme, on the patch systems
 TreeWaveOLDG runs, as the simplified version of what
 TreeGeneralizedHarmonic needs. The patch systems move out of
@@ -404,10 +378,11 @@ Each step has the test that says it is done:
    to its physical volume; every layout's forest builds and passes its
    check; and the maps run in a kernel on Metal.
 2. **TreeWaveOLDG on TreeMultiPatch**, its geometry code removed and the
-   scheme's kept. If M19's step 8 is not done by then, its atlases are
-   written in TreeMultiPatch, not TreeWaveOLDG. *Done when* the
-   annulus's, the seven-patch and the thirteen-patch ball's convergence
-   tables and energies are what they were.
+   scheme's kept — not done: TreeWaveOLDG still has its own. If M19's
+   step 8 is not done by then, its atlases are written in
+   TreeMultiPatch, not TreeWaveOLDG. *Done when* the annulus's, the
+   seven-patch and the thirteen-patch ball's convergence tables and
+   energies are what they were.
 3. **TreeWave on the annulus.** Done 2026-11-24, before step 2, and
    vertex-centred only (Erik's decision), now on TreeWave's `main`: the
    rotating Bessel mode converges at the operator's order, two. The
@@ -433,10 +408,13 @@ Each step has the test that says it is done:
 6. **The releases.** TreeAMR 0.2.12 and TreeIOHDF5 0.1.11 are
    registered (2026-11-25; the record is in
    [HISTORY.md](HISTORY.md#m20--treemultipatch-and-finite-differences-on-patches)).
-   Left: TreeMultiPatch registered (its repository, CI and `[compat]
-   TreeAMR = "0.2.12"` are in place); then TreeWaveOLDG and TreeWave
-   released, each with its `[sources]` entry for TreeMultiPatch replaced
-   by a `[compat]` bound.
+   Left: TreeMultiPatch registered, its 0.1.1 (`[compat] TreeAMR =
+   "0.3.1"`) submitted to General as a new package on 2026-11-30 and
+   waiting out the three days General gives one
+   (JuliaRegistries/General#178332); then TreeWave, whose 0.1.1 is
+   merged and takes TreeMultiPatch from its `main` through `[sources]`,
+   and TreeWaveOLDG, after step 2, released with a `[compat]` bound in
+   its place.
 
 Not in M20: refinement boundaries at a glue; the transformation of
 patch-local components; per-patch face kinds, for a reflecting or
@@ -449,135 +427,17 @@ TreeGeneralizedHarmonic and TreeGRRMHD on patches.
 
 ### M21 — Symmetries on patches
 
-*(Proposed 2026-11-25; Erik's decisions on refinement taken that day.
-Its steps 1–5 were first built on half-open ownership, on
-eschnett/TreeAMR.jl#50, and put on hold behind
-[M22](#m22--closed-blocks); resumed on closed blocks 2026-11-29, from
-`main`, the design redrafted. The record is under M21 in
-[HISTORY.md](HISTORY.md#m21--symmetries-on-patches).)*
-The symmetries a brick has — mirror planes (bitant, quadrant, octant)
-and turns about an axis by 90° and 180° (M12, M14), alone or with a
-mirror plane across the axis — on forests of patches, so that a
-spinning black hole sits at the centre of a seven- or thirteen-patch
-ball computed in a half, a quarter or an eighth of it. Both balls are
-symmetric under the reflections through the coordinate planes and the
-turns about `z`, and every symmetry plane is a patch mid-plane, a root
-boundary when the root count across it is even.
-
-What stands in the way today ("A multi-patch forest" in
-[CODE.md](CODE.md#domain-and-boundaries)): the face kinds are per
-`(dim, side)` for every patch at once, and a glued face may not be
-reflecting, so a mirror plane that is a different logical face on each
-patch cannot be said; a forest of patches refuses `rotating` and
-`halfturn`; a set that copies is refused at a patch corner, the corner
-at a turn's axis included; a set interpolated across a glue is refused
-beside reflecting and outflow faces; and under `glue = :interpolate`
-every leaf on a glued face keeps its level, so a seam through the
-central box would freeze the black hole's neighbourhood.
-
-**Refinement** (decided by Erik, 2026-11-25): mirror planes restrict
-nothing; turn seams keep conformity, a brick seam's rule, and `balance!`
-refines the coarser of a leaf and its image; the central box regrids
-freely, a turned glue being exempt from M20's rule that a leaf on a
-glued face keeps its level, which stays at the kinked glues; and
-prolongation across a seam face is left for later.
-
-**The design** is "Symmetries on patches" in
-[CODE.md](CODE.md#symmetries-on-patches), approved: face kinds per
-patch face with mirror labels and parity per label; turns as glue
-entries, copied for every set; points that are their own image found
-from the table; the corner at an axis by composing two entries; stage A
-over classes of exact copies; the fold of interpolated ghosts and of
-`interpolate!`; and the checkpoint feature. What #50 decided and Erik
-approved carries over; what closed blocks changed is listed at the top
-of that section for his review. Closed blocks remove from #50's
-design the low-to-low rule for a turn, the half turn's shifted slab and
-its third state at a glued axis, the appendix's part in the fold, and
-the counting rule that told sets with an appendix from sets without.
-
-**How it is built.** From `main` (0.3.0), a pull request per step into
-an integration branch `m21`, as M22 was, so that `main` stays
-releasable; #50 stays open as the reference for its tests and its
-`interpolate!` fold until `m21` merges, and is closed then. Each step
-begins with a written plan against the code on its pull request,
-reviewed before any code. From #50, the step's tests carry over where
-their oracle does not depend on ownership: the brick against patches
-with swapped or cycled axes (step 2), the glue form of a seam against
-the brick seam (step 3), the kinked strip reduced against full (step
-4), from `test/symmetry_tests.jl` and `test/helpers/glue.jl` there.
-
-Each step has the test that says it is done:
-
-1. **The design** — done: "Symmetries on patches" in
-   [CODE.md](CODE.md#symmetries-on-patches), approved by Erik on
-   2026-11-30; the record is under M21 in
-   [HISTORY.md](HISTORY.md#m21--symmetries-on-patches).
-2. **Face kinds per patch face** — implemented (record under M21 in
-   [HISTORY.md](HISTORY.md#m21--symmetries-on-patches)), for sets that copy. *Done when*, on
-   TreeAMR's own test layouts, a forest of patches cut by a mirror plane
-   fills its ghosts, regrids and evolves as the brick it is cut from,
-   bit for bit where the brick's arithmetic is the patches', in every
-   centering, uniform and with a refinement region against the mirror
-   plane; an odd variable is zero on the plane; a reduced forest's
-   `total_mass` is its share of the full one's; and the refusals of the
-   per-`(dim, side)` kinds on patches give way.
-3. **Turns as glue entries** — implemented, the device suite run in the
-   CPU's flat form only, with no kinked glue. *Done when* a brick
-   seam written as a glue entry fills, regrids and evolves bit for bit as
-   the brick seam does, quarter and half turn, beneath a mirror, cell and
-   vertex, uniform and refined; its self-image points are the brick's
-   `axis_points`; a forest of patches with a turned entry between two
-   patches does as the brick seam on the same leaves; the cut brick's
-   four-patch corner fills cell and vertex sets as the brick; `balance!`
-   keeps conformity at the turned face and a leaf there regrids freely
-   under `glue = :interpolate`; serially, over simulated ranks, under MPI
-   and on a device.
-4. **A kinked glue beside a symmetry** — implemented, the device suite
-   run in the CPU's flat form only: stage A over classes, the fold
-   of interpolated ghosts with an outflow face's clamp, and the fold in
-   `interpolate!`. *Done when*, on the kinked strip (three patches whose
-   maps kink, symmetric under a mirror and a half turn), every stored
-   point of the reduced strip agrees with the full one to rounding after
-   a fill and three steps, vertex- and cell-centered, with each
-   symmetry; `interpolate!` returns the full strip's values and
-   derivatives at points beyond the planes, with an atlas that folds and
-   one that does not; simulated ranks agree with serial bit for bit; and
-   a device with the CPU.
-5. **TreeMultiPatch's symmetric layouts** — done, on TreeMultiPatch's
-   local branch `eschnett-claude/m21-closed-blocks` against this checkout
-   (record under M21 in [HISTORY.md](HISTORY.md#m21--symmetries-on-patches));
-   rebuilt on its 0.3 `main`
-   from its branch `eschnett-claude/m21-symmetric-layouts`: both balls
-   under the bitant, quadrant and octant mirrors and under the 90° and
-   180° turns about `z`, alone and with the `z` mirror, with even root
-   counts across the cuts. *Done when* each
-   layout's forest builds and passes its check, its atlas folds every
-   point of the full ball, its `√g` integrates to its share of the
-   volume, `chart_aligned` declares the new pairs, and on the
-   seven-patch ball TreeAMR's interpolated ghosts equal the full ball's
-   to rounding.
-6. **TreeWave on the symmetric balls** — done, on TreeWave's local branch
-   `eschnett-claude/m21-closed-blocks`: the sum of a plane wave's images
-   under the symmetry, an exact solution with that symmetry. *Done
-   when* each reduced ball's run is the full ball's, restricted, to
-   rounding, at `N = 8` over `t = 2`, refined about the origin; and the
-   energy stays bounded as in M20.
-7. **The releases**: `m21` merged; TreeAMR 0.3.x; TreeIOHDF5 with the
-   format feature `patch_symmetry` and the new version appended to its
-   `[compat]`; TreeMultiPatch; TreeWave.
-
-Not in M21: prolongation across a seam face; refinement at a kinked
-glue, M20's rule; a cubed sphere's patch corners for a set that copies;
-a set asymmetric in a turn's plane across a turned entry; patch-local
-components; symmetries of a turn about any axis but the balls' `z`.
-
-*Done when* steps 1–7 pass.
+Done, 2026-11-30 (steps 1–7), released in TreeAMR 0.3.1. The design is "Symmetries on patches" in [CODE.md](CODE.md#symmetries-on-patches); the record, with the plan as it stood, is in [HISTORY.md](HISTORY.md#m21--symmetries-on-patches).
 
 ### M22 — Closed blocks
 
 *(Proposed 2026-11-25, with Erik's decisions of that day; the
 design is "Closed blocks" in [CODE.md](CODE.md#closed-blocks), the
-record under M22 in [HISTORY.md](HISTORY.md#m22--closed-blocks).)*
+record under M22 in [HISTORY.md](HISTORY.md#m22--closed-blocks).
+Released in TreeAMR 0.3.0 on 2026-11-27, with TreeIOHDF5 0.2.0 and
+every downstream ported. Two items remain, both marked **(open)** in
+[CODE.md](CODE.md#closed-blocks): step 3's vertex convergence table,
+waiting for Erik's review, and step 9a.)*
 Vertex-like dimensions own their closed range, `N + 1` points, so that
 domains, refined regions, seams and glues are symmetric by
 construction; shared points are stored by every block holding them and
@@ -693,19 +553,22 @@ Steps:
    checked when the downstream is ported. The design text is *Glues*
    under [Closed blocks](CODE.md#closed-blocks), the record M22 step 8
    in [HISTORY.md](HISTORY.md#m22--closed-blocks).
-9. **What is left in TreeAMR** — implemented on `m22` but for its
-   measurements: `interpolate!`'s windows, the schedule build of a
+9. **What is left in TreeAMR** — done: `interpolate!`'s windows, the schedule build of a
    vertex-like set made about as fast as a cell set's, the compile time
    cut, the documentation with the [migration
-   note](docs/src/migration.md); no testset is pending. Outstanding: step
-   5's measurements, `bench/mpi.jl` and the device suite on CUDA
-   repeated on the finished branch (the studies are listed in M22 step
-   9's record in [HISTORY.md](HISTORY.md#m22--closed-blocks)). *Done
-   when* their numbers are recorded and replace step 5's in
-   [CODE.md](CODE.md#closed-blocks).
+   note](docs/src/migration.md); no testset is pending. Step 5's
+   measurements, `bench/mpi.jl` and the device suite on CUDA were
+   repeated on the finished branch on 2026-11-26, and their numbers
+   replace step 5's in [CODE.md](CODE.md#closed-blocks) (the studies
+   are in M22 step 9's record in
+   [HISTORY.md](HISTORY.md#m22--closed-blocks)).
    - 9a. **Stage 0 revisited**: on those numbers, whether stage 0 merges
      into phase 1 (Erik's decision of step 5, "revisit this later").
-10. **TreeIOHDF5 and the downstreams**: the closed format feature and
+     Not decided; an **(open)** item under
+     [Closed blocks](CODE.md#closed-blocks).
+10. **TreeIOHDF5 and the downstreams** — done (TreeIOHDF5 0.2.0 on
+    2026-11-27, every downstream's port merged on 2026-11-28): the
+    closed format feature and
     what a file of half-open blocks becomes; TreeWave, TreeHydro and
     TreeGRRMHD (which drops `walls_to_state!` and its symmetry
     testset's bound), then the others, sized by `N .+ staggers(fs)`
@@ -755,8 +618,9 @@ Steps:
       what holds (edges, antisymmetry on zero, accuracy off it, no
       dependence on the faces), GH's quadrant and bitant agree with the
       box at about `5e−14` again, and every port's suite passes.
-11. **The releases**: `m22` merged, TreeAMR 0.3.0 first, and M21
-    resumed on it.
+11. **The releases** — done: `m22` merged (eschnett/TreeAMR.jl#54) and
+    TreeAMR 0.3.0 registered on 2026-11-27, TreeIOHDF5 0.2.0 with it,
+    and M21 resumed on it.
 
 Not in M22: refinement at a kinked glue; a patch corner's ghosts for a
 set that copies; `map_blocks!` skipping the secondaries by itself,
