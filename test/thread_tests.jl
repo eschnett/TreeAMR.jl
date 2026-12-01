@@ -251,6 +251,10 @@ end
     @test all(t -> turned(t) == [0, 0], ("PR2c", "PR2v", "PR2e"))
     @test all(>(0), turned("PL2c"))
     @test turned("PS3e")[1] > 0
+    # Every state printed after its steps is unified bit for bit ("Copies
+    # in a state" in CODE.md).
+    @test count(l -> occursin(r" unified true$", l), lines) >= 10
+    @test !any(l -> occursin(r" unified false$", l), lines)
 
     @test run_with(max(2, min(4, Sys.CPU_THREADS))) == serial
 end

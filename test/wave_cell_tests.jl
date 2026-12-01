@@ -144,6 +144,7 @@ end
     fill_by_coordinates!(wave_exact(1, 1.0, 1, 0.0), fs)
     u = statevector(fs)
     gather!(u, fs)
+    unify!(u, fs, problem.schedule)      # unified initial data
 
     before = copy(u)
     du = statevector(fs)
@@ -175,6 +176,7 @@ end
     fill_by_coordinates!(wave_exact(D, L, m, 0.0), fs)
     u0 = statevector(fs)
     gather!(u0, fs)
+    unify!(u0, fs, problem.schedule)
 
     t_end = 4 * 2π / wave_omega(D, L, m)          # four full periods
     dt = 0.25 * minimum_spacing(forest)

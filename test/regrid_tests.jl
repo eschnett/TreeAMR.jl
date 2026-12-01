@@ -809,17 +809,27 @@ end
     @test length(schedules) == 3 && schedules[3] === nothing
     @test !isstale(schedules[1]) && !isstale(schedules[2])
     @test nblocks(flux) == nblocks(a) == nblocks(g) == nleaves(forest)
-    # Every set holds its own initial data on the final mesh.
-    for (fs, f) in ((a, matter), (g, (x, v) -> metric.f(x)[v]))
+    # Every set holds its own initial data on the final mesh, at every
+    # primary, and is unified: the cycle ends with a fill, so a copy takes
+    # its primary's value — across the periodic wrap the data at `x = 1`,
+    # which this bump is not periodic in (a difference of 3.3e-4 there
+    # before 2026-12-01, when every copy held the data at its own
+    # position).
+    for (fs, f, s) in ((a, matter, schedules[1]), (g, (x, v) -> metric.f(x)[v], schedules[2]))
         worst = 0.0
+        mask = primary_mask(fs)
         for b in 1:nblocks(fs), v in 1:fs.nvars
             blk = blockview(fs, b, v)
             for idx in CartesianIndices(ntuple(d -> (fs.G[d] + 1):(fs.G[d] + forest.N),
                                                D))
+                isprimary(mask, (Tuple(idx) .- fs.G)..., b) || continue
                 worst = max(worst, abs(blk[idx] - f(coordinates(fs, b, Tuple(idx)), v)))
             end
         end
         @test worst == 0
+        u = statevector(fs)
+        gather!(u, fs)
+        @test isunified(u, fs, s)
     end
 
     # The criterion sees every set: refining on the second set's bump

@@ -219,6 +219,9 @@ function burgers_rhs!(du, u, p::BurgersProblem{T,D}, t) where {T,D}
     end
     map_blocks!(burgers_divergence_kernel!, p.state, statearray(du, p.state),
                 map(f -> f.work, p.fluxes), p.spacings, p.valD, p.valGF)
+    # Every right-hand side ends with this ("Copies in a state" in
+    # CODE.md); on the cell-centered state it has nothing to do.
+    unify!(du, p.state, p.schedule)
     return nothing
 end
 

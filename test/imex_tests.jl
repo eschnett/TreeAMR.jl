@@ -54,6 +54,7 @@ function imex_wave_errors(::Val{D}; N, ops, G=1, L=1.0, m=1, cfl=0.25,
     problem = WaveProblem(fs, GhostSchedule(fs, ops))
     fill_by_coordinates!(wave_exact(D, L, m, 0.0), fs)
     u0 = statevector(fs); gather!(u0, fs)
+    unify!(u0, fs, problem.schedule)
     h = minimum_spacing(forest)
     t_end = periods * 2π / wave_omega(D, L, m)
     nsteps = ceil(Int, t_end / (cfl * h))
@@ -63,8 +64,9 @@ function imex_wave_errors(::Val{D}; N, ops, G=1, L=1.0, m=1, cfl=0.25,
     final = FieldSet(forest, 2; G=G, centering=vertexcentered(D))
     fill_by_coordinates!(wave_exact(D, L, m, t_end), final)
     uexact = statevector(final); gather!(uexact, final)
-    # The secondaries take their primaries' values first, as in `wave_errors`.
-    unify!(u, fs, problem.schedule)
+    # Unified by every right-hand side's `unify!(du)`, under this
+    # integrator's stage arithmetic as under OrdinaryDiffEq's.
+    @test isunified(u, fs, problem.schedule)
     return (l2=volume_weighted_norm(fs, u .- uexact), h=h)
 end
 
@@ -113,6 +115,7 @@ end
                                                           restriction=4)))
     fill_by_coordinates!(wave_exact(D, 1.0, 1, 0.0), fs)
     u0 = statevector(fs); gather!(u0, fs)
+    unify!(u0, fs, problem.schedule)
     dt = 0.25 * minimum_spacing(forest)
     nsteps = 16
     owner = imex_solve(wave_rhs!, u0, 0.0, nsteps * dt, nsteps, problem, IRK.RK4();
@@ -121,6 +124,8 @@ end
     ode = solve(ODEProblem(wave_rhs!, u0, (0.0, nsteps * dt), problem), RK4();
                 dt=dt, adaptive=false, save_everystep=false).u[end]
     @test owner == bcast
+    @test isunified(owner, fs, problem.schedule)
+    @test isunified(ode, fs, problem.schedule)
     # The two sum the stages in a different order; the Laplacian's `1/h²`
     # amplifies that difference, so it is a few hundred ulp and not one.
     err = maximum(abs, owner .- ode) / maximum(abs, ode)

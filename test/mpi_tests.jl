@@ -121,6 +121,13 @@ end
     @test !occursin(r" (Test|OrdinaryDiffEq\w*|IMEXRungeKutta)( |$)",
                     only(filter(startswith("# packages "), lines)))
     @test count(l -> occursin(" state ", l), lines) >= 7
+    # Every state printed after its steps is unified bit for bit ("Copies
+    # in a state" in CODE.md), serially and, through the comparison below,
+    # at every rank count; the glue's state as written is not, until a
+    # writer unifies it.
+    @test count(l -> occursin(r" unified true$", l), lines) >= 10
+    @test !any(l -> occursin(r" unified false$", l), lines)
+    @test "G2 written-unified false" in lines
     @test count(l -> occursin(" filled ", l), lines) >= 13
     @test any(l -> startswith(l, "B2 conserved true"), lines)
     # The regrid cycles changed the mesh every time, Burgers' conserved

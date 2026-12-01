@@ -772,9 +772,10 @@ end
 
 # --- the test wave equation on closed blocks ------------------------------
 
-# The wave's right-hand side with a boundary hook, and a variant that
-# skips the secondaries, as an application kernel would, with `unify!`
-# after it.
+# The wave's right-hand side with a boundary hook, ending with `unify!`
+# as every right-hand side does ("Copies in a state" in CODE.md), and a
+# variant that skips the secondaries, as an application kernel would;
+# `unify = false` is the control that leaves `du` as computed.
 @kernel function closed_wave_kernel!(du, @Const(work), @Const(spacings), mask,
                                      ::Val{D}, ::Val{G}, ::Val{S}) where {D,G,S}
     I = @index(Global, NTuple)
@@ -799,11 +800,29 @@ function closed_wave_rhs!(du, u, fs, sched, hook, spacings, skip::Bool, unify::B
     fill_ghosts!(fs, sched; boundary=hook)
     map_blocks!(closed_wave_kernel!, fs, statearray(du, fs), fs.work, spacings,
                 primary_mask(fs), Val(length(fs.G)), Val(fs.G), Val(skip))
+    # A prescribed wall's `du` is the hook's time derivative, zero for these
+    # constant data, written before the unification (`CellBoundary`).
+    hook isa CellBoundary{<:Any,true} && closed_zero_walls!(du, fs)
     unify && unify!(du, fs, sched)
     return du
 end
 
-function closed_rk4!(u, fs, sched, hook, dt, steps; skip=false, unify=false)
+# Zero `du` at every own point on an outer face's wall plane, by position.
+function closed_zero_walls!(du, fs::FieldSet{T,D}) where {T,D}
+    forest = fs.forest
+    c = staggers(fs)
+    A = statearray(du, fs)
+    for b in 1:nblocks(fs), I in CartesianIndices(ntuple(d -> forest.N + c[d], D))
+        x = coordinates(fs, b, Tuple(I) .+ fs.G)
+        onwall = any(d -> c[d] == 1 && !forest.periodic[d] &&
+                          (x[d] == forest.extents[d][1] || x[d] == forest.extents[d][2]),
+                     1:D)
+        onwall && (A[I, :, b] .= zero(T))
+    end
+    return du
+end
+
+function closed_rk4!(u, fs, sched, hook, dt, steps; skip=false, unify=true)
     sp = block_spacings(fs.forest)
     k1, k2, k3, k4, tmp = (similar(u) for _ in 1:5)
     f!(du, v) = closed_wave_rhs!(du, v, fs, sched, hook, sp, skip, unify)
@@ -849,6 +868,7 @@ end
         fill_by_coordinates!(wave_exact(D, L, m, 0.0), fs)
         u = statevector(fs)
         gather!(u, fs)
+        unify!(u, fs, sched)
         h = minimum_spacing(forest)
         steps = ceil(Int, tend / (0.25h))
         dt = tend / steps
@@ -861,7 +881,7 @@ end
         tmp = similar(u)
         f!(du, v, s) = closed_wave_rhs!(du, v, fs, sched,
                                         boundary_by_coordinates(wave_exact(D, L, m, s)),
-                                        sp, false, false)
+                                        sp, false, true)
         for _ in 1:steps
             f!(k[1], u, t)
             tmp .= u .+ (dt / 2) .* k[1]
@@ -906,9 +926,11 @@ end
         fs = FieldSet(forest, 2; G=1, centering=vertexcentered(D))
         sched = GhostSchedule(fs, Operators(prolongation=2, restriction=2))
         fill_by_coordinates!(data, fs)
+        fill_ghosts!(fs, sched; boundary=hook)
         u = statevector(fs)
         gather!(u, fs)
         closed_rk4!(u, fs, sched, hook, 0.25 * minimum_spacing(forest), 20)
+        @test isunified(u, fs, sched)
         scatter!(fs, u)
         fill_ghosts!(fs, sched; boundary=hook)
         result = point_mirror_error(fs, L)
@@ -998,8 +1020,9 @@ end
         D in (1, 2)
     # Guards `unify!` on a state vector: a right-hand side that computes
     # the primaries only and unifies `du` evolves the primaries exactly as
-    # one that computes every copy, and with `unify!` alone a state that
-    # starts unified stays so.
+    # one that computes every copy and unifies, both keep a state that
+    # starts unified so exactly, and the control that leaves `du` as
+    # computed evolves the primaries alike.
     for (name, forest) in (("outer", Forest(ntuple(_ -> 3, D); N=8,
                                             extents=ntuple(_ -> (0.0, 1.0), D))),
                            ("periodic", Forest(ntuple(d -> d == 1 ? 1 : 3, D); N=8,
@@ -1007,7 +1030,7 @@ end
                                                extents=ntuple(d -> (0.0, d == 1 ? 1.0 : 3.0),
                                                               D))))
         hook = boundary_by_coordinates(closed_pulse)
-        runs = map(((false, false), (true, true), (false, true))) do (skip, unify)
+        runs = map(((false, true), (true, true), (false, false))) do (skip, unify)
             fs = FieldSet(forest, 2; G=1, centering=vertexcentered(D))
             sched = GhostSchedule(fs, Operators(prolongation=2, restriction=2))
             fill_by_coordinates!(closed_pulse, fs)
@@ -1028,8 +1051,17 @@ end
                      all(v -> bits(A[I, v, b]) == bits(B[I, v, b]), 1:2), 1:nblocks(fs))
         end
         @test same
+        @test closed_copy_spread(fs, runs[1][2]) == 0
         @test closed_copy_spread(fs, runs[2][2]) == 0
-        @test closed_copy_spread(fs, runs[3][2]) <= 1e-14
+        sched = GhostSchedule(fs, Operators(prolongation=2, restriction=2))
+        @test isunified(full, fs, sched)
+        # The control's primaries are the full run's bit for bit: the
+        # dynamics never read a secondary.
+        C = statearray(runs[3][2], fs)
+        @test all(CartesianIndices(size(A)[1:D])) do I
+            all(b -> !isprimary(mask, Tuple(I)..., b) ||
+                     all(v -> bits(A[I, v, b]) == bits(C[I, v, b]), 1:2), 1:nblocks(fs))
+        end
     end
 end
 

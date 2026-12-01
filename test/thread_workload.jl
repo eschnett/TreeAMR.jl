@@ -45,6 +45,9 @@ function rhs!(du, u, fs, schedule, spacings, ::Val{D}, ::Val{G}, boundary) where
     fill_ghosts!(fs, schedule; boundary=boundary)
     map_blocks!(workload_rhs_kernel!, fs, statearray(du, fs), fs.work, spacings,
                 Val(D), Val(G))
+    # Every right-hand side ends here, so the state stays unified ("Copies
+    # in a state" in CODE.md).
+    unify!(du, fs, schedule)
     return du
 end
 
@@ -162,9 +165,12 @@ function workload(::Val{D}; roots, N, G, ops, periodic, σ, steps, buffer,
     changed = regrid!(forest, fs => schedule; flags=flag_blocks(flag, forest),
                       buffer=buffer, boundary=boundary)
     changed && (schedule = GhostSchedule(fs, ops))
+    # The regrid recipe: rebuild, fill, gather — a unified state.
+    fill_ghosts!(fs, schedule; boundary=boundary)
     u = statevector(fs)
     gather!(u, fs)
     rk4!(u, fs, schedule, dt, steps, Val(D), Val(fs.G), boundary)
+    unified = isunified(u, fs, schedule)
 
     tag = "D$(D)$(periodic ? "p" : "o")$(all(==(:cell), centering) ? "c" : "v")" *
           (reflecting === nothing ? "" : "r") * (rotating === nothing ? "" : "q") *
@@ -178,6 +184,7 @@ function workload(::Val{D}; roots, N, G, ops, periodic, σ, steps, buffer,
                                       Iterators.flatten((schedule.phase1,
                                                          schedule.phase2...))))
     println(tag, " state ", digest(u))
+    println(tag, " unified ", unified)
     println(tag, " l2 ", @sprintf("%.17g", volume_weighted_norm(fs, u)))
     println(tag, " linf ", @sprintf("%.17g", volume_weighted_norm(fs, u; p=Inf)))
     println(tag, " mass ", @sprintf("%.17g", total_mass(fs, 1)))
@@ -302,11 +309,13 @@ function closed_workload(::Val{D}; roots, N, periodic, steps) where {D}
     println(tag, " schedule ", schedule)
     u = statevector(fs)
     gather!(u, fs)
+    # Initial data are a writer: the copies across a periodic wrap are at
+    # positions that differ, so unify after the gather.
+    unify!(u, fs, schedule)
     rk4!(u, fs, schedule, 0.25 * minimum_spacing(forest), steps, Val(D), Val(fs.G),
          boundary)
     println(tag, " state ", digest(u))
-    unify!(u, fs, schedule)
-    println(tag, " unified ", digest(u))
+    println(tag, " unified ", isunified(u, fs, schedule))
     scatter!(fs, u)
     fill_ghosts!(fs, schedule; boundary=boundary)
     println(tag, " work ", digest(vec(fs.work)))
@@ -517,6 +526,7 @@ function patch_workload(tag, forest::Forest{D}, centering; G, ops, layout, steps
         scatter!(fs, u)
         fill_ghosts!(fs, schedule; boundary=boundary)
         println(tag, " state ", digest(u))
+        println(tag, " unified ", isunified(u, fs, schedule))
         println(tag, " work ", digest(vec(fs.work)))
     end
     println(tag, " l2 ", @sprintf("%.17g", volume_weighted_norm(fs, u)))
@@ -604,6 +614,7 @@ function burgers_rhs!(du, u, state, fluxes, schedule, ischeds, spacings,
     end
     map_blocks!(workload_divergence_kernel!, state, statearray(du, state),
                 map(f -> f.work, fluxes), spacings, Val(D), Val(GF))
+    unify!(du, state, schedule)                  # a cell-centered state: nothing to do
     return du
 end
 
@@ -687,6 +698,7 @@ function burgers_workload(::Val{D}; roots, N, G, ops, steps, buffer,
     println(tag, " leaves ", nleaves(forest), " ", digest(string(forest.leaves)))
     println(tag, " ischeds ", join((string(s) for s in ischeds), " | "))
     println(tag, " state ", digest(u))
+    println(tag, " unified ", isunified(u, state, schedule))
     println(tag, " l2 ", @sprintf("%.17g", volume_weighted_norm(state, u)))
     println(tag, " linf ", @sprintf("%.17g", volume_weighted_norm(state, u; p=Inf)))
     println(tag, " mass ", @sprintf("%.17g", total_mass(state, 1)))

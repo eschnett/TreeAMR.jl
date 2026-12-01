@@ -121,6 +121,7 @@ function advect_rhs!(du, u, p)
     end
     map_blocks!(advect_divergence_kernel!, p.state, statearray(du, p.state),
                 map(f -> f.work, p.fluxes), p.spacings, Val(D))
+    unify!(du, p.state, p.schedule)       # nothing to do on a cell-centered state
     return du
 end
 
@@ -293,6 +294,7 @@ function rotwave_rhs!(du, u, p, t)
                  boundary=boundary_by_coordinates(rotwave_exact(p.K, p.rotating, t)))
     map_blocks!(rotwave_kernel!, p.fs, statearray(du, p.fs), p.fs.work, p.spacings,
                 Val(2), p.valG, Val(p.K))
+    unify!(du, p.fs, p.schedule)          # the seam's and the axis's copies included
     return nothing
 end
 
@@ -316,6 +318,7 @@ function rotating_wave(; N, C, K, rotating=(1, 2), full::Bool, p=4, cfl=0.25,
     fill_by_coordinates!(rotwave_exact(K, rotating, 0.0), fs)
     u0 = statevector(fs)
     gather!(u0, fs)
+    unify!(u0, fs, schedule)
     h = minimum_spacing(forest)
     t_end = periods * 2π / ROTWAVE_ω
     nsteps = ceil(Int, t_end / (cfl * h))
@@ -325,11 +328,9 @@ function rotating_wave(; N, C, K, rotating=(1, 2), full::Bool, p=4, cfl=0.25,
     fill_by_coordinates!(rotwave_exact(K, rotating, t_end), exact)
     uexact = statevector(exact)
     gather!(uexact, exact)
-    # A secondary's state entry is integrated along and never read (M22,
-    # "Closed blocks" in CODE.md): `unify!` gives it its primary's value,
-    # the seam's and the axis's included, as an application's output would.
-    u = copy(sol.u[end])
-    unify!(u, fs, schedule)
+    # The state is unified, the seam's and the axis's copies included
+    # ("Copies in a state" in CODE.md), so it is read as it is.
+    u = sol.u[end]
     err = u .- uexact
     scatter!(fs, u)
     fill_ghosts!(fs, schedule; boundary=boundary_by_coordinates(rotwave_exact(K, rotating,
