@@ -827,10 +827,11 @@ end
     @test patch(ring, ring.leaves[locate_point(ring, PatchPoint((0.0, 0.5), 3))]) == 3
 end
 
-@testset "A forest of patches refuses plain positions, Lagrange, and unknown patches" begin
+@testset "A forest of patches refuses plain positions, Lagrange on a copy, and unknown patches" begin
     # A position names a point in every patch whose box holds it, so it
     # must be refused with the way out, not answered from patch 1; a
-    # stencil reading ghosts across a glue reads another chart's points;
+    # stencil reading ghosts a set copies across a glue reads another
+    # chart's points, refused naming `glue = :interpolate`;
     # a patch that does not exist, or a point outside its patch's box,
     # must not be read from a neighbouring block.
     ring = patch_ring(4, (2, 1))
@@ -840,7 +841,7 @@ end
     @test_throws "Pass each point as a PatchPoint" interpolate(es, [(0.5, 0.5)],
                                                                ElementPolynomial())
     cs = patch_fieldset(ring, cellcentered(2))
-    @test_throws "on a forest of patches no stencil reads them" interpolate(
+    @test_throws "Build the set with glue = :interpolate" interpolate(
         cs, [PatchPoint((0.5, 0.5), 2)], Lagrange(2))
     @test_throws "names patch 5, but the forest has patches 1:4" locate(
         ring, [PatchPoint((0.5, 0.5), 1), PatchPoint((0.5, 0.5), 5)])

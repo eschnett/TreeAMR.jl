@@ -38,7 +38,9 @@ note](docs/src/migration.md)). M19's point interpolation on element sets
 and forests of patches, through an application's atlas, came with
 0.2.9, its downstream acceptance not yet run; M20's ghosts interpolated
 across a glue, for finite differences on a cubed sphere, came with
-0.2.12, and TreeWave's wave runs on them on the seven-patch ball. M7 is measured on a
+0.2.12, and TreeWave's wave runs on them on the seven-patch ball. M23 lets
+`Lagrange` interpolate such a set at physical points on a forest of
+patches. M7 is measured on a
 cluster: weak scaling to four nodes, the distributed run on CUDA GPUs
 with and without a CUDA-aware MPI, and checkpoints. A first checkpoint,
 one shared file written through MPI-IO, lost data between nodes on the

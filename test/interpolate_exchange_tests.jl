@@ -409,6 +409,61 @@ end
     end
 end
 
+@testset "Over simulated ranks Lagrange reads the ghosts the glue's fill left: $name" for
+        (name, serial, atlas, makefilled, points, Ps) in (
+            ("the kinked torus", kinked_forest(2), KINKED,
+             forest -> begin
+                 fs = kinked_set(forest)
+                 sched = GhostSchedule(fs, KINKED_OPS; atlas=KINKED)
+                 fill_from_owned!(fs, sched,
+                                  (ξ, p) -> kinked_wave(KINKED, TreeAMR.chart_map(KINKED, ξ, p)))
+             end,
+             rng -> [(0.5 * (2rand(rng) - 1) + (rand(rng) < 0.5 ? 0.0 : -1.0), rand(rng))
+                     for _ in 1:120], (2, 3)),
+            ("the strip's own mirror", strip_forest(:ownmirror), STRIP,
+             forest -> first(strip_set(forest, :ownmirror, vertexcentered(2))),
+             rng -> [(3.8rand(rng) - 1.9, 1.5rand(rng) - 0.75) for _ in 1:120], (2, 3)),
+            ("the strip's half turn", strip_forest(:half), STRIP,
+             forest -> first(strip_set(forest, :half, vertexcentered(2))),
+             rng -> [(3.8rand(rng) - 1.9, 1.5rand(rng) - 0.75) for _ in 1:120], (3,)),
+            ("the seven-patch ball", ball_forest(seven_ball(2, 1)), seven_ball(2, 1),
+             forest -> begin
+                 ball = seven_ball(2, 1)
+                 f(ξ, p) = sin(sum(TreeAMR.chart_map(ball, ξ, p)))
+                 fs = ball_set(forest)
+                 fill_from_owned!(fs, GhostSchedule(fs, BALL_OPS; atlas=ball), f;
+                                  boundary=ball_hook(f))
+             end,
+             rng -> [(1.0, 1.0, 1.0) .+ 0.3 .* (2 .* (rand(rng), rand(rng), rand(rng)) .- 1)
+                     for _ in 1:60], (3,)))
+    # Guards the routed evaluation of a set interpolated across its glues
+    # (M20): each rank fills its blocks' ghosts — the interpolated ones
+    # across a glue, some evaluated on another rank, and those a symmetry
+    # fills beside it — and a point's stencil, read on the rank that owns
+    # its block, must see what the serial fill left there. A rank that read
+    # a ghost before its glue round, or another rank's block, differs from
+    # the serial answer; the value and the physical gradient, through the
+    # atlas, must be the serial ones bit for bit.
+    sfs = makefilled(serial)
+    xs = points(Xoshiro(23))
+    D = length(first(xs))
+    derivs = gradient_derivs(D)
+    full = interpolate(sfs, locate(serial, xs; atlas=atlas), Lagrange(6); derivs=derivs)
+    for P in Ps
+        parts = uneven_parts(length(xs), P)
+        comms = gather_ranks(P)
+        results = on_ranks(P) do r
+            forest = located_rank_forest(serial, comms, r)
+            fs = makefilled(forest)
+            interpolate(fs, locate(forest, xs[parts[r]]; atlas=atlas), Lagrange(6);
+                        derivs=derivs)
+        end
+        for (r, a) in enumerate(results)
+            @test bitwise_equal(a.values, full.values[:, :, parts[r]])
+        end
+    end
+end
+
 @testset "A distributed element lattice is each rank's own blocks', with no messages" begin
     # The lattice names this rank's blocks by global leaf; evaluated with
     # the wrong block offset it would read another block, or out of range.

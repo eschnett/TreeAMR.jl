@@ -100,6 +100,28 @@ function TreeAMR.chart_map(b::TestBall, ξ, p)
     return ntuple(i -> (1 - ρ) * f[i] + ρ * b.Rm * f[i] / nf, 3)
 end
 
+# The maps' Jacobians, `J[i][a] = ∂xⁱ/∂ξᵃ`, for an interpolation's
+# physical first derivatives: the face point moves along the tangential
+# `ξ_j` by `2Lc/n`, and its direction `f/|f|` by that times
+# `(e_j − f f_j/|f|²)/|f|`.
+function TreeAMR.chart_jacobian(b::TestBall, ξ, p)
+    s0 = 2b.Lc / b.n
+    p == 1 && return ntuple(i -> ntuple(a -> i == a ? s0 : 0.0, 3), 3)
+    k, s, outer = ball_shell(b, p)
+    f = ball_face_point(b, ξ, k, s)
+    nf = sqrt(f[1]^2 + f[2]^2 + f[3]^2)
+    unit(i, a) = ((i == a ? 1.0 : 0.0) - f[i] * f[a] / nf^2) / nf
+    if outer
+        r = b.Rm + (b.R1 - b.Rm) * ξ[k] / b.m′
+        return ntuple(i -> ntuple(a -> a == k ? (b.R1 - b.Rm) / b.m′ * f[i] / nf :
+                                          s0 * r * unit(i, a), 3), 3)
+    end
+    ρ = ξ[k] / b.m
+    return ntuple(i -> ntuple(a -> a == k ? (b.Rm / nf - 1) * f[i] / b.m :
+                                      s0 * ((1 - ρ) * (i == a) + ρ * b.Rm * unit(i, a)),
+                              3), 3)
+end
+
 # The cube if `x` is in it; else the shell over the face `x` is parallel
 # to, `k` the first dimension of largest `|x_k|`, with the tangential
 # coordinates from `c = x/|x_k|` and the radial one from `|x_k|` (inner)
@@ -134,6 +156,7 @@ struct AlignedBall
 end
 TreeAMR.chart_map(a::AlignedBall, ξ, p) = TreeAMR.chart_map(a.ball, ξ, p)
 TreeAMR.chart_locate(a::AlignedBall, x) = TreeAMR.chart_locate(a.ball, x)
+TreeAMR.chart_jacobian(a::AlignedBall, ξ, p) = TreeAMR.chart_jacobian(a.ball, ξ, p)
 function TreeAMR.chart_aligned(a::AlignedBall, p, q)
     p == q && return (true, true, true)
     kp, sp, op = ball_shell(a.ball, p)

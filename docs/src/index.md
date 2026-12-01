@@ -102,7 +102,9 @@ ones ([`locate`](@ref), [`ElementPolynomial`](@ref)). M20, released in
 0.2.12, fills a finite-difference set's ghosts across a glue by
 interpolation through the atlas, for the kinked maps of a cubed sphere
 (`glue = :interpolate` on a [`FieldSet`](@ref)), as TreeWave's wave on
-the seven-patch ball does. M22, closed blocks,
+the seven-patch ball does. M23, implemented, lets
+[`Lagrange`](@ref) read those ghosts, so such a set is interpolated at
+physical points as on a brick. M22, closed blocks,
 which this documentation describes, came with 0.3.0; what a downstream
 changes for it is in [Moving to closed blocks](migration.md). M21, done
 and released in 0.3.1, gives a forest of patches the symmetries a brick
@@ -803,8 +805,11 @@ julia> r.inside
 
 On a forest of patches a position names a point in every patch whose box
 holds it, so a point is a [`PatchPoint`](@ref)`(ξ, p)`, a logical
-position in patch `p`; `Lagrange` is refused there, since across a glue
-the ghosts hold another chart's points. An application that owns the
+position in patch `p`. `Lagrange` reads ghosts, so it takes a set built
+with `glue = :interpolate`, whose ghosts across a glue are interpolated
+onto each patch's grid, and refuses one that copies them across a glue
+whose maps kink, since those ghosts hold another chart's points; an
+element set's [`ElementPolynomial`](@ref) reads none. An application that owns the
 maps from its patches to physical space passes them as an `atlas`, any
 value with the methods [`TreeAMR.chart_locate`](@ref) and
 [`TreeAMR.chart_map`](@ref), and for derivatives

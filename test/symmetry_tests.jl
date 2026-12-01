@@ -333,6 +333,32 @@ end
     end
 end
 
+@testset "On a forest whose glues are all turned a copying set takes Lagrange as the seam: $kind" for
+        kind in (:quarter, :half)
+    # A turned entry is aligned, so a set that copies across it holds the
+    # image's points on its own grid, and a stencil may read them; only a
+    # kinked entry's copies are refused. The brick seam written as a glue
+    # holds the seam's stored points bit for bit, so `Lagrange` at
+    # `PatchPoint`s must give the seam's answers bit for bit: inside, with
+    # logical derivatives, and beyond the seam, folded by the turned entry
+    # rather than by the seam's rotation, the value.
+    for C in (cellcentered(2), vertexcentered(2))
+        brick, patched = seam_forests(2, kind; N=8)
+        fb = seam_fieldset(brick, kind, C; G=2)
+        fp = seam_fieldset(patched, kind, C; G=2)
+        fill_seam!(fb)
+        fill_seam!(fp)
+        rng = Xoshiro(1)
+        xs = [(2rand(rng), 2rand(rng)) for _ in 1:50]
+        d = ((0, 0), (1, 0), (0, 1))
+        @test interpolate(fb, xs, Lagrange(4); derivs=d).values ==
+              interpolate(fp, PatchPoint.(xs, 1), Lagrange(4); derivs=d).values
+        ys = [(-2rand(rng), kind === :quarter ? 2rand(rng) - 1 : 2rand(rng)) for _ in 1:30]
+        @test interpolate(fb, ys, Lagrange(4)).values ==
+              interpolate(fp, PatchPoint.(ys, 1), Lagrange(4)).values
+    end
+end
+
 @testset "A turned glue's self-image points are the brick seam's axis: D=$D, $kind" for
         D in (2, 3), kind in (:quarter, :half)
     # The axis found from the glue table (`patch_axis_points`) must be the
