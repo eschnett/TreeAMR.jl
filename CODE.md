@@ -4,26 +4,25 @@ TreeAMR.jl implements a tree-based (octree-style) AMR discretization for
 Julia. It provides the mesh, the storage, and the inter-grid operations —
 no physics.
 
-**Status.** Milestones M0–M8, M10, M11, M9a, M7, M12, M13, M14, M15
-and M16 are done. M17, multi-patch forests on uniform meshes, is
-implemented and accepted by TreeWaveOLDG, and awaits its release. M19,
-interpolation on element sets and forests of patches, has TreeAMR's
-steps 1–7 implemented; TreeWaveOLDG's acceptance remains. M20, finite
-differences on patches, has TreeAMR's step 4 implemented — ghosts
-interpolated across a glue; TreeWave on the patch systems remains. M22,
-closed blocks, is implemented in TreeAMR on the integration branch `m22`
-([Closed blocks](#closed-blocks)), step 9's repeat of step 5's
-measurements taken on the finished branch, and TreeIOHDF5 and the
-downstreams ported on branches of their own (step 10); the releases
-follow. M23, `Lagrange` on a forest of patches for a set interpolated
-across its glues, is implemented
+**Status.** Milestones M0–M8, M10, M11, M9a, M7, M12–M17 and M21 are
+done; the latest, M21, symmetries on patches ([Symmetries on
+patches](#symmetries-on-patches)), is released in 0.3.1. M22, closed
+blocks ([Closed blocks](#closed-blocks)), is released in 0.3.0, with
+TreeIOHDF5 0.2 and every downstream ported; its step 3's vertex
+convergence table and step 9a are open. M19, interpolation on element
+sets and forests of patches, has TreeAMR's steps released (0.2.9);
+TreeWaveOLDG's acceptance has not been run. M20, finite differences on
+patches, has TreeAMR's side released (0.2.12) and TreeWave running on
+the annulus and the seven-patch ball; TreeWaveOLDG on TreeMultiPatch and
+TreeMultiPatch's registration remain. M23, `Lagrange` on a forest of
+patches for a set interpolated across its glues, is implemented
 ([Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches)).
 Next is visualization export
-(M9b). The plan is in [PLAN.md](PLAN.md).
-How the package got here — who decided what and when, the alternatives
-tried, measurements that later ones replaced, and the milestone records
-— is in [HISTORY.md](HISTORY.md); a step number such as "M7 step 6b" or
-"step 8" below names a step of the milestone records there
+(M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
+decided what and when, the alternatives tried, measurements that later
+ones replaced, and the milestone records — is in
+[HISTORY.md](HISTORY.md); a step number such as "M7 step 6b" or "step 8"
+below names a step of the milestone records there
 ([HISTORY.md](HISTORY.md#milestones)).
 
 **Contents**
@@ -631,9 +630,11 @@ its operators move whole elements between levels.
   a `RotationPair`, since the seam's transfers are turned copies of the
   cell and vertex stencils and the element operators have no turned
   form; a `UnifySchedule`, since a conservative element scheme needs
-  mortar fluxes, which it does not build; and `interpolate`, inside its
-  collective checks, since Gauss–Lobatto nodes need a basis of the
-  element's polynomial (**(open)**, see [Open questions](#open-questions)).
+  mortar fluxes, which it does not build; and `interpolate` with an
+  equally spaced basis such as `Lagrange`, inside its collective checks,
+  since Gauss–Lobatto nodes need the element's polynomial,
+  `ElementPolynomial` (M19, [Interpolation on element sets and
+  patches](#interpolation-on-element-sets-and-patches)).
   The boundary hooks are supported, at the face positions: refusing them
   would keep an element set out of every `regrid!` and
   `adapt_to_initial_data!` call that passes a hook for its other sets.
@@ -1752,7 +1753,8 @@ declared up front:
     So patch extents need not be distinct, nor disjoint: a cubed
     sphere's six patches may all be `[−1, 1]² × [r₀, r₁]`, their natural
     box. Nothing in the package maps a coordinate back to a block except
-    point location, which refuses a forest of patches
+    point location, which on a forest of patches takes a `PatchPoint` or
+    a physical point through the atlas
     ([Point interpolation](#point-interpolation)); everything else that
     carries a position gets it from a block. So the patch reaches a
     callback as a **number**: `patch(forest, k)` and `patch(forest,
@@ -3534,10 +3536,10 @@ Mechanically this makes a conservative RHS **three steps**: (i) all blocks
 compute face fluxes, (ii) fluxes at coarse-fine faces are restricted
 onto the coarse side, (iii) all blocks apply the flux divergence.
 
-**The fixup is `unify!` on the flux set** (M22 step 3, on the `m22`
-branch). A flux set is face-centered: vertex-like along the face's
-normal, so on closed blocks every block owns both of its face planes,
-and a face value on a block face has a copy on each block that holds it.
+**The fixup is `unify!` on the flux set** (M22 step 3). A flux set is
+face-centered: vertex-like along the face's normal, so on closed blocks
+every block owns both of its face planes, and a face value on a block
+face has a copy on each block that holds it.
 Step (ii) is stage 0 of a fill on that set, rule 1 and rule 2 of *One
 value per point* under [Closed blocks](#closed-blocks):
 
@@ -4623,31 +4625,25 @@ to decide ([Companion interface](#companion-interface)).
 
 ### Symmetries on patches
 
-*(M21: the design on closed blocks, approved by Erik on 2026-11-30;
-each step brings this text up to the code as it lands. The
-plan is in [PLAN.md](PLAN.md#m21--symmetries-on-patches); the decisions
-behind it, and the first implementation on half-open ownership that
-this design replaces, are under M21 in
+*(M21. How the design came about, the first implementation on half-open
+ownership that it replaces, and the measurements are under M21 in
 [HISTORY.md](HISTORY.md#m21--symmetries-on-patches).)*
 
-*Implemented* (M21 steps 2 and 3): a patch's own faces and their labels,
-parity per label, and the `GroupKey`'s `labels`, for sets that copy; the
-turned entries, their copies and stage 0, `acrossglue` per entry, the
-self-image points from the table (`patch_axis_points`), the corner at an
-axis (`corner_composes`, `Crossing`'s `glue2`), and the guard narrowed
-to kinked entries; tested in `test/symmetry_tests.jl` (bit for bit
-against the brick's seams, over simulated ranks too), `patch_tests.jl`'s
-cut, the MPI workload's `T2` and the device suite. And of step 4: stage
-A over classes (`glue_copies`, `glue_members`, the mean kernel turning a
-member, received ones included), the fold of interpolated ghosts
-(`fold_patch_point`, `reported_symmetry`, the plan's `fold` columns, the
-outflow clamp, the window past a symmetry face, `check_overhang` across
-mirrors and turned entries), and the fold in `interpolate!` (`patch_fold`,
-`chain_folded_point!`); tested against the full layout on the kinked
-strip (`test/helpers/glue.jl`), over simulated ranks
-(`glue_exchange_tests.jl`, `interpolate_exchange_tests.jl`) and in the
-device suite. Every step of M21 that is TreeAMR's is implemented;
-TreeMultiPatch's layouts, TreeWave's runs and the releases remain.
+*The code*: a patch's own faces and their labels, parity per label, and
+the `GroupKey`'s `labels`, for sets that copy; the turned entries, their
+copies and stage 0, `acrossglue` per entry (`iskinked`), the self-image
+points from the table (`patch_axis_points`), the corner at an axis
+(`corner_composes`, `Crossing`'s `glue2`), and `regrid!`'s guard narrowed
+to kinked entries; stage A over classes (`glue_copies`, `glue_members`,
+the mean kernel turning a member, received ones included), the fold of
+interpolated ghosts (`fold_patch_point`, `reported_symmetry`, the plan's
+`fold` columns, the outflow clamp, the window past a symmetry face,
+`check_overhang` across mirrors and turned entries), and the fold in
+`interpolate!` (`patch_fold`, `chain_folded_point!`). The tests:
+`test/symmetry_tests.jl` (bit for bit against the brick's seams, over
+simulated ranks too, and the kinked strip against the full one),
+`patch_tests.jl`'s cut, the glue and interpolation exchange tests over
+simulated ranks, the MPI workload's `T2` and the device suite.
 
 A brick has its symmetries: mirror planes at reflecting faces, and a
 quarter turn and a half turn about a line ("Domain and boundaries").
@@ -4658,21 +4654,17 @@ different logical face on each patch cannot be said, and it refuses
 thirteen-patch balls cut to a half, a quarter or an eighth, with a
 spinning black hole at the centre in mind.
 
-*What carries over, and what is new.* Erik approved the design of
-eschnett/TreeAMR.jl#50 (M21 step 1, 2026-11-25) and its refinement
-rules; this section keeps its decisions — per-patch face kinds with
-mirror labels and parity per label, turns as glue entries, the fold of
-interpolated ghosts and of `interpolate!`, the layout declaring the
-symmetry, the brick's seams kept — and drops what closed blocks made
-unnecessary. What is new on closed blocks, which he approved with the
-rest: the primary rule and
-stage 0 across a turned entry, also for a set interpolated across its
-kinked glues (*Copies across a turned entry*); points that are their
-own image found from the table (*Points that are their own image*); the
-corner at an axis on closed blocks (*The corner at an axis*); stage A's
-members as classes of exact copies (*Stage A beside a symmetry*); and a
-ghost beyond an outflow face and a kinked glue located at its clamp
-(*The fold*).
+The decisions of the first design (eschnett/TreeAMR.jl#50) carry over:
+per-patch face kinds with mirror labels and parity per label, turns as
+glue entries, the fold of interpolated ghosts and of `interpolate!`, the
+layout declaring the symmetry, and the brick's seams kept. What closed
+blocks add: the primary rule and stage 0 across a turned entry, also
+for a set interpolated across its kinked glues (*Copies across a turned
+entry*); points that are their own image found from the table (*Points
+that are their own image*); the corner at an axis (*The corner at an
+axis*); stage A's members as classes of exact copies (*Stage A beside a
+symmetry*); and a ghost beyond an outflow face and a kinked glue located
+at its clamp (*The fold*).
 
 **The geometry the design relies on.** Both balls are symmetric under
 the reflections through the coordinate planes and the turns about `z`
@@ -4843,7 +4835,8 @@ interpolated across a glue (*No refinement boundary at a glue* under
 is narrowed to the kinked entries: a turned face, and the leaves its
 copies read, regrid freely. Mirror faces are not glues and restrict
 nothing. Prolongation across a seam face, which would let a coarse-fine
-face lie on a seam, is left out (M21's plan says why).
+face lie on a seam, is left out (*Refinement* under M21 in
+[HISTORY.md](HISTORY.md#m21--symmetries-on-patches) says why).
 
 **A kinked glue beside a symmetry.** On the reduced balls every glue
 between the cube and a shell, and between two shells, is kinked, and
@@ -7668,13 +7661,12 @@ The names TreeIOHDF5 uses, all imported by name (`using TreeAMR: …`):
 - the partition and the threads: `equalsplit`, `equalsplit_part`,
   `threaded_foreach` (`threading.jl`);
 - the device: `tohost`, `samebackend` (`device.jl`);
-- *on the `m22` branch, gone*: the appendix of a set interpolated
-  across a glue (M20), `hasappendix`, `corelength` and
-  `appendix_entries(fs, j)`, which closed blocks (M22) make every
-  block's own range. TreeIOHDF5 therefore does not load against the
-  branch; it is ported in M22's step 10, which stores a set with a
-  vertex-like dimension as `(N+c_1, …, N+c_D, nvars, nblocks)` under a
-  new format feature. It still reads the field `glue` of a `FieldSet`;
+- *gone since 0.3.0*: the appendix of a set interpolated across a glue
+  (M20), `hasappendix`, `corelength` and `appendix_entries(fs, j)`,
+  which closed blocks (M22) make every block's own range. TreeIOHDF5
+  0.2 stores a set with a vertex-like dimension as `(N+c_1, …, N+c_D,
+  nvars, nblocks)` under a format feature of its own. It still reads the
+  field `glue` of a `FieldSet`;
 - the face kinds: `reflecting_faces`, `outflow_faces` (`forest.jl`),
   each a `(lo, hi)` pair per dimension, in the shape of the `Forest`
   keywords;
@@ -7684,8 +7676,8 @@ The names TreeIOHDF5 uses, all imported by name (`using TreeAMR: …`):
   `patch_keywords` replaces them); of a `FieldSet`,
   `work`, `nvars`, `G`, `centering`, `P`, `glue`, `parity`,
   `rotation`, `halfturn` and `forest` (`halfturn` since M14, `P` since
-  M16, `glue` since M20; `walls`, from AMR-8, is gone on the `m22`
-  branch, M22 step 4: a checkpoint saves them, and a restart rebuilds the set
+  M16, `glue` since M20; `walls`, from AMR-8, is gone since
+  0.3.0, M22 step 4: a checkpoint saves them, and a restart rebuilds the set
   with them; `centering` may then be `elementcentered(D)`, all
   `:element`, which `FieldSet` accepts only together with `P`);
   of a `MortonKey`, `root`, `level` and `coords`. A `GhostSchedule`
@@ -8233,7 +8225,7 @@ into a scratch copy of TreeHydro, never the real one.
 
 It is the only caller of several things, which makes it the only test
 of them outside this repo: the interface restriction (`InterfaceSchedule`
-/ `restrict_interfaces!`, `UnifySchedule` / `unify!` on the `m22` branch),
+/ `restrict_interfaces!`, `UnifySchedule` / `unify!` since 0.3.0),
 the physical-boundary hook at all (`boundary_by_coordinates` over an
 `AllVariables` callback; TreeWave is periodic throughout),
 `map_blocks!(…; stored = true)`, `facecentered` field sets with `G = 0`,
@@ -8491,12 +8483,6 @@ Remaining, none blocking before their milestone:
   filled in one stage" under [Ghost filling](#ghost-filling) and the
   element sets under [Regridding](#regridding); how it came about is in
   [HISTORY.md](HISTORY.md#m16--element-centering).
-  - *Point interpolation of an element set.* `interpolate` refuses one:
-    its stencil assumes a uniform, continuous stored index
-    ([Point interpolation](#point-interpolation)), and an element set
-    needs a basis that maps a position to its element's nodes and
-    evaluates the element's polynomial there, which is proposed under
-    [Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches).
   - *A degree-preserving compatible coarse ghost.* `R` is exact to degree
     `P − 1` tangentially ([Operators](#operators)), and in `D ≥ 2` that
     costs an element scheme accuracy. TreeWaveOLDG measures about half an
@@ -8533,28 +8519,27 @@ Remaining, none blocking before their milestone:
   about is in [HISTORY.md](HISTORY.md#m17--multi-patch-forests-uniform).
   Whether the seams collapse into the glue table, which M17 left to
   Erik, M21 leaves for later ("The brick's seams stay" under
-  [Symmetries on patches](#symmetries-on-patches)). Point location on a forest of patches is proposed under
-  [Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches).
+  [Symmetries on patches](#symmetries-on-patches)). Point location on a
+  forest of patches, by `PatchPoint` or through an atlas, is M19's
+  ([Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches)).
 
   Not in M17, until an application asks: refinement across a glued face
   (the oriented prolongation, restriction and interface restriction, and
   2:1 balance through the table), which conformity keeps out; patch
-  corners for cell- and vertex-centered sets, which a finite-difference
-  code on a cubed sphere would need, and with them a reversed
-  vertex-like axis across a glue (Centerings), and point interpolation on a forest
-  of patches, both refused with their reasons; a per-interface variable
+  corners for cell- and vertex-centered sets that copy, but where two
+  glued faces compose, as at a turn's axis (M21), and with them a
+  reversed vertex-like axis across a glue (Centerings), refused with
+  their reasons; a per-interface variable
   map, for patch-local components; `CellBoundary(Relative(WithPatch(f)))`
   (Application interface); and the patch in `block_fold`'s
   `FoldPoint` and in the regrid criterion.
   Nonconforming or overlapping patches, whose interfaces are donor
   interpolation rather than a copy, are out of scope. The glue table's
   127 faces are a limit of the `Int8` that carries a face's index, not
-  of the design. **(proposed)** The patch layouts, their maps and their
-  atlases move from TreeWaveOLDG to a package of their own,
-  TreeMultiPatch ([PLAN.md](PLAN.md#m20--treemultipatch-and-finite-differences-on-patches));
-  and a finite-difference set is filled across a glue by
-  interpolation, and holds every glued face point on each patch holding
-  it, the copies averaged by stage A
+  of the design. The patch layouts, their maps and their atlases are a
+  package of their own, TreeMultiPatch (M20); a finite-difference set is
+  filled across a glue by interpolation, and holds every glued face
+  point on each patch holding it, the copies averaged by stage A
   ([Finite differences across a glue](#finite-differences-across-a-glue)).
   An interpolated set needs neither the patch corners nor the reversed
   vertex-like axis above.

@@ -7,13 +7,15 @@ milestone records, the downstream checks and the release history. The
 current design, with the reasons for it, is in [CODE.md](CODE.md), and
 the plan in [PLAN.md](PLAN.md). The sections follow CODE.md's.
 
-**Step numbers.** The milestones M0–M17 are those of
+**Step numbers.** The milestones M0–M22 are those of
 [PLAN.md](PLAN.md), numbered in the order they were planned and done in
-the order M0–M6, M8, M10, M11, M9a, M7, M12, M13, M14, M15, M16; M17 is
-implemented and not yet done. Several were built in
+the order M0–M6, M8, M10, M11, M9a, M7, M12, M13, M14, M15, M16, M17,
+M22 (released, two items open) and M21; M19 and M20 have TreeAMR's
+steps done and a downstream's left. Several were built in
 numbered steps — M8a steps 1–3 and M8b steps 4–5, M7 steps 0–9 with a
 step 6b, M12 steps 0–10, M13 steps 1–4, M14 steps 0–8, M16 steps 1–8,
-M17 steps 1–8 — and a reference
+M17 steps 1–8, M19 steps 1–9, M20 steps 1–6 with a step 3b, M21 steps
+1–7, M22 steps 1–11 with steps 9a and 10b–10f — and a reference
 such as "M7 step 6b", or "step 8" inside a milestone's record, names one
 of them. Each milestone's steps are listed in its record under
 [Milestones](#milestones).
@@ -4462,8 +4464,8 @@ M12 was decided with Erik, after M7 and before M9b.
 
 - **M17 — Multi-patch forests (uniform).** *(Specified 2026-11-02.
   Implemented the same day, steps 1–8; accepted by TreeWaveOLDG on
-  2026-11-07; not done — the releases remain, as
-  [PLAN.md](PLAN.md#m17--multi-patch-forests-uniform) lists.)* Several
+  2026-11-07; done that day, released in TreeAMR 0.2.8 and TreeIOHDF5
+  0.1.7.)* Several
   root bricks, patches, glued at their faces by signed axis
   permutations, on uniform meshes, so that an application can solve on
   an annulus or a cubed sphere: the patches form of `Forest`, the
@@ -4692,12 +4694,24 @@ M12 was decided with Erik, after M7 and before M9b.
   per-dimension gradient sets cannot take a cubed sphere's axis swaps —
   and diagonal metrics only.
 
+  *The releases (2026-11-07).* What PLAN.md had left after the
+  acceptance: a TreeAMR release once TreeWave's and TreeHydro's suites
+  passed against the checkout, then TreeIOHDF5's 0.1.6 (element sets)
+  and a release of its own for the feature `patches`, with `[compat]
+  TreeAMR` the new version alone, since its save calls
+  `patch_keywords`, and its `[sources]` path entries removed. TreeAMR
+  0.2.8 carries the branch (eschnett/TreeAMR.jl#35), with the CI tiers
+  and the parallel test groups merged before it; TreeIOHDF5 0.1.6 came
+  on 2026-11-01, and 0.1.7 (eschnett/TreeIOHDF5.jl#11) saves a forest of
+  patches, `[compat] TreeAMR = "=0.2.8"`.
+
 ### M19 — Interpolation on element sets and patches
 
 - **M19 — Interpolation on element sets and patches.** *(Designed with
   Erik on 2026-11-08; steps 1–7, TreeAMR's, implemented from 2026-11-09
-  on the branch `eschnett-claude/m19-implementation-40c9c9`; steps 8–9
-  are TreeWaveOLDG's.)* Point interpolation on element sets and forests
+  on the branch `eschnett-claude/m19-implementation-40c9c9` and released
+  in 0.2.9 that day (eschnett/TreeAMR.jl#39); steps 8–9 are
+  TreeWaveOLDG's, and not run.)* Point interpolation on element sets and forests
   of patches, as designed in
   [CODE.md](CODE.md#interpolation-on-element-sets-and-patches); the
   design's decisions are under [Point interpolation](#point-interpolation).
@@ -5367,9 +5381,67 @@ M12 was decided with Erik, after M7 and before M9b.
 ### M21 — Symmetries on patches
 
 - **M21 — Symmetries on patches.** *(Asked for and planned with Erik on
-  2026-11-25, designed that day.)* The plan is in
-  [PLAN.md](PLAN.md#m21--symmetries-on-patches), the design in
+  2026-11-25, designed that day and put on hold behind M22 the same day;
+  resumed on closed blocks 2026-11-29; done 2026-11-30, steps 1–7,
+  released in TreeAMR 0.3.1.)* The design is "Symmetries on patches" in
   [CODE.md](CODE.md#symmetries-on-patches).
+
+  *The plan*, as PLAN.md had it at the release. The symmetries a brick
+  has — mirror planes (bitant, quadrant, octant) and turns about an axis
+  by 90° and 180° (M12, M14), alone or with a mirror plane across the
+  axis — on forests of patches, so that a spinning black hole sits at
+  the centre of a seven- or thirteen-patch ball computed in a half, a
+  quarter or an eighth of it. What stood in the way: the face kinds
+  were per `(dim, side)` for every patch at once, and a glued face could
+  not be reflecting, so a mirror plane that is a different logical face
+  on each patch could not be said; a forest of patches refused
+  `rotating` and `halfturn`; a set that copies was refused at a patch
+  corner, the corner at a turn's axis included; a set interpolated
+  across a glue was refused beside reflecting and outflow faces; and
+  under `glue = :interpolate` every leaf on a glued face kept its level,
+  so a seam through the central box would have frozen the black hole's
+  neighbourhood. It was to be built from `main` (0.3.0) as a pull
+  request per step into an integration branch `m21`, as M22 was, each
+  step's plan reviewed before its code, with #50's tests carried over
+  where their oracle does not depend on ownership. The steps, and the
+  test that said each was done:
+  1. *The design*, approved by Erik.
+  2. *Face kinds per patch face*, for sets that copy: on TreeAMR's own
+     layouts, a forest of patches cut by a mirror plane fills, regrids
+     and evolves as the brick it is cut from, bit for bit where the
+     arithmetic is the same, in every centering, uniform and refined
+     against the plane; an odd variable is zero on the plane; a reduced
+     forest's `total_mass` is its share of the full one's.
+  3. *Turns as glue entries*: a brick seam written as a glue entry fills,
+     regrids and evolves bit for bit as the seam, quarter and half turn,
+     beneath a mirror, cell and vertex, uniform and refined; its
+     self-image points are the brick's `axis_points`; a turned entry
+     between two patches and the cut brick's four-patch corner do as the
+     brick; `balance!` keeps conformity at the turned face, and a leaf
+     there regrids freely under `glue = :interpolate`; serially, over
+     simulated ranks, under MPI and on a device.
+  4. *A kinked glue beside a symmetry*, on the kinked strip: every stored
+     point of the reduced strip agrees with the full one to rounding
+     after a fill and three steps, vertex and cell, with each symmetry;
+     `interpolate!` returns the full strip's values and derivatives past
+     the planes, with an atlas that folds and one that does not;
+     simulated ranks bit for bit; a device as the CPU.
+  5. *TreeMultiPatch's symmetric layouts*: both balls under the bitant,
+     quadrant and octant mirrors and the 90° and 180° turns about `z`,
+     alone and with the `z` mirror; each forest builds and passes its
+     check, its atlas folds every point of the full ball, its `√g`
+     integrates to its share of the volume, `chart_aligned` declares the
+     new pairs, and on the seven-patch ball the interpolated ghosts equal
+     the full ball's to rounding.
+  6. *TreeWave on the symmetric balls*: each reduced ball's run is the
+     full ball's, restricted, to rounding, at `N = 8` over `t = 2`,
+     refined about the origin, and the energy stays bounded.
+  7. *The releases*: TreeAMR 0.3.x; TreeIOHDF5 with the format feature
+     `patch_symmetry` and the new version appended to its `[compat]`;
+     TreeMultiPatch; TreeWave.
+
+  What M21 leaves out is listed under "Symmetries on patches" in
+  [CODE.md](CODE.md#symmetries-on-patches) (*Not in M21*).
 
   - *The request (2026-11-25).* Erik asked what supporting a brick's
     symmetries — the bitant, quadrant and octant mirrors and the 90° and
@@ -5586,8 +5658,7 @@ M12 was decided with Erik, after M7 and before M9b.
     ball; and a ghost beyond an outflow face and a kinked glue located at
     its clamp, which #50 did not reach. The draft is "Symmetries on
     patches" in [CODE.md](CODE.md#symmetries-on-patches), proposed; the
-    steps in [PLAN.md](PLAN.md#m21--symmetries-on-patches) were redrawn
-    to match, a kinked glue's meeting with a symmetry gathered into
+    plan's steps were redrawn to match, a kinked glue's meeting with a symmetry gathered into
     step 4.
   - *Step 1 approved (2026-11-30).* Erik: "implement the new M21",
     taking the redrafted design with its five new points as written.
@@ -5682,6 +5753,39 @@ M12 was decided with Erik, after M7 and before M9b.
     closed blocks stage A makes their copies of the shared face one
     number, so under either rule the full ball commutes with the quarter
     turn to 9e-16 (3e-2 under `:mirror` before).
+  - *Step 7, the releases (2026-11-30).* Not through an integration
+    branch: steps 2–6's TreeAMR side went in one pull request,
+    eschnett/TreeAMR.jl#55, merged into `main` (50c6d32) with the version
+    0.3.1, and #50 was closed with it. A patch release: everything M21
+    adds is opt-in — a patch's `mirror` and `outflow`, a glue entry's
+    `turn`, `rotating` and `halfturn` on patches — and what it lifts are
+    refusals. Registered in General (JuliaRegistries/General#178343).
+    TreeIOHDF5 0.2.1 (eschnett/TreeIOHDF5.jl#17), registered: the format
+    feature `patch_symmetry` (a patch's mirror labels and outflow faces,
+    a glue entry's turn, the forest's `rotating` or `halfturn`), with
+    `[compat] TreeAMR = "=0.3.0, =0.3.1"`. TreeMultiPatch 0.1.1 (eschnett/TreeMultiPatch.jl#3,
+    its layouts; #4, TreeAMR from General rather than `[sources]`), its
+    first registration (JuliaRegistries/General#178332) waiting out
+    General's three days for a new package. TreeWave 0.1.1
+    (eschnett/TreeWave.jl#16), with TreeAMR `"0.3.1"` from General and
+    TreeMultiPatch from its GitHub `main` through `[sources]` until
+    TreeMultiPatch is registered; it is not registered either, for the
+    same reason as at M20.
+  - *The checks after the release (2026-11-30)*, which the steps had
+    left out:
+    - *Devices.* Steps 3 and 4 had run `gpu_tests.jl` in the CPU's flat
+      form only. On the laptop's Metal, 3,854 pass (`Float32`); on an
+      H200 on Symmetry (study `m21-checks`, job 621906), every group in
+      `Float64` and `Float32`.
+    - *Compile time.* `bench/firstcall.jl` in fresh processes, 0.3.0 as
+      the baseline variant against 0.3.1, three rounds each on an AMD
+      node (job 621907): 194 methods compiled by both; 11,649, 11,688
+      and 11,744 ms of compilation for 0.3.0 against 11,749, 11,753 and
+      11,667 ms, and 19.35–19.49 s against 19.39–19.51 s to the last
+      step. No change beyond the noise.
+    - *The downstreams* against the registered 0.3.1, each suite from
+      its `main` in a scratch worktree; all pass ("Downstream checks"
+      has the times).
 
 ### M22 — Closed blocks
 
@@ -7161,6 +7265,17 @@ M12 was decided with Erik, after M7 and before M9b.
     side nor a per-step callback is added. The three options' costs
     above are the reason; the migration note's "Settle a state before
     reading it" is the rule.
+- *Step 11, the releases (2026-11-27 and 28).* `m22` merged into `main`
+  (eschnett/TreeAMR.jl#54) and TreeAMR 0.3.0 registered on 2026-11-27
+  (JuliaRegistries/General#178047), TreeIOHDF5 0.2.0
+  (eschnett/TreeIOHDF5.jl#16) with it, an API break for every
+  downstream. The ports merged on 2026-11-28: eschnett/TreeWave.jl#15,
+  eschnett/TreeHydro.jl#16, eschnett/TreeGRRMHD.jl#22,
+  eschnett/TreeGeneralizedHarmonic.jl#39, eschnett/TreeWaveGR.jl#3,
+  eschnett/TreeWaveOLDG.jl#27 and eschnett/TreeMultiPatch.jl#2. M21
+  resumed on 0.3.0 the next day. Two items stay open, marked in
+  `CODE.md`: the vertex convergence table of step 3, which awaits Erik's
+  review, and step 9a, whether stage 0 merges into phase 1.
 
 ### M23 — Lagrange on sets interpolated across a glue
 
@@ -7274,6 +7389,18 @@ findings for it, `indicator_flags` hands its local flags to the public
 `buffered_flags`, which TreeAMR now refuses — under MPI the dilation has
 to come from `regrid!`'s `buffer`, which it avoids on purpose so that
 its level ceiling applies after the dilation.
+
+**Against 0.3.1 (M21, 2026-11-30).** Every downstream from its `main`, in
+a scratch worktree on the laptop, against the registered TreeAMR 0.3.1
+and TreeIOHDF5 0.2.1, all passing: TreeHydro 12,713 tests in 18m28,
+TreeGRRMHD 38,850 (7 broken, as on its `main`) in 37m22, TreeWaveGR
+46,574 in 5m35 and TreeWaveOLDG 10,561 (1 broken) in 66m58, at 8
+threads; TreeGeneralizedHarmonic 6,660 in 86m36 at 4 threads. For
+TreeGeneralizedHarmonic the copy took TreeIOHDF5 from its tag `v0.2.1`
+through `[sources]`: hours after the registration merged, the package
+server's registry still ended at 0.2.0, which accepts only TreeAMR
+0.3.0, while TreeMultiPatch from `main` asks for 0.3.1, so the resolver
+found no version.
 
 ## Development environment and CI
 
@@ -7757,5 +7884,5 @@ outflow faces and the bounded prolongation. 0.2.2 (2026-10-16) carried
 TreeGRRMHD's AMR-7 to AMR-10 — bounded point values, conservative
 staggered sets, symmetric walls and the relative boundary hook — and
 0.2.3 (2026-10-16) raised the Julia floor to 1.13, 0.2.4 carries the
-nested-mesh ghost fill (M13), 0.2.5 the half turn (M14), 0.2.6 the folds over points (M15), and 0.2.7 the element centering (M16). 0.2.11 (2026-11-24) made the communicator verbs public (TreeGRRMHD's AMR-13), and 0.2.12 (2026-11-25) carries the ghosts interpolated across a glue with closed ownership and the appendix (M20 step 4), opt-in and so a patch release. The repository keeps no changelog; the release commit says what
+nested-mesh ghost fill (M13), 0.2.5 the half turn (M14), 0.2.6 the folds over points (M15), and 0.2.7 the element centering (M16). 0.2.11 (2026-11-24) made the communicator verbs public (TreeGRRMHD's AMR-13), and 0.2.12 (2026-11-25) carries the ghosts interpolated across a glue with closed ownership and the appendix (M20 step 4), opt-in and so a patch release. 0.3.0 (2026-11-27) carries the closed blocks (M22), an API break for every downstream, and 0.3.1 (2026-11-30) the symmetries on patches (M21), opt-in and so a patch release. The repository keeps no changelog; the release commit says what
 changed.
