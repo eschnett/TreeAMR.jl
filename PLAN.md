@@ -435,9 +435,8 @@ Done, 2026-11-30 (steps 1–7), released in TreeAMR 0.3.1. The design is "Symmet
 design is "Closed blocks" in [CODE.md](CODE.md#closed-blocks), the
 record under M22 in [HISTORY.md](HISTORY.md#m22--closed-blocks).
 Released in TreeAMR 0.3.0 on 2026-11-27, with TreeIOHDF5 0.2.0 and
-every downstream ported. Two items remain, both marked **(open)** in
-[CODE.md](CODE.md#closed-blocks): step 3's vertex convergence table,
-waiting for Erik's review, and step 9a.)*
+every downstream ported. Step 9a remains, marked **(open)** in
+[CODE.md](CODE.md#closed-blocks).)*
 Vertex-like dimensions own their closed range, `N + 1` points, so that
 domains, refined regions, seams and glues are symmetric by
 construction; shared points are stored by every block holding them and
@@ -497,7 +496,7 @@ Steps:
    [Closed blocks](CODE.md#closed-blocks) (*Stage 0, the mask and the hook*),
    the record, with what the code corrected in the design, is step 2 in
    [HISTORY.md](HISTORY.md#m22--closed-blocks).
-3. **Coarse-fine faces.** Stage 0's injections, the mask across
+3. **Coarse-fine faces** — done. Stage 0's injections, the mask across
    levels, prolongation into ghosts only, on meshes refined once and
    left alone; the interface restriction as `unify!` on a flux set,
    with `InterfaceSchedule` and `restrict_interfaces!` removed. The
@@ -509,12 +508,11 @@ Steps:
    re-measured and recorded; the interface tests pass on `unify!` with
    their conservation numbers, exact at same-level faces; and an
    edge-centered set's copies around an edge beside a diagonal finer
-   block are one number. *Implemented on `m22`*, every done-when item
-   passing but one: the vertex convergence table is re-measured (0.97 /
-   1.92 in `D = 1`, 1.04 / 1.95 in `D = 2`, against 0.99 / 1.99 and 1.01 /
-   1.99) and awaits Erik's review before [CODE.md](CODE.md#operators)
-   records it; the step is done then. The record is step 3 in
-   [HISTORY.md](HISTORY.md#m22--closed-blocks).
+   block are one number. The vertex convergence table, re-measured (0.97
+   / 1.92 in `D = 1`, 1.04 / 1.95 in `D = 2`, against half-open
+   ownership's 0.99 / 1.99 and 1.01 / 1.99), was accepted by Erik on
+   2026-11-30 and is under [Operators](CODE.md#operators). The record is
+   step 3 in [HISTORY.md](HISTORY.md#m22--closed-blocks).
 4. **Reflecting and outflow faces** — done on `m22`: the mirror about
    the wall plane, stage P after stage W, the clamp to the wall row;
    `walls`, `wall_stencil` and the derived wall row deleted. Its

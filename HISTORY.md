@@ -10,7 +10,7 @@ the plan in [PLAN.md](PLAN.md). The sections follow CODE.md's.
 **Step numbers.** The milestones M0–M22 are those of
 [PLAN.md](PLAN.md), numbered in the order they were planned and done in
 the order M0–M6, M8, M10, M11, M9a, M7, M12, M13, M14, M15, M16, M17,
-M22 (released, two items open) and M21; M19 and M20 have TreeAMR's
+M22 (released, step 9a open) and M21; M19 and M20 have TreeAMR's
 steps done and a downstream's left. Several were built in
 numbered steps — M8a steps 1–3 and M8b steps 4–5, M7 steps 0–9 with a
 step 6b, M12 steps 0–10, M13 steps 1–4, M14 steps 0–8, M16 steps 1–8,
@@ -6113,7 +6113,8 @@ M12 was decided with Erik, after M7 and before M9b.
     on coarse meshes and equal on fine ones, which is what lowers the
     fit over `N = 8 … 32`. The implementation's first reading, a larger
     constant at both orders, was wrong at order 4. Recorded in CODE.md
-    as **(open)** until Erik has reviewed them. The Burgers
+    as **(open)** until Erik had reviewed them; he accepted them on
+    2026-11-30 (below, after step 11). The Burgers
     interface-order table and its static drift rows came out the same
     to the last digit.
   - *A ghost-free vertex-like dimension has no hook region*, so the 1D
@@ -7273,6 +7274,15 @@ M12 was decided with Erik, after M7 and before M9b.
   resumed on 0.3.0 the next day. Two items stay open, marked in
   `CODE.md`: the vertex convergence table of step 3, which awaits Erik's
   review, and step 9a, whether stage 0 merges into phase 1.
+- *Step 3's table accepted (2026-11-30).* Shown the closed-block rates
+  beside the half-open ones, Erik: "accept the closed-block numbers".
+  The vertex convergence table under [Operators](CODE.md#operators)
+  takes 0.97 / 1.92 in `D = 1` and 1.04 / 1.95 in `D = 2`, the
+  half-open rates and both checkouts' errors staying in step 3's record
+  above. The unrefined control, re-measured on closed blocks the same
+  day, still converges at 2.00 in both dimensions (L2 errors
+  5.21e-3, 1.30e-3, 3.25e-4 in `D = 1` and 5.13e-3, 1.28e-3, 3.20e-4 in
+  `D = 2` at `N = 8, 16, 32`). Step 9a is M22's one open item.
 
 ## Downstream checks
 

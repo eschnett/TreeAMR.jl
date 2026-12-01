@@ -8,16 +8,15 @@ no physics.
 done; the latest, M21, symmetries on patches ([Symmetries on
 patches](#symmetries-on-patches)), is released in 0.3.1. M22, closed
 blocks ([Closed blocks](#closed-blocks)), is released in 0.3.0, with
-TreeIOHDF5 0.2 and every downstream ported; its step 3's vertex
-convergence table and step 9a are open. M19, interpolation on element
-sets and forests of patches, has TreeAMR's steps released (0.2.9);
-TreeWaveOLDG's acceptance has not been run. M20, finite differences on
-patches, has TreeAMR's side released (0.2.12) and TreeWave running on
-the annulus and the seven-patch ball; TreeWaveOLDG on TreeMultiPatch and
-TreeMultiPatch's registration remain. Next is visualization export
-(M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
-decided what and when, the alternatives tried, measurements that later
-ones replaced, and the milestone records — is in
+TreeIOHDF5 0.2 and every downstream ported; its step 9a is open. M19,
+interpolation on element sets and forests of patches, has TreeAMR's
+steps released (0.2.9); TreeWaveOLDG's acceptance has not been run. M20,
+finite differences on patches, has TreeAMR's side released (0.2.12) and
+TreeWave running on the annulus and the seven-patch ball; TreeWaveOLDG
+on TreeMultiPatch and TreeMultiPatch's registration remain. Next is
+visualization export (M9b). The plan is in [PLAN.md](PLAN.md). How the
+package got here — who decided what and when, the alternatives tried,
+measurements that later ones replaced, and the milestone records — is in
 [HISTORY.md](HISTORY.md); a step number such as "M7 step 6b" or "step 8"
 below names a step of the milestone records there
 ([HISTORY.md](HISTORY.md#milestones)).
@@ -3279,13 +3278,15 @@ injection, which has no order, so only the prolongation order enters;
 
 | prolongation | restriction | L2 rate, `D = 1` | L2 rate, `D = 2` |
 |---|---|---|---|
-| 2 | 2 | 0.99 | 1.01 |
-| 2 | 4 | 0.99 | 1.01 |
-| 4 | 2 | 1.99 | 1.99 |
-| 4 | 4 | 1.99 | 1.99 |
+| 2 | 2 | 0.97 | 1.04 |
+| 2 | 4 | 0.97 | 1.04 |
+| 4 | 2 | 1.92 | 1.95 |
+| 4 | 4 | 1.92 | 1.95 |
 
 all at **`G = 1`**, where the cell-centered study needs `G = 2` and
-`check_operators` refuses one less; the unrefined control converges at
+`check_operators` refuses one less, over `N = 8 … 32`, with the fine
+block evolving both of its faces at a coarse-fine face and the final
+state unified before it is measured; the unrefined control converges at
 2.00 in both dimensions. The rows come in pairs because the two runs
 are *the same computation*: a vertex-like restriction stencil is width
 one with weight one whatever order is asked for, so the errors agree bit
@@ -3296,31 +3297,28 @@ for bit: the relaxed bound is not "nearly enough", it is the whole
 requirement. The cell-centered study is kept verbatim beside it
 (`test/wave_cell_tests.jl`) so the M3 numbers above stay under test.
 
-**(open)** Those rates are half-open ownership's. On closed blocks (M22
-step 3), with the fine block evolving both of its faces at a coarse-fine
-face and the final state unified before it is measured, the same study
-gives `0.97 / 0.97 / 1.92 / 1.92` in `D = 1` and `1.04 / 1.04 / 1.95 /
-1.95` in `D = 2`, against the table's, which the half-open checkout
-reproduced the same day. The order has not moved, only the fit over `N =
-8 … 32`: continued to `N = 256` in `D = 1` the local rate reaches 0.996
-at `p = 2` and 1.993 at `p = 4` (half-open: 0.999 and 1.998), and to `N =
-64` in `D = 2`, 1.014 and 1.981 (1.003 and 1.995). What moved is the
-error's size, in opposite directions:
+The fit over `N = 8 … 32` sits a little below the order, which finer
+meshes reach: continued to `N = 256` in `D = 1` the local rate is 0.996
+at `p = 2` and 1.993 at `p = 4`, and to `N = 64` in `D = 2`, 1.014 and
+1.981. Half-open ownership fitted 0.99 / 1.99 in `D = 1` and 1.01 / 1.99
+in `D = 2` (both checkouts' errors are under M22 step 3 in
+[HISTORY.md](HISTORY.md#m22--closed-blocks)). Closed blocks moved the
+error's size, not its order, and in opposite directions:
 
 - at `p = 2`, where the interface limits the rate, the L2 error is
   larger at every resolution, by 1.41 in `D = 1` and 1.46 in `D = 2`,
   and the L∞ error is the same (within 1 % in `D = 1`, to five digits in
-  `D = 2`): both faces of the refined region now carry the fine face's
-  Laplacian defect next to a prolongated ghost, where one did, and two
-  equal errors are `√2` of one in L2 and no more than one in L∞;
+  `D = 2`): both faces of the refined region carry the fine face's
+  Laplacian defect next to a prolongated ghost, where under half-open
+  ownership one did, and two equal errors are `√2` of one in L2 and no
+  more than one in L∞;
 - at `p = 4`, where the interior limits it, the L2 error is *smaller*
   on coarse meshes (by 12 % at `N = 8` and 3 % at `N = 32` in `D = 1`,
   8 % and 2 % in `D = 2`) and the same within 0.4 % at `N = 256`, so the
   fitted rate is lower because its coarse end improved.
 
-The rows still come in identical pairs, and `G = 1` is still the whole
-requirement. The table takes these numbers once Erik has reviewed them;
-the tests assert the same tolerances on either.
+The tests assert the `D = 1` rates to within 0.2 at `p = 2` and 0.15 at
+`p = 4`, and the pairs bit for bit in both dimensions.
 
 The `+2` is the second-derivative case, `m = 2`. A flux divergence has
 `m = 1`, so a first-order-in-derivatives scheme needs `p` to exceed its
