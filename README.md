@@ -223,3 +223,7 @@ Pkg.develop(url="https://github.com/eschnett/TreeAMR.jl")
 using Pkg
 Pkg.test("TreeAMR")
 ```
+
+This runs the quick tier of the suite, in three processes. The whole
+suite is the gate tier (`TREEAMR_TEST_TIER=gate`), which is sized for a
+cluster node; [TESTING.md](TESTING.md) has the tiers and their budgets.

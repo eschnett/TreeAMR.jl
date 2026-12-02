@@ -7861,19 +7861,25 @@ on Symmetry's H200 nodes once the test process had loaded it through
 OrdinaryDiffEq ([HISTORY.md](HISTORY.md#distributed-meshes)). The
 workload's last compared line, `packages`, is a digest of the names of
 the packages it loaded, and fails if they differ. The launches are
-compilation-bound (about 55 s each), so `test/mpi_jobs.jl` starts all
-three at the start of the suite where the machine has room
-(`concurrent_launches`: 8+ threads and 24+ GB, or
-`TREEAMR_TEST_MPI_CONCURRENT=0/1`), and otherwise runs the reference,
-the three-rank job and the two-rank job one after the other (the three
-ranks beside the reference outgrew CI's 7 GB macOS runners and timed
-out). On fewer than four CPU threads
-(`three_ranks`, or `TREEAMR_TEST_MPI_THREE=0/1`) the three-rank job is
-skipped: on CI's 3-vCPU macOS runners three ranks got less than one
-core between them and missed the 900 s deadline even alone, while two
-ranks there and three on Ubuntu's 4 vCPUs take about 4 min
-([HISTORY.md](HISTORY.md#development-environment-and-ci)), so the
-macOS cells compare the two-rank job only. Each rank runs with
+compilation-bound (about 55 s each), so how many run at once follows
+from the run's core budget (*Processes and the core budget* below), not
+from the machine. On a budget of twelve cores or more `test/mpi_jobs.jl`
+starts all three at the start of the process that runs `mpi_tests.jl`
+(`early_launches`); on six or more `mpi_tests.jl` starts them together
+(`concurrent_launches`); on less it runs the reference, the three-rank
+job and the two-rank job one after the other (the three ranks beside
+the reference outgrew CI's 7 GB macOS runners and timed out).
+`TREEAMR_TEST_MPI_CONCURRENT=0/1` decides it by hand. On a budget below
+four cores (`three_ranks`, or `TREEAMR_TEST_MPI_THREE=0/1`) the
+three-rank job is skipped: on CI's 3-vCPU macOS runners three ranks got
+less than one core between them and missed the 900 s deadline even
+alone, while two ranks there and three on Ubuntu's 4 vCPUs take about
+4 min ([HISTORY.md](HISTORY.md#development-environment-and-ci)), so a
+run on the default budget of three cores compares the two-rank job
+only. The quick tier (*Tiers* below) runs the workload's quick cases
+(`quick_main`: one wave with the negative control, Burgers with the
+fixup, one regrid cycle of the tracked pulse), serially and at two
+ranks, and asserts the comparison and the control. Each rank runs with
 `--heap-size-hint=1G`, which holds it to about 2.0 GB at no cost in
 time, against 3.0 GB without. A job that runs out of time reports its
 processes, each rank's backtrace and the machine's load, and a job that
@@ -8158,9 +8164,10 @@ These files are not tests:
   is the serial reference, which `mpi_tests.jl` runs in a process of its
   own, like the ranks; its last line names the packages it loaded.
 - `mpi_jobs.jl` — the launcher of those jobs, the serial reference among
-  them (`launch_workload`, `finish_workload`, `concurrent_launches`), which
-  `runtests.jl` includes before the first test so that the jobs can
-  start early, in the process that runs `mpi_tests.jl`.
+  them (`launch_workload`, `finish_workload`, `concurrent_launches`,
+  `early_launches`, `three_ranks`), which `runtests.jl` includes before
+  the first test so that the jobs can start early, in the process that
+  runs `mpi_tests.jl`.
 - `helpers/` — the definitions of eleven test files (`ghost`, `centering`,
   `reflect`, `rotate`, `interpolate`, `partition`, `exchange`,
   `regrid_exchange`, `state`, `walls`, `patch`), split off from their tests so
@@ -8169,8 +8176,14 @@ These files are not tests:
   polynomials and the rest. A file keeps its tests and says where its
   definitions went. A definition that a second test file calls goes
   here, with the definitions of the file it came from.
-- `test_groups.jl` — the list of test files with their weights, and the
-  split of the suite into groups (see *Parallel groups* below).
+- `test_groups.jl` — the list of test files with their weights and
+  tiers, and the layout of a run within its core budget (see *Tiers*
+  and *Processes and the core budget* below).
+- `shared/TreeTests.jl` — what every Tree* suite shares
+  ([TESTING.md](TESTING.md#shared-test-code)): the tier, `@tier`, the
+  core budget, the machine-wide lock and what a run prints. The other
+  repositories include it from the TreeAMR they test against, so its
+  exported names change as the public API does.
 
 **The suite is compilation-bound, not kernel-bound.** Measured: annotating the test
 applications' kernels `@inbounds` made `wave_rhs_kernel!` 6.8x faster
@@ -8179,21 +8192,94 @@ noise; the same treatment of `test/thread_workload.jl` moved its 18.8 s
 by 2 %. CI gains nothing from such a change in any case, since
 `check_bounds: yes` overrides `@inbounds` package-wide.
 
-**Parallel groups.** Compilation within one process is serial, so the
-suite splits it over processes. `test/runtests.jl` with no arguments
-asks `test_group_count` how many. Where the machine has 8+ threads and
-24+ GB (the rule `concurrent_launches` applies to the MPI jobs), the
-answer is `min(5, Sys.CPU_THREADS ÷ 2)`; anywhere smaller, CI's runners
-among them, it is 1, the serial suite in one process.
-`TREEAMR_TEST_GROUPS` overrides it. `pack_groups` splits the files of
-`test_groups.jl`'s list by their weights, heaviest first into the
-lightest group, and the parent starts one `runtests.jl <files…>` child
-per group. Each child gets the parent's thread counts and project, and
-through `Base.julia_cmd()` its `--check-bounds` and `--code-coverage`.
-The parent prints each group's output when it ends and fails a group
-whose process fails. The MPI test carries the weight of its two
-`mpiexec` jobs, so that it and the thread-independence test, both heavy
-with subprocesses, land in different groups.
+**Tiers.** The suite runs in three nested tiers, chosen by
+`TREEAMR_TEST_TIER`: `quick` unless set, `gate`, `full`
+([TESTING.md](TESTING.md) has the rules, the five runs and their
+budgets, which hold for every Tree* repository). `test/test_groups.jl`
+gives each test file the first tier that runs it, and
+`@tier :gate @testset …` does the same for a testset. A testset left
+out is still a testset there, holding one skipped test, which the
+summary counts as broken, and the run ends with the names of what it
+left out: a green tick claims no more than it ran. A file named on the
+command line runs whatever its tier.
+
+- **Quick** is sized for a GitHub job of ten minutes and the laptop's
+  five, and holds each layer's main path: the tree; the ghost fill in
+  every centering, with outflow faces and the relative hook; the
+  interface restriction; the partition over simulated ranks; the state
+  vector, the folds and `AllVariables`; regridding; point interpolation;
+  the wave in both centerings, Burgers and the staggered conservative
+  family; and every stored state unified (`unified_tests.jl`), which is
+  the closed blocks' share of the tier.
+  Of the two files that start subprocesses it holds the comparisons
+  themselves, on quick cases of the workloads (the argument `quick`):
+  two cycles of `thread_workload.jl` at one thread and at three, and
+  three cases of `mpi_workload.jl` serially and at two ranks.
+- **Gate** is everything else, which is the whole suite: elements,
+  positions, the closed blocks' own file, reflecting walls, the seams,
+  patches and their symmetries, the atlas, the glues, the exchange, the
+  regrid and the interpolation over simulated ranks, the bounded
+  prolongation, IMEX, the element types, the device tests (on the CPU
+  backend unless `TREEAMR_TEST_BACKEND` names a device), and the full
+  workloads at two and three ranks.
+- **Full** holds nothing of its own. TreeAMR's full run is the gate's
+  two jobs, the device tests on four GPUs (`jobs/mpi-gpu.toml`) and the
+  downstream and companion suites.
+
+A new test starts in the quick tier and moves when the quick run is
+measured over its budget; `TREE_TEST_VERBOSE=1` prints every testset's
+time, which says what to move.
+
+The tiers are cut by file, with `@tier` used only in `mpi_tests.jl`.
+That falls short of TESTING.md's rule that the quick tier keeps every
+claim and drops instantiations: reflecting walls, the seams, patches,
+glues, elements, the bounded prolongation and the exchange over
+simulated ranks have no test in the quick tier at all, and are first
+tested by the gate. Giving each of those files a quick slice, one
+dimension and one centering, is **(open)**; the quick run's plain job
+has about three of its ten minutes to spare on a GitHub-like node for
+it, and the laptop's run has none.
+
+**Processes and the core budget.** Compilation within one process is
+serial, so a run splits the suite over processes; how many follows from
+its **core budget** (`core_budget`: `TREE_TEST_CORES`, three unless
+set), never from the machine it finds itself on. Until 2026-12-02 the
+suite looked at the machine instead, and a plain `Pkg.test()` on a
+laptop of twelve threads started eleven Julia processes
+([HISTORY.md](HISTORY.md#development-environment-and-ci)).
+`test/runtests.jl` with no file names asks `suite_plan` for the layout:
+`split_budget` gives a run started with one thread as many processes as
+its budget has cores, and a run started with more threads keeps them,
+up to the budget, in the processes that fit. `pack_groups` splits the
+plain files by their weights, heaviest first into the lightest group; a
+group lighter than a minute of weight gets no process, since each pays
+the shared compilation again; `TREEAMR_TEST_GROUPS` sets the number by
+hand. The two files that start subprocesses of their own
+(`thread_tests.jl`, `mpi_tests.jl`) run in a process of their own after
+the groups, so that their subprocesses do not come on top of them; on a
+budget of 24 cores or more, twelve are set aside for that process and
+it runs beside the groups. Every working process counts against the
+budget, the ranks of an MPI job among them (see the M7 tests above for
+what the MPI test does on which budget), and the thread-independence
+test's second thread count is the budget's, up to four. The process
+that starts the others has loaded neither the package nor the helpers
+and only waits, so it does not count. Each child gets the parent's
+project and, through `Base.julia_cmd()`, its `--check-bounds` and
+`--code-coverage`; the parent prints each one's output when it ends and
+fails a process that fails. `--plain` and `--subprocesses` narrow a run
+to the groups or to the files with subprocesses, which are the two jobs
+CI's quick run has.
+
+A run holds the **machine-wide test lock**
+(`with_test_lock`, a directory `~/.julia/tree-tests.lock` with its
+owner's process id): one test run at a time on a machine, across
+sessions and repositories, since a budget per run does not bound the
+machine when several start at once. A second run waits and says which
+process holds the lock; a lock whose process is gone is removed. A CI
+runner and a Slurm job take none, since their runs are meant to share a
+node (`TREE_TEST_LOCK=0` anywhere else). Every run prints each file's
+wall time, the total, and as its last line whether it passed and in how
+many seconds, which `ci/gate.sh` reads.
 
 What makes any split correct is that **every test file runs on its
 own**, after the helper files. A definition that another test file
@@ -8203,50 +8289,93 @@ calls therefore lives in `test/helpers/`, never in a test file;
 Grouping is the cheap form of parallelism here, and the only one that
 pays: a group shares its compilation among its files. One process per
 file pays the shared compilation once per file, 1889 s summed against
-686 s in one process, and was barely faster (630 s at four at once).
-Measured with `Pkg.test` on an M3 Pro (6 performance and 6 efficiency
-cores, 36 GB):
-
-| threads | serial | 3 groups | 4 groups | 5 groups |
-|---|---|---|---|---|
-| 1, first round | 640 s | 312 s | 345 s | 242 s |
-| 1, second round | | 511 s | 364 s | 349 s |
-| 8 | 724 s | | | 358 s |
-
-The second round ran under other load on the laptop, which slowed every
-configuration; within a round five groups were the fastest, and at five
-groups the groups' own times were 195–231 s, so the balance costs
-little. Laptop timings are noisy: compare configurations within one
-round.
+686 s in one process, and was barely faster (630 s at four at once);
 [HISTORY.md](HISTORY.md#development-environment-and-ci) has the
-measurements that led here.
+measurements, and the laptop's with three to five groups.
 
-**CI and coverage.** CI runs in two tiers, the same in every Tree*
-repository. A pull request runs the two Linux cells (one and four
-threads) uninstrumented: the full suite has run on the author's macOS
-machine before the pull request is opened, so what CI adds is x86-64
-Linux, a clean environment and `check_bounds: yes`. A push to `main`,
-the weekly schedule and a manual dispatch add the two macOS cells, and
-coverage. Changes to Markdown and `docs/` run no CI at all, and tags
-are not tested, since TagBot tags a commit that has passed on `main`.
-The measurements behind this are in [HISTORY.md](HISTORY.md#development-environment-and-ci).
+Measured on Symmetry, on an EPYC 7543 node and on one H200 with
+Julia 1.13.4 (jobs 623640, 623695 and 623682), each run sized by its
+budget alone:
+
+| run | layout | wall |
+|---|---|---|
+| gate, `--check-bounds=yes`, one thread | 16 groups, the files with subprocesses beside them (budget 28) | 472 s |
+| gate, four threads | 12 groups, the same beside them (budget 60) | 451 s |
+| gate, `mpi_tests.jl` under HPC-X through the wrapper | the three launches at once (budget 8) | 437 s |
+| quick, `--check-bounds=yes`, `--plain` | 3 groups (budget 3) | 305 s |
+| gate, `gpu_tests.jl` on an H200, `Float64` / `Float32` | a process each, device only | 540 / 579 s |
+| gate, `mpi_device_tests.jl` on the same H200, two ranks | beside them | 257 s |
+| quick, `--check-bounds=yes`, `--subprocesses` | one process and its subprocesses (budget 3) | 133 s |
+
+The gate's time is `seam_tests.jl`'s, 450–470 s alone in its process
+either way: a run is no faster than its heaviest file, so the gate comes
+down further only by splitting that file. The threaded run's budget is
+more than its share of the node because a process compiles on one core
+most of the time; in four processes of four threads it took 941 s. The
+MPI workload's launches take 240–270 s each under MPICH_jll and 427 s
+under Open MPI, which sees one slot in a job of one task and must be
+allowed to oversubscribe (`OMPI_MCA_rmaps_base_oversubscribe`). The GPU
+job's three runs share the device and its eight host cores and end
+within 580 s, which leaves the device tests twenty seconds of their ten
+minutes: the next testset added to `gpu_tests.jl` has to be weighed
+against that. A test process peaked at 1.0 to 1.9 GB resident on the
+CPU node, and 2.5 GB with CUDA loaded. The two quick runs are CI's
+two jobs but for its setup of about two minutes, on a node close to a
+GitHub runner; what the runners take is **(open)** until the workflow
+has run there. On the laptop the quick run, both halves, took 420 s
+while another session's work held eight of its twelve cores (three
+groups of 260–302 s, then 116 s), at 1.4 GB resident a process; on an
+idle laptop it is not measured **(open)**.
+
+
+**The gate.** `jobs/gate.toml` runs the gate tier on one CPU node three
+ways side by side, each on its share of the node's cores as its budget:
+under `--check-bounds=yes` at one thread, at four threads, and the MPI
+test alone under the site's MPI through mpi_abi_wrapper, where the
+other two use MPICH_jll. `jobs/gate-gpu.toml` runs, side by side on one
+GPU, `gpu_tests.jl` on CUDA in one process an element type, on the
+device only (`TREEAMR_TEST_T`, `TREEAMR_TEST_DEVICE_ONLY=1`; the CPU
+backend's half of the file is the CPU node's), which is where `Float64`
+on a device is tested, and `mpi_device_tests.jl` at two ranks. In one
+process, both types and the CPU backend took 17 minutes on an H200,
+nearly all of it compilation. `ci/gate.sh submit` snapshots a
+commit, not the working tree, as the study `treeamr-gate-<sha>`,
+prepares it and submits both; `ci/gate.sh collect` reads each run's
+last line and, with `--post`, sets the commit status `gate`
+([TESTING.md](TESTING.md#gate-on-a-cluster) says who may post it and
+where).
+
+**CI and coverage.** CI.yml holds the two GitHub runs of
+[TESTING.md](TESTING.md). A pull request and a push to `main` run the
+**quick** tier on Linux with `check_bounds: yes`, uninstrumented, in two
+jobs of at most ten minutes (a timeout of fifteen): the plain files in
+three processes, and the two files with subprocesses. What GitHub adds
+to the local run and the gate is a clean environment resolved from the
+registry, and x86-64 Linux under forced bounds checks. The **scheduled**
+run is the gate tier: daily when `main` got a commit in the last day and
+every Monday regardless, on Linux at one thread and at four with bounds
+checks, on macOS, and once more on Linux for coverage. A macOS cell that
+was never assigned a runner ends cancelled with no steps; it is rerun
+and is not a failure. Changes to Markdown and `docs/` run no CI at all,
+and tags are not tested, since TagBot tags a commit that has passed on
+`main`. The measurements behind this are in
+[HISTORY.md](HISTORY.md#development-environment-and-ci).
 
 `julia-actions/julia-runtest` defaults `coverage` to `true`; CI.yml
-instruments exactly one cell, macOS at one thread, off pull requests.
-Not a threaded cell, which is the expensive one, and not a Linux cell:
-`--code-coverage` with `--check-bounds=yes` miscompiles on GitHub's
-AVX-512 Zen 4/5 runners under Julia 1.13 (TreeGeneralizedHarmonic's
-CI.yml has the probes). Instrumentation cost
-**2.61x** locally (measured: 3m23.6s → 8m51.8s, 88819 tests, 4 threads both times) —
-though that is not the CI factor, because the action also defaults
-`check_bounds` to `yes` and a plain `Pkg.test` no longer does.
-`Base.julia_cmd()` forwards `--code-coverage` to the subprocesses the
-thread-independence test spawns, so those are instrumented too — three
-PIDs write `.cov` files and `julia-processcoverage` merges them per
-source file, which is why a single-threaded cell still sees the
-threaded code paths. The MPI test's five ranks launch through
-`Base.julia_cmd()` too, so the MPI extension's coverage comes from them
-(not measured in step 9).
+instruments exactly one cell, the scheduled run's Linux cell that does
+not force bounds checks: `--code-coverage` with `--check-bounds=yes`
+miscompiles on GitHub's AVX-512 Zen 4/5 runners under Julia 1.13
+(TreeGeneralizedHarmonic's CI.yml has the probes), and a macOS cell,
+which had it until 2026-12-02, may wait for a runner it never gets.
+Instrumentation cost **2.61x** locally (measured: 3m23.6s → 8m51.8s,
+88819 tests, 4 threads both times).
+`Base.julia_cmd()` forwards `--code-coverage` to every process the
+suite starts and to the subprocesses the thread-independence test
+spawns, so those are instrumented too, and `julia-processcoverage`
+merges their `.cov` files per source file, which is why a
+single-threaded cell still sees the threaded code paths. The MPI test's
+ranks launch through `Base.julia_cmd()` too, so the MPI extension's
+coverage comes from them (not measured in step 9).
 
 ## Ecosystem integration
 
