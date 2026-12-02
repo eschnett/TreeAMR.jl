@@ -236,25 +236,30 @@ end
     # The *active* environment, not `test/`: under `Pkg.test` the tests
     # run in a sandbox, and `test/` may have no manifest at all.
     project = Base.active_project()
-    run_with(n) = read(`$(Base.julia_cmd()) --threads=$n --project=$project $script`,
-                       String)
+    # The quick tier runs the workload's quick cycles only (TESTING.md).
+    args = tier_runs(:gate) ? String[] : ["quick"]
+    run_with(n) = read(`$(Base.julia_cmd()) --threads=$n --project=$project $script
+                        $args`, String)
 
     serial = run_with(1)
     @test occursin("state", serial)
     @test count(==('\n'), serial) >= 4
-    # The forests of patches ran, and the glue turned what it should: the
-    # annulus' identity glue nothing, the laid-out pair's transfers in both
-    # phases, the sphere's in its one.
-    lines = split(serial, '\n')
-    turned(tag) = parse.(Int, split(only(filter(startswith("$tag schedule "),
-                                                lines)))[(end - 1):end])
-    @test all(t -> turned(t) == [0, 0], ("PR2c", "PR2v", "PR2e"))
-    @test all(>(0), turned("PL2c"))
-    @test turned("PS3e")[1] > 0
-    # Every state printed after its steps is unified bit for bit ("Copies
-    # in a state" in CODE.md).
-    @test count(l -> occursin(r" unified true$", l), lines) >= 10
-    @test !any(l -> occursin(r" unified false$", l), lines)
-
-    @test run_with(max(2, min(4, Sys.CPU_THREADS))) == serial
+    # The second thread count within the core budget (three on a laptop).
+    @test run_with(max(2, min(4, core_budget()))) == serial
+    # What the full workload's lines show beyond the comparison.
+    if tier_runs(:gate)
+        # The forests of patches ran, and the glue turned what it should: the
+        # annulus' identity glue nothing, the laid-out pair's transfers in both
+        # phases, the sphere's in its one.
+        lines = split(serial, '\n')
+        turned(tag) = parse.(Int, split(only(filter(startswith("$tag schedule "),
+                                                    lines)))[(end - 1):end])
+        @test all(t -> turned(t) == [0, 0], ("PR2c", "PR2v", "PR2e"))
+        @test all(>(0), turned("PL2c"))
+        @test turned("PS3e")[1] > 0
+        # Every state printed after its steps is unified bit for bit ("Copies
+        # in a state" in CODE.md).
+        @test count(l -> occursin(r" unified true$", l), lines) >= 10
+        @test !any(l -> occursin(r" unified false$", l), lines)
+    end
 end

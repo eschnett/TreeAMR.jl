@@ -1,37 +1,84 @@
-# The test suite. With no arguments it runs every test file, in one process
-# or, where the machine has room, split over a few processes at once
-# (`test_groups.jl`; "Parallel groups" in CODE.md). With test file names as
-# arguments it runs only those, in this process:
+# The test suite (TESTING.md has the rules; "Tests" in CODE.md what is in
+# which tier). With no arguments it runs the files of this run's tier,
+# `TREEAMR_TEST_TIER` (`quick` unless set; `gate`, `full`), split over as
+# many processes as the core budget allows, `TREE_TEST_CORES` (3 unless
+# set), holding the machine-wide test lock. With test file names as
+# arguments it runs those, in this process:
 #
 #     julia --project=test test/runtests.jl exchange_tests regrid_tests
 #
-# which is also how each group's process is started.
+# which is also how each process of the suite is started. `--plain` and
+# `--subprocesses` narrow the suite to the files that start no subprocess
+# of their own, or to those that do (the thread-independence and MPI
+# tests): the two halves CI runs as two jobs. `TREE_TEST_VERBOSE=1` prints
+# every testset's time.
 
 using Test
-using Random
-using TreeAMR
 
+include("shared/TreeTests.jl")
+using .TreeTests
+
+const TIER = set_tier!("TreeAMR")
 include("test_groups.jl")
-foreach(include, TEST_HELPERS)
-include("mpi_jobs.jl")
 
-const SELECTED = isempty(ARGS) ? first.(TEST_FILES) : selected_test_files(ARGS)
-const NGROUPS = isempty(ARGS) ? test_group_count() : 1
+const VERBOSE = get(ENV, "TREE_TEST_VERBOSE", "") == "1"
 
-@info "Running the tests on $(Threads.nthreads()) thread(s)" *
-      (NGROUPS > 1 ? " in $NGROUPS processes" : "")
+const START = time()
+const PASSED = Ref(false)
 
-if NGROUPS > 1
-    @testset "TreeAMR.jl" begin
-        run_test_groups(pack_groups(NGROUPS))
+const OPTIONS = filter(startswith("--"), ARGS)
+const NAMED = filter(!startswith("--"), ARGS)
+issubset(OPTIONS, ("--plain", "--subprocesses")) ||
+    throw(ArgumentError("the options are --plain (the files that start no subprocess) " *
+                        "and --subprocesses (those that do); got " * join(OPTIONS, " ")))
+
+if isempty(NAMED)
+    # The suite: this process starts the others and waits for them.
+    const PLAN = suite_plan(filter(f -> f.spawns ? !("--plain" in OPTIONS) :
+                                        !("--subprocesses" in OPTIONS), tier_files()))
+    const NPROCESSES = max(length(PLAN.groups) + PLAN.beside, !isempty(PLAN.spawning))
+    @info "Running the $TIER tier of the tests in $(length(PLAN.groups)) process(es) " *
+          "of $(PLAN.threads) thread(s), on a budget of $(PLAN.budget) cores"
+    try
+        with_test_lock() do
+            @testset "TreeAMR.jl" begin
+                run_suite(PLAN)
+            end
+        end
+        PASSED[] = true
+    finally
+        report_left_out(; files=left_out_files())
+        println("\nAt most $NPROCESSES test process(es) at a time.")
+        report_outcome("TreeAMR", PASSED[], time() - START)
     end
 else
-    # The MPI test's `mpiexec` jobs start now where the machine has room
-    # for them beside the rest, and are collected by `mpi_tests.jl` (M7).
-    "mpi_tests" in SELECTED && start_mpi_jobs!()
-    @testset "TreeAMR.jl" begin
-        for file in SELECTED
-            include("$file.jl")
+    using Random
+    using TreeAMR
+
+    foreach(include, TEST_HELPERS)
+    include("mpi_jobs.jl")
+
+    const SELECTED = selected_test_files(NAMED)
+    @info "Running $(length(SELECTED)) test file(s) in the $TIER tier on " *
+          "$(Threads.nthreads()) thread(s)"
+
+    try
+        with_test_lock() do
+            # The MPI test's `mpiexec` jobs start now where the budget has room
+            # for them beside the rest, and are collected by `mpi_tests.jl` (M7).
+            "mpi_tests" in SELECTED && start_mpi_jobs!()
+            @testset verbose = VERBOSE "TreeAMR.jl" begin
+                for file in SELECTED
+                    timed(file) do
+                        include("$file.jl")
+                    end
+                end
+            end
         end
+        PASSED[] = true
+    finally
+        report_times()
+        report_left_out()
+        report_outcome("TreeAMR", PASSED[], time() - START)
     end
 end

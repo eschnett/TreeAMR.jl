@@ -77,6 +77,16 @@ numbers(lines, words...) =
     [parse.(Int, filter(w -> all(isdigit, w), split(l)[(length(words) + 2):end]))
      for l in lines if split(l)[2:(length(words) + 1)] == collect(words)]
 
+# The run's last line, in the form `runtests.jl` ends with, which
+# `ci/gate.sh` reads from the gate's job: printed at exit, so that a run
+# whose testset failed says so too.
+const DEVICE_START = time()
+const DEVICE_PASSED = Ref(false)
+atexit() do
+    println("\nTreeAMR tests, device MPI: ", DEVICE_PASSED[] ? "passed" : "FAILED", " in ",
+            round(Int, time() - DEVICE_START), " s")
+end
+
 @testset "A distributed device run prints what a serial device run prints" begin
     serial = workload(0)
     header = split(first(serial))
@@ -132,3 +142,5 @@ numbers(lines, words...) =
         @test staged == (backend != "cpu" && !deviceaware ? sending : 0)
     end
 end
+
+DEVICE_PASSED[] = true

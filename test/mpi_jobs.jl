@@ -9,49 +9,56 @@
 # The reference is not run in the test process, whose earlier test files
 # have loaded packages the ranks never load, and a package image can
 # change what a Base function computes (`packages` in `mpi_workload.jl`).
-# Where the machine has room for the three jobs beside the suite, they
-# start at the start of the process that runs `mpi_tests.jl` (the whole
-# suite, or one group of it) and compile on otherwise idle cores while
-# the rest of it runs. The jobs are independent of each other.
-# Elsewhere — a CI runner — nothing starts here, and `mpi_tests.jl` runs
-# the reference, the three-rank job and the two-rank job one after the
-# other, for the memory; on fewer than four CPU threads it skips the
-# three-rank job (`three_ranks`).
+# How many of them run at once follows from the core budget
+# (`core_budget`, TESTING.md), not from the machine: on a budget with
+# room for all three beside the rest (`early_launches`) they start at the
+# start of the process that runs `mpi_tests.jl` and compile while its
+# other files run; with room for the three at once (`concurrent_launches`)
+# they start together in `mpi_tests.jl`; and on less, a laptop's or a CI
+# runner's three cores, `mpi_tests.jl` runs the reference, the three-rank
+# job and the two-rank job one after the other, and below four cores
+# skips the three-rank job (`three_ranks`). The quick tier runs the
+# workload's quick cases, serially and at two ranks.
 
 using MPI: MPI
 
 const MPI_WORKLOAD = joinpath(@__DIR__, "mpi_workload.jl")
 
-# Whether the jobs may run at once and beside the suite: six
-# single-threaded processes, each compiling the workload, which measured
-# about 2 GB resident a rank with its heap-size hint (2026-11-16; 3 GB
-# without), beside this process and the
-# thread-independence test's subprocesses — and, where the suite runs in
-# groups, beside the other groups' processes, which `test_group_count`
-# allows only on a machine that passes this same test. A CI runner (3–4
-# cores, 7–16 GB) does not qualify; `TREEAMR_TEST_MPI_CONCURRENT=0` or `1`
-# decides it by hand.
-function concurrent_launches()
+# What `TREEAMR_TEST_MPI_CONCURRENT` decides by hand: `1` starts the jobs
+# early and at once, `0` one after the other.
+function launch_choice()
     choice = get(ENV, "TREEAMR_TEST_MPI_CONCURRENT", "")
-    choice == "1" && return true
-    choice == "0" && return false
-    return Sys.CPU_THREADS >= 8 && Sys.total_memory() >= 24 * 2^30
+    return choice == "1" ? true : choice == "0" ? false : nothing
 end
 
-# Whether the three-rank job runs at all: only where the machine has a
-# CPU thread beyond its three ranks. On CI's macOS runners (3 vCPUs of an
-# M1) three ranks compiling at once got less than one core between them
-# — 730 s against 222 s for two ranks, and past the 900 s deadline under
-# coverage — while Ubuntu's 4 vCPUs ran them in about 240 s (2026-11-16).
-# There the test compares the two-rank job alone, which Ubuntu's cells
-# back with the three-rank one. `TREEAMR_TEST_MPI_THREE=0` or `1` decides
-# it by hand.
+# Whether the three jobs may run at once: six single-threaded processes,
+# each compiling the workload, at about 2 GB resident a rank with its
+# heap-size hint (2026-11-16; 3 GB without).
+concurrent_launches() = something(launch_choice(), core_budget() >= 6)
+
+# Whether they may start at the start of the process that runs
+# `mpi_tests.jl`, beside its other files and the thread-independence
+# test's subprocess of up to four threads.
+early_launches() = something(launch_choice(), core_budget() >= SPAWNING_CORES)
+
+# Whether the three-rank job runs at all: only on a budget with a core
+# beyond its three ranks. On CI's macOS runners (3 vCPUs of an M1) three
+# ranks compiling at once got less than one core between them — 730 s
+# against 222 s for two ranks, and past the 900 s deadline under coverage
+# — while Ubuntu's 4 vCPUs ran them in about 240 s (2026-11-16). There the
+# test compares the two-rank job alone. `TREEAMR_TEST_MPI_THREE=0` or `1`
+# decides it by hand. The quick tier never runs it.
 function three_ranks()
+    tier_runs(:gate) || return false
     choice = get(ENV, "TREEAMR_TEST_MPI_THREE", "")
     choice == "1" && return true
     choice == "0" && return false
-    return Sys.CPU_THREADS >= 4
+    return core_budget() >= 4
 end
+
+# The workload's arguments beyond `mpi`: the quick tier runs its quick
+# cases only.
+workload_args() = tier_runs(:gate) ? String[] : ["quick"]
 
 # The workload under `mpiexec -n $n`, or with `n = 0` serially without
 # `mpiexec` (the reference), started and not waited for, and failing if
@@ -66,11 +73,12 @@ function launch_workload(n; threads=1, timeout=900)
     project = Base.active_project()
     julia = `$(Base.julia_cmd()) --threads=$threads --heap-size-hint=1G
              --project=$project $MPI_WORKLOAD`
+    args = workload_args()
     cmd = if n == 0
-        julia
+        `$julia $args`
     else
         mpi = MPI.mpiexec()
-        setenv(`$mpi -n $n $julia mpi`, mpi.env)
+        setenv(`$mpi -n $n $julia mpi $args`, mpi.env)
     end
     out, err = IOBuffer(), IOBuffer()
     proc = run(pipeline(cmd; stdout=out, stderr=err); wait=false)
@@ -147,7 +155,7 @@ end
 const MPI_JOBS = Ref{Any}(nothing)
 
 function start_mpi_jobs!()
-    concurrent_launches() || return nothing
+    early_launches() || return nothing
     serial = launch_workload(0; timeout=3600)
     three = three_ranks() ? launch_workload(3; timeout=3600) : nothing
     two = launch_workload(2; timeout=3600)
