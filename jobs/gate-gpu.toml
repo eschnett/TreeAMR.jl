@@ -1,0 +1,60 @@
+# The gate's device half (TESTING.md, "Gate, on a cluster"): the device
+# tests on CUDA, on one GPU, beside `jobs/gate.toml`'s CPU node. A Mac's
+# Metal has no hardware fp64, so `Float64` on a device is tested here and
+# nowhere before a merge. `ci/gate.sh` submits both; by hand:
+#
+#     simlaunch prepare <study> --site symmetry --spec jobs/gate-gpu.toml
+#     simlaunch submit <study> jobs/gate-gpu.toml --site symmetry
+#
+# Ten minutes of run time, twenty asked for.
+name = "gate-gpu"
+description = "TreeAMR's gate tier on CUDA: the device tests, and the exchange over MPI"
+env = "test+cuda"                   # the suite's dependencies, and CUDA
+mode = "parallel"                   # three processes sharing the GPU and its host cores
+
+[vars]
+TREEAMR_TEST_TIER = "gate"
+TREEAMR_TEST_BACKEND = "cuda"
+
+[site.symmetry]                     # one H200 and its 8 host cores
+julia = "1.13"                      # see `jobs/gate.toml`
+time = "20:00"
+resources = { gpus = 1 }
+
+[site.trillium-gpu]                 # one H100
+time = "20:00"
+resources = { gpus = 1 }
+
+[site.fir]                          # one H100
+time = "20:00"
+resources = { gpus = 1 }
+
+# `gpu_tests.jl` on the device, one process an element type: both types
+# and the CPU backend in one process took 17 minutes on an H200 (job
+# 623611), nearly all of it compilation, which two processes share out.
+# The CPU backend's half of the file is `jobs/gate.toml`'s.
+[[run]]
+label = "device-f64"
+cmd = "test/runtests.jl gpu_tests"
+threads = 2
+vars = { TREE_TEST_CORES = "2", TREEAMR_TEST_T = "Float64", TREEAMR_TEST_DEVICE_ONLY = "1" }
+
+[[run]]
+label = "device-f32"
+cmd = "test/runtests.jl gpu_tests"
+threads = 2
+vars = { TREE_TEST_CORES = "2", TREEAMR_TEST_T = "Float32", TREEAMR_TEST_DEVICE_ONLY = "1" }
+
+# The distributed exchange on the device, two ranks sharing the GPU,
+# messages staged through host mirrors. The job is one Slurm task, so
+# Open MPI needs leave to oversubscribe, as in `jobs/gate.toml`.
+[[run]]
+label = "device-mpi"
+cmd = "test/mpi_device_tests.jl"
+mpi = "default"
+threads = 1
+vars = { TREEAMR_TEST_T = "Float64", TREEAMR_TEST_RANKS = "2", TREEAMR_TEST_DEVICEAWARE = "0", OMPI_MCA_rmaps_base_oversubscribe = "1" }
+
+# One line a run, for `ci/gate.sh`, as in `jobs/gate.toml`.
+[after]
+cmd = "for d in $SIMLAUNCH_JOBDIRS; do echo \"gate $(basename \"$(dirname \"$d\")\"): $(grep -h '^TreeAMR tests, ' \"$d\"/output.log | tail -1)\"; done"

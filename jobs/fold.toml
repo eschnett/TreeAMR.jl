@@ -40,4 +40,7 @@ vars = { TREEAMR_BENCH_N = "16" }
 [[run]]
 label = "tests"
 cmd = "test/runtests.jl"
-vars = { TREEAMR_TEST_MPI_CONCURRENT = "0", HYDRA_BOOTSTRAP = "fork" }
+# The whole suite is the gate tier (TESTING.md); unset, a run is the
+# quick tier. The core budget stays at its default of three, which is
+# the laptop's limit where this spec runs on `local`.
+vars = { TREEAMR_TEST_TIER = "gate", TREEAMR_TEST_MPI_CONCURRENT = "0", HYDRA_BOOTSTRAP = "fork" }

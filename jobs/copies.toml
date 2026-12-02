@@ -111,4 +111,6 @@ vars = { TREEAMR_BENCH_N = "128", TREEAMR_BENCH_ROOTS = "2" }
 label = "tests"
 cmd = "test/runtests.jl"
 threads = 8
-vars = { TREEAMR_TEST_BACKEND = "cuda", TREEAMR_TEST_MPI_CONCURRENT = "0", HYDRA_BOOTSTRAP = "fork" }
+# The whole suite is the gate tier, on the job's eight host cores
+# (TESTING.md); unset, a run is the quick tier on three.
+vars = { TREEAMR_TEST_TIER = "gate", TREE_TEST_CORES = "8", TREEAMR_TEST_BACKEND = "cuda", TREEAMR_TEST_MPI_CONCURRENT = "0", HYDRA_BOOTSTRAP = "fork" }
