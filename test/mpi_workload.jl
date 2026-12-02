@@ -52,6 +52,8 @@ using SHA: sha256
 using MultiFloats: Float32x2
 
 const USE_MPI = "mpi" in ARGS
+# The quick tier's cases only (TESTING.md): `quick_main` below.
+const QUICK = "quick" in ARGS
 USE_MPI && MPI.Init()
 const COMM = USE_MPI ? MPI.COMM_WORLD : nothing
 const RANK = USE_MPI ? MPI.Comm_rank(MPI.COMM_WORLD) : 0
@@ -1588,8 +1590,24 @@ function packages()
     return nothing
 end
 
+# The quick tier's cases: one wave with outer faces on three levels and
+# the negative control, Burgers with the fixup at coarse-fine faces, and
+# one regrid cycle of the tracked pulse. They are cases of `main` with the
+# same arguments, so their lines are lines of the full workload, apart
+# from the pulse's fewer cycles.
+function quick_main()
+    wave_case("W2v", forest_of((4, 4), 8; centre=(1.6, 2.3)); G=1,
+              centering=vertexcentered(2), ops=OPS4, steps=6, control=true)
+    burgers_case("B2", forest_of((4, 4), 8; periodic=(true, true), centre=(1.6, 2.3));
+                 G=2, ops=OPSC, steps=4)
+    tracked_pulse_case("TP"; cycles=1, steps=4)
+    packages()
+    return nothing
+end
+
 function main()
     emit("# ranks", NRANKS)
+    QUICK && return quick_main()
     # D = 1: two leaves on a periodic line, so a third rank has no blocks;
     # then three levels against outer faces, which brings in the hook.
     wave_case("W1p", forest_of((2,), 8; periodic=(true,)); G=2,

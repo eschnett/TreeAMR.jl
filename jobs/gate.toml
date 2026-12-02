@@ -1,0 +1,80 @@
+# The gate (TESTING.md, "Gate, on a cluster"): the gate tier of the suite
+# on one CPU node, three ways side by side, on the head commit of a pull
+# request before it is merged. `ci/gate.sh` snapshots the commit, submits
+# this spec and `jobs/gate-gpu.toml`, and posts the result as the commit
+# status `gate`; by hand:
+#
+#     simlaunch snapshot . --study <study> --rev <commit>
+#     simlaunch prepare <study> --site symmetry --spec jobs/gate.toml
+#     simlaunch submit <study> jobs/gate.toml --site symmetry
+#
+# The budget is ten minutes of run time; the job asks for twenty, since a
+# short job is backfilled sooner. The node's 64 cores are shared out
+# through `TREE_TEST_CORES`, by which each run sizes itself
+# (`test/test_groups.jl`): the suite compiles in as many processes as its
+# budget has cores.
+name = "gate"
+description = "TreeAMR's gate tier: bounds-checked, threaded, and under the site's MPI"
+env = "test"
+mode = "parallel"
+
+# The MPI test starts MPICH_jll's `mpiexec` inside the allocation: Hydra
+# forks the ranks rather than asking Slurm for a step, and MPICH's
+# shared-memory gather is off, which crashes in the first collective on
+# the AMD nodes.
+[vars]
+TREEAMR_TEST_TIER = "gate"
+HYDRA_BOOTSTRAP = "fork"
+HYDRA_LAUNCHER = "fork"
+MPIR_CVAR_CH4_SHM_POSIX_RELEASE_GATHER_ENABLE = "0"
+
+[site.symmetry]                     # one AMD node, 64 cores
+julia = "1.13"                      # the project's floor, on Symmetry only: an Alliance
+                                    # site's MPI recipe names its own patched Julia,
+                                    # which cannot be combined with `julia`
+time = "20:00"
+
+[site.trillium]
+time = "20:00"
+
+[site.fir]
+time = "20:00"
+
+[site.nibi]
+time = "20:00"
+
+# The whole tier under forced bounds checks, at one thread: the only place
+# before a merge where a stencil that walks out of its block is caught
+# beyond the quick tier.
+[[run]]
+label = "bounds"
+cmd = "test/runtests.jl"
+threads = 1
+julia_args = ["--check-bounds=yes"]
+vars = { TREE_TEST_CORES = "28" }
+
+# The whole tier on threads: every parallel loop of the suite itself. Its
+# budget is more than its share of the node, twelve processes of four
+# threads: a process compiles on one core most of the time, and in four
+# processes the run took over ten minutes (job 623598).
+[[run]]
+label = "threads"
+cmd = "test/runtests.jl"
+threads = 4
+vars = { TREE_TEST_CORES = "60" }
+
+# The MPI comparison under the site's own MPI, through mpi_abi_wrapper,
+# where the two runs above use MPICH_jll. The job is one Slurm task, so
+# Open MPI counts one slot and refuses three ranks unless it may
+# oversubscribe (job 623598).
+[[run]]
+label = "mpi"
+cmd = "test/runtests.jl mpi_tests"
+mpi = "default"
+threads = 1
+vars = { TREE_TEST_CORES = "8", OMPI_MCA_rmaps_base_oversubscribe = "1" }
+
+# One line a run, for `ci/gate.sh`: the run's last line says whether it
+# passed and how long it took.
+[after]
+cmd = "for d in $SIMLAUNCH_JOBDIRS; do echo \"gate $(basename \"$(dirname \"$d\")\"): $(grep -h '^TreeAMR tests, ' \"$d\"/output.log | tail -1)\"; done"

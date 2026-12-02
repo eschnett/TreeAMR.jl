@@ -93,7 +93,35 @@ function workload_mismatches(ref, out; rtol=1e-12)
     return bad
 end
 
-@testset "A distributed run prints what a serial run prints, at 2 and 3 ranks" begin
+# The quick tier (TESTING.md): the workload's quick cases, serially and at
+# two ranks, one job after the other on a budget of three cores. What it
+# keeps of the acceptance test below is the comparison itself, on a wave,
+# a conservative scheme and a regrid, and the negative control.
+tier_runs(:gate) ||
+    @testset "A distributed run of the quick cases prints what a serial run prints" begin
+        room = concurrent_launches()
+        reference = launch_workload(0)
+        two = room ? launch_workload(2) : nothing
+        serial = finish_workload(reference; others=two === nothing ? () : (two,))
+        lines = workload_lines(serial)
+        @test first(lines) == "# ranks 1"
+        @test count(startswith("packages "), lines) == 1
+        @test count(l -> occursin(" state ", l), lines) >= 2
+        @test count(l -> occursin(r" unified true$", l), lines) >= 2
+        @test !any(l -> occursin(r" unified false$", l), lines)
+        @test any(l -> startswith(l, "B2 conserved true"), lines)
+        @test count(l -> occursin(r"^\S+ regrid true ", l), lines) >= 1
+        two === nothing && (two = launch_workload(2))
+        out = finish_workload(two)
+        @test first(workload_lines(out)) == "# ranks 2"
+        bad = workload_mismatches(serial, out)
+        isempty(bad) || foreach(l -> println("mismatch at -n 2: ", l), bad)
+        @test isempty(bad)
+        @test "# W2v perturbed-ghost-changes-digest true" in
+              filter(startswith("#"), workload_lines(out))
+    end
+
+@tier :gate @testset "A distributed run prints what a serial run prints, at 2 and 3 ranks" begin
     # What the serial reference prints while M22 is built: a case pending
     # until a later step prints one comment line instead (`pending_case`);
     # none is left.

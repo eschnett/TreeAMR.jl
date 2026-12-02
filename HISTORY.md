@@ -7626,6 +7626,115 @@ the paths only three ranks reach (a rank without blocks in E2) are no
 longer in the coverage report. The heap-size hint stays: it costs
 nothing.
 
+**Test tiers and budgets** (2026-12-02, Erik, for every Tree*
+repository; the rules are [TESTING.md](TESTING.md)). Testing had become
+the slow part of development again, in two places. On GitHub a pull
+request waited for its slowest job: 39–70 min in TreeAMR over the week
+before (51 on 2026-11-25, 70 on 2026-12-01, the suite having grown with
+M21 and M22), 71–125 in TreeWaveOLDG, 20–54 and 18–45 in
+TreeGeneralizedHarmonic and TreeGRRMHD although both already ran a
+`quick` tier there, 16–24 in TreeHydro; only TreeMultiPatch, TreeWaveGR
+and TreeBSSN were near ten minutes. Setup took about 25 s of a job and
+precompilation a minute or two, so the time was the tests': in TreeAMR's
+one-thread Linux cell of 2026-12-01, 53m11 of test summary, 12.4 min of
+it the MPI test's three launches one after the other (186 s serial,
+326 s at three ranks, 234 s at two). And on the laptop, where the rule
+since 2026-11-05 had been the full suite before every pull request, a
+plain `Pkg.test()` sized itself by the machine: five group processes
+and the MPI test's reference, three ranks and two ranks at once, up to
+eleven Julia processes of 2 to 3 GB, with several sessions free to do
+so at the same time, and the downstream and companion suites on top.
+`main` was also often not green: ten of TreeAMR's last 21 runs there,
+and eleven of TreeGeneralizedHarmonic's 17, had failed or been
+cancelled, in every case looked at in a macOS cell. Most of those cells
+had never been assigned a runner (cancelled after 15 min with no step
+run; a rerun cured each one Erik looked into); one ran into its
+60-minute limit and one failed after four hours.
+
+Erik's idea was five runs, each with a budget: GitHub on a pull request
+in 5 minutes, or 10 where 5 is infeasible; a longer scheduled run of
+about an hour; a standing rule that certain tests run on a cluster
+before a merge, 5 to 10 minutes, CPU and GPU, threads and MPI; a
+standing rule that certain tests run on the laptop, 5 minutes, at most
+three cores and a limit on memory; and an extensive suite on a cluster
+before a major feature. He settled the open points the same day: 8 GB
+resident in total on the laptop, which is three test processes (macOS
+enforces no limit, `ulimit -v` is refused, so the limit is kept by the
+process count); the scheduled run daily when `main` changed and weekly
+regardless; the full run before a milestone's merge and a breaking
+release, and weekly, submitted by a scheduled session; a red scheduled
+run blocks releases and not merges, since a macOS cell without a runner
+turns it red; the cluster's result as a commit status, `gate`, which a
+session may post on a pull request it opened and which `main` requires
+through branch protection; the queue wait outside the budget, since it
+is not his to control; no tier of its own for the laptop, as too
+complicated; and the shared test code in TreeAMR, included by the
+others through `pkgdir(TreeAMR)`.
+
+What was built in TreeAMR. Three nested tiers (`quick`, `gate`, `full`)
+chosen by `TREEAMR_TEST_TIER`, `quick` unless set, so that a bare
+`Pkg.test()` is safe anywhere; a tier per test file in
+`test/test_groups.jl` and `@tier` for a testset, a testset left out
+staying in the summary as one skipped test, as
+TreeGeneralizedHarmonic's `@full_tier` had it. A core budget,
+`TREE_TEST_CORES`, three unless set, in place of every rule that had
+looked at the machine (`test_group_count`'s and `concurrent_launches`'
+eight threads and 24 GB, `three_ranks`' four CPU threads): the plain
+files run in as many processes as the budget has cores, the two files
+that start subprocesses in a process of their own after them, and the
+process that starts them loads nothing and only waits. A machine-wide
+lock, a directory under `~/.julia`, so that one test run is active at a
+time across sessions and repositories; a CI runner and a Slurm job take
+none. Quick cases of the two workloads (`quick` as their argument), so
+that the thread-independence and MPI comparisons stay in the quick
+tier. `jobs/gate.toml` and `jobs/gate-gpu.toml` for the gate, and
+`ci/gate.sh` to submit them and post the status, after
+TreeGeneralizedHarmonic's `ci/full-suite.sh`. CI.yml with the quick tier
+in two jobs on a pull request and on `main`, and the gate tier on the
+schedule, with coverage moved to a Linux cell without forced bounds
+checks so that it no longer waits for a macOS runner.
+
+Measured on Symmetry the same day (EPYC 7543, Julia 1.13.4). The whole
+suite under `--check-bounds=yes` in sixteen processes of one thread took
+452 s (job 623598) and 472 s (623640); `seam_tests.jl` alone is 442–470 s
+of that, and the per-file seconds of the first run became the weights in
+`test/test_groups.jl`. On four threads it took 941 s in four processes
+and 451 s in twelve. `mpi_tests.jl` under HPC-X through the wrapper
+first failed, since Open MPI counts one slot in a job of one task, and
+with leave to oversubscribe passed in 414 and 437 s, its launches at
+404–427 s against 240–270 s under MPICH_jll. A first choice of the quick
+tier from the old weights, 21 files in the gate tier, came to about
+1240 s of files on that node; `exchange_tests.jl` (195 s) and
+`reflect_tests.jl` (127 s) moved to the gate tier, and the quick tier
+then ran there as CI's two jobs would, bounds-checked on three cores,
+in 305 s for the plain files and 133 s for the two with subprocesses.
+On an H200, `gpu_tests.jl` in one process, both element types on the
+device and the CPU backend beside them, took 1001 s (job 623611) at
+3.1 GB resident, nearly all of it compilation, so the gate's GPU job
+runs one process a type on the device only: 540 s for `Float64` and
+579 s for `Float32`, with the device MPI test beside them on the same
+H200 in 257 s (job 623695), once it too had leave to oversubscribe.
+
+The pull request that brought the tiers (eschnett/TreeAMR.jl#59) was
+their first run on GitHub, delayed by an outage of GitHub Actions that
+afternoon: its two quick jobs took 8m17 and 5m22, of which 105 and
+130 s were precompilation and 355 and 157 s the tests. Its gate ran on
+Symmetry through `ci/gate.sh` (jobs 623743 and 623765: 473 s
+bounds-checked, 497 s on threads, 436 s under the site's MPI, 549 and
+570 s for the device tests, 257 s for the device MPI test) and posted
+the first `gate` status, whose description GitHub cut off at 140
+characters; the script now writes "passed" once and then each run's
+time.
+
+Tried and dropped on the way: GitHub's quick run at four threads, as
+the pull-request cells had been (three processes of one thread finish a
+compilation-bound suite sooner, and the gate runs it on threads before
+the merge); the downstream suites as further runs of the gate's job (a
+SimLaunch study holds one project, so they stay jobs of their own); and
+sizing the tiers on the laptop, whose load average passed 200 from
+another session's work while the measurement ran, which is what the
+lock and the budget are for and why the numbers are Symmetry's.
+
 **Cluster jobs** (2026-11-16, Erik's request). The hand-written
 `bench/symmetry_*.sh` jobs became SimLaunch specs in `jobs/`, following
 SimLaunch's `CONVERTING.md`. Each script had set up its own environment

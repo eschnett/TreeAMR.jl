@@ -40,6 +40,11 @@ helpers. The markdown files and what goes in each:
   that no longer exists or that later measurements replaced, the
   milestone records with their steps, the downstream checks, and the
   release history. Ordered by topic, following `CODE.md`'s sections.
+- `TESTING.md` — the rules for testing every Tree* package: the tiers,
+  the five runs (quick on GitHub, local, the gate and the full run on a
+  cluster, scheduled), their budgets, and the shared test code. The
+  other repositories link to it. What TreeAMR puts in which tier is in
+  `CODE.md`, "Tests".
 - `TODO.md` is Erik's personal to-do list. **Do not modify it**, do not
   move its content elsewhere, and do not move content into it.
 
@@ -61,9 +66,10 @@ milestone in `PLAN.md` by its one-line done entry, its record going to
 `HISTORY.md`.
 
 **Keep the tables of contents current**: `README.md`, `CLAUDE.md`,
-`CODE.md`, `PLAN.md` and `HISTORY.md` each have one near the top, as
-links (`##` and `###` headings for `CODE.md`, `PLAN.md` and
-`HISTORY.md`, `##` only for `README.md` and `CLAUDE.md`). A heading
+`CODE.md`, `PLAN.md`, `HISTORY.md` and `TESTING.md` each have one near
+the top, as links (`##` and `###` headings for `CODE.md`, `PLAN.md`,
+`HISTORY.md` and `TESTING.md`, `##` only for `README.md` and
+`CLAUDE.md`). A heading
 added, renamed or removed changes it, and a renamed or moved heading
 needs every reference to it updated — docstrings, comments, tests and
 the other documents cite sections by heading.
@@ -80,42 +86,80 @@ pins exact TreeAMR versions (`CODE.md`, "Companion interface").
 
 ## Commands
 
-Full test suite, about 4 min at one thread and 6 at eight. Where the
-machine has 8+ threads and 24+ GB, `test/runtests.jl` runs the files in
-up to five processes at once; in one process, the way CI's runners run
-it, it takes about 11 min and 12 (`TREEAMR_TEST_GROUPS=n` sets the
-count, `1` gives the single process; `CODE.md`, "Tests", *Parallel
-groups*). The thread-independence test spends about 50 s in two
-subprocesses running `test/thread_workload.jl`. The MPI test's two
-`mpiexec` jobs, about a minute each and nearly all compilation, run
-*beside* the rest on the same large machines (`test/mpi_jobs.jl`); on a
-smaller machine they run one after the other
-(`TREEAMR_TEST_MPI_CONCURRENT=0` or `1` overrides the choice), and
-below four CPU threads, as on CI's macOS runners, the three-rank job is
-skipped (`TREEAMR_TEST_MPI_THREE=0` or `1`). The
-per-file weights are in `test/test_groups.jl`.
+The tests run in tiers, each run within a budget: `TESTING.md` has the
+rules, which hold for every Tree* repository, and `CODE.md`, "Tests",
+what TreeAMR puts in which tier. A run sizes itself by its core budget
+(`TREE_TEST_CORES`, three unless set), never by the machine, and takes
+the machine-wide test lock, so that one test run is active on the laptop
+at a time; it waits for the lock and says who holds it.
+
+**Before opening a pull request, run the local run**: the quick tier, in
+three processes of one thread, then the thread-independence and MPI
+comparisons (7 min measured while the laptop was busy with other work;
+the budget is 5). `JULIA_NUM_PRECOMPILE_TASKS=3` keeps
+precompilation, which the runner cannot bound, to the same three cores:
+
+```bash
+JULIA_NUM_PRECOMPILE_TASKS=3 julia --project=. -e 'using Pkg; Pkg.test()'
+```
+
+The local run's device half is `gpu_tests.jl` on Metal, on the device
+only, in a scratch environment that has Metal beside the test
+dependencies (the file's header says how to make one; the test
+environment must not gain a device package). It is not yet timed
+against the local budget:
+
+```bash
+TREEAMR_TEST_BACKEND=metal TREEAMR_TEST_DEVICE_ONLY=1 julia --project=<env> test/runtests.jl gpu_tests
+```
+
+**Not on the laptop**: the gate tier, a downstream's or the companion's
+suite, and benchmarks. They are cluster jobs. While developing, run the
+test files of what you changed, by name (below), under the same budget
+and lock.
+
+**Before a merge, the gate**: the gate tier on a cluster, on the pull
+request's head commit, as `jobs/gate.toml` (a CPU node: bounds-checked,
+on threads, and under the site's MPI) and `jobs/gate-gpu.toml` (CUDA).
+`ci/gate.sh` snapshots the commit, submits both and reports; with
+`--post` it sets the commit status `gate`, which a session may do on the
+head commit of a pull request it opened and nowhere else. TESTING.md is
+the standing answer for these jobs; no other job is:
+
+```bash
+ci/gate.sh submit --site symmetry --post
+```
+
+```bash
+ci/gate.sh collect --site symmetry --post
+```
+
+GitHub runs the quick tier on a pull request and on `main`, and the gate
+tier on a schedule (`CODE.md`, "Tests", *CI and coverage*). TreeAMR has
+no test that only the full tier holds; its full run is the gate's two
+jobs, `jobs/mpi-gpu.toml`'s device tests on four GPUs, and the
+downstream and companion suites below.
 
 **The suite is compilation-bound, not kernel-bound**, so do not try to
 shorten it by making the kernels faster (`CODE.md`, "Tests", has the
-measurement):
+measurement). A run that is over its budget is brought back by moving
+tests to the gate tier (`test/test_groups.jl` for a file, `@tier :gate`
+for a testset; `TREE_TEST_VERBOSE=1` prints every testset's time).
+
+A tier by name, and a larger budget where the machine is not the laptop
+(`TREEAMR_TEST_TIER` is `quick`, `gate` or `full`). The children get the
+caller's thread count, up to the budget; `Pkg.test` does not propagate
+`-t`, so pass it explicitly:
 
 ```bash
-julia --project=. -e 'using Pkg; Pkg.test()'
-```
-
-The tests inherit the caller's thread count; `Pkg.test` does not
-propagate `-t`, so pass it explicitly to exercise the threaded paths in
-the suite itself (the thread-independence test spawns its own
-subprocesses either way):
-
-```bash
-julia --project=. -e 'using Pkg; Pkg.test(; julia_args = ["--threads=8"])'
+TREEAMR_TEST_TIER=gate TREE_TEST_CORES=16 julia --project=. -e 'using Pkg; Pkg.test(; julia_args = ["--threads=4"])'
 ```
 
 A single test file, or several: `runtests.jl` runs the files it is
-given, in its own process, after the helper files. Every test file runs
-on its own, so a definition that another test file calls belongs in
-`test/helpers/` (`CODE.md`, "Tests"). `test/Project.toml` locates
+given, in its own process, after the helper files, whatever their tier;
+testsets marked for a later tier are still left out, and listed. Every
+test file runs on its own, so a definition that another test file calls
+belongs in `test/helpers/` (`CODE.md`, "Tests"). `test/Project.toml` locates
 TreeAMR (`..`) and the unregistered IMEXRungeKutta (GitHub `main`)
 through `[sources]`:
 
@@ -130,9 +174,11 @@ binary MPIPreferences selects for the load path: MPICH_jll by default
 v1.13 environment selects — with
 `setenv(cmd, mpiexec().env)`, since interpolating `mpiexec()` into a
 larger command drops its library paths. The serial reference runs in a
-process of its own too (`CODE.md`, "Tests"). On its own (about 2 min
-here, where the reference and both jobs start at once, and about 4 on
-CI's one-after-the-other path):
+process of its own too (`CODE.md`, "Tests"). On its own, in the quick
+tier, it compares the workload's quick cases serially and at two ranks
+(about a minute); the whole workload at two and three ranks is the gate
+tier's (`TREEAMR_TEST_TIER=gate`, and `TREE_TEST_CORES=6` or more to
+start the jobs at once):
 
 ```bash
 julia --project=test test/runtests.jl mpi_tests
@@ -173,13 +219,14 @@ TreeAMR the same way:
 julia --project=test -e 'using Pkg; Pkg.instantiate()'
 ```
 
-Coverage, the way CI's macOS single-threaded cell measures it (`CODE.md`,
-"Tests", says what CI covers and what instrumentation costs). The `.cov`
-files scattered through `src/` are gitignored; delete them before the
-next run, because counts from separate runs accumulate:
+Coverage is measured by the scheduled run's Linux cell, over the gate
+tier (`CODE.md`, "Tests", says what CI covers and what instrumentation
+costs). By hand, over the quick tier. The `.cov` files scattered through
+`src/` are gitignored; delete them before the next run, because counts
+from separate runs accumulate:
 
 ```bash
-julia --project=. -e 'using Pkg; Pkg.test(; coverage=true, julia_args=["--threads=4"])'
+JULIA_NUM_PRECOMPILE_TASKS=3 julia --project=. -e 'using Pkg; Pkg.test(; coverage=true)'
 ```
 
 ```bash
@@ -197,23 +244,25 @@ julia --project=docs -e 'using Pkg; Pkg.instantiate()'
 julia --project=docs docs/make.jl
 ```
 
-Downstream checks. Before tagging a release that touches the API, run
-TreeWave's tests (`julia --project=. -e 'using Pkg; Pkg.test()'` there,
-about 1.5 min) against this checkout: copy TreeWave somewhere scratch and
-`Pkg.develop` this worktree into the copy, never into the real one, whose
-manifest would keep pointing at the checkout until someone runs
-`Pkg.free`. TreeWave is the cheap check; TreeHydro (about 5 min) is the
-thorough one, worth the minutes for anything that touches the exchange,
-the interface restriction or the operators, because it is the only
-place conservation at coarse-fine faces is exercised by a real scheme
-rather than by Burgers in `test/`. The same scratch-copy rule holds for
-it. `jobs/downstream.toml` runs either suite on one of Symmetry's AMD
-nodes, a study per downstream, from such a copy; its header has the
-steps. What each downstream calls is under "Downstream applications" in
-`CODE.md`.
+Downstream checks, as cluster jobs, never on the laptop (TESTING.md). A
+pull request that changes an exported or `public` name runs the
+downstream suites against its head commit before it is merged, and so
+does a release that touches the API before it is tagged:
+`jobs/downstream.toml` runs a suite on one of Symmetry's AMD nodes, a
+study per downstream, from a scratch copy of the downstream whose
+`[sources]` name this checkout; its header has the steps. Never
+`Pkg.develop` this worktree into the real downstream checkout, whose
+manifest would keep pointing at it until someone runs `Pkg.free`.
+TreeWave is the cheap check; TreeHydro is the thorough one, worth it for
+anything that touches the exchange, the interface restriction or the
+operators, because it is the only place conservation at coarse-fine
+faces is exercised by a real scheme rather than by Burgers in `test/`.
+Until a downstream has tiers of its own its whole suite runs. What each
+downstream calls is under "Downstream applications" in `CODE.md`.
 
-Companion checks. Before tagging any release, run TreeIOHDF5's suite
-(`~/src/jl/TreeIOHDF5`, about 3 min) against this checkout: its
+Companion checks, the same way. A pull request that changes the
+companion interface, and any release before it is tagged, runs
+TreeIOHDF5's suite (`~/src/jl/TreeIOHDF5`) against the commit: its
 `Project.toml` and `test/Project.toml` locate TreeAMR through `[sources]`
 until the version is registered, and its `[compat]` lists the exact
 TreeAMR versions it accepts, so it needs a release of its own with the
@@ -515,7 +564,9 @@ the one that says why.
 - Every test file runs on its own after the helper files, since the
   suite splits them over processes: a definition that a second test
   file calls goes in `test/helpers/`, and a new test file goes in
-  `TEST_FILES` in `test/test_groups.jl` (`CODE.md`, "Tests").
+  `TEST_FILES` in `test/test_groups.jl` (`CODE.md`, "Tests"), in the
+  quick tier until the quick run is measured over its budget; a testset
+  that belongs to a later tier is marked `@tier :gate`.
 - Keep `thread_workload.jl` and `mpi_workload.jl` self-contained, and
   everything they print deterministic (`CODE.md`, "Tests").
 - Documenter is strict: every docstring in the module must appear in a
@@ -537,11 +588,13 @@ the one that says why.
   an API break has to go to `0.2`.
 - CI (`.github/workflows/CI.yml`) tests on Julia **1.13** only. `Project.toml`
   says `julia = "1.13"`, the floor of every Tree* package, so 1.13
-  features are fine and no 1.14 ones. A pull request runs only the Linux
-  cells, without coverage; macOS (arm64) and coverage run on `main`,
-  weekly and on dispatch, and Markdown-only changes run nothing
-  (`CODE.md`, "Tests"). So **run the full suite locally before opening a
-  pull request**: that is the macOS run the pull request does not get.
+  features are fine and no 1.14 ones. A pull request and a push to
+  `main` run the quick tier on Linux, bounds checks forced, in two jobs;
+  the gate tier, macOS (arm64) and coverage run on a schedule, daily
+  when `main` changed and every Monday, and Markdown-only changes run
+  nothing (`CODE.md`, "Tests"). So **run the local run before opening a
+  pull request**, which is the arm64 run the pull request does not get,
+  **and the gate before it is merged** ("Commands").
 - The `[sources]` entries in `test/Project.toml` and `docs/Project.toml`
   are committed and meant to be. Do not `Pkg.develop` TreeAMR into
   either any more: that is what they replace. IMEXRungeKutta is taken

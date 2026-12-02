@@ -255,6 +255,17 @@ const OPS2 = Operators(prolongation=2, restriction=2)
 # count, in place of its output.
 pending_case(tag, step) = println("# pending until M22 step $step: $tag")
 
+# The quick tier's cycles (TESTING.md), with the argument `quick`: the
+# cell-centered and the vertex-centered cycle in 2D against outer faces,
+# both cycles of the list below, and nothing after them.
+if "quick" in ARGS
+    workload(Val(2); roots=4, N=8, G=2, ops=OPS4, periodic=false, σ=0.05, steps=20,
+             buffer=3)
+    workload(Val(2); roots=4, N=8, G=1, ops=OPS4, periodic=false, σ=0.05, steps=12,
+             buffer=3, centering=vertexcentered(2))
+    exit(0)
+end
+
 workload(Val(1); roots=8, N=8, G=2, ops=OPS4, periodic=true, σ=0.04, steps=24, buffer=3)
 workload(Val(2); roots=4, N=8, G=2, ops=OPS4, periodic=true, σ=0.05, steps=20, buffer=3)
 workload(Val(2); roots=4, N=8, G=2, ops=OPS4, periodic=false, σ=0.05, steps=20, buffer=3)

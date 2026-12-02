@@ -23,11 +23,15 @@
 #         Pkg.add(["Metal", "KernelAbstractions", "MPI", "MultiFloats",
 #                  "OrdinaryDiffEqLowOrderRK", "OrdinaryDiffEqSSPRK", "Printf",
 #                  "Random", "SHA", "SciMLBase", "Test"])'
-#     TREEAMR_TEST_BACKEND=metal julia --project=<env> test/runtests.jl
+#     TREEAMR_TEST_BACKEND=metal TREEAMR_TEST_DEVICE_ONLY=1 \
+#         julia --project=<env> test/runtests.jl gpu_tests
 #
-# This file alone runs in the same environment as
-#
-#     TREEAMR_TEST_BACKEND=metal julia --project=<env> test/runtests.jl gpu_tests
+# which is the laptop's device run (TESTING.md): this file by name, since
+# it is in the gate tier and a run without file names is the quick tier,
+# on the device only. Without `TREEAMR_TEST_DEVICE_ONLY` the CPU backend
+# runs beside the device, and with `TREEAMR_TEST_TIER=gate` and no file
+# name the whole suite runs in that environment, as `jobs/gpu.toml` does
+# on an H200.
 #
 # `cuda` and `metal` are recognized. A backend that is named but not
 # functional is reported and skipped rather than failing: the point is
@@ -63,16 +67,32 @@ end
 # Which backends to test, and in which element types. A device without
 # hardware fp64 gets Float32 only — the mesh is generic in its float
 # type precisely so that this is a configuration and not a port.
-const BACKENDS = let out = Any[("CPU", CPU(), (Float64, Float32))]
+# `TREEAMR_TEST_T` narrows the types to one, `Float64` or `Float32`, and
+# `TREEAMR_TEST_DEVICE_ONLY=1` leaves the CPU backend out where a device
+# is named: the gate's GPU job runs one process a type on the device,
+# since both types and the CPU backend in one process take 17 minutes on
+# an H200, nearly all of it compilation (TESTING.md; job 623611), and
+# the CPU backend is the CPU node's.
+const GPU_ONLY_T = let want = get(ENV, "TREEAMR_TEST_T", "")
+    want in ("", "Float64", "Float32") ||
+        error("TREEAMR_TEST_T must be Float64 or Float32, got \"$want\"")
+    want
+end
+gpu_types(types) = Tuple(T for T in types if GPU_ONLY_T in ("", string(T)))
+
+const BACKENDS = let out = Any[]
     device = GPU_NAME == "cuda" ? (CUDA.functional() ? CUDABackend() : nothing) :
              GPU_NAME == "metal" ? (Metal.functional() ? MetalBackend() : nothing) :
              nothing
+    device !== nothing && get(ENV, "TREEAMR_TEST_DEVICE_ONLY", "") == "1" ||
+        push!(out, ("CPU", CPU(), gpu_types((Float64, Float32))))
     if device === nothing
         isempty(GPU_NAME) ||
             @info "TREEAMR_TEST_BACKEND=$GPU_NAME is not functional here; CPU only"
     else
-        types = supports_float64(device) ? (Float64, Float32) : (Float32,)
-        @info "Also testing on $(nameof(typeof(device))) in $types"
+        types = gpu_types(supports_float64(device) ? (Float64, Float32) : (Float32,))
+        @info "Testing on $(nameof(typeof(device))) in $types" *
+              (length(out) == 0 ? ", and not on the CPU backend" : "")
         push!(out, (uppercase(GPU_NAME), device, types))
     end
     out
