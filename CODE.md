@@ -8237,8 +8237,8 @@ glues, elements, the bounded prolongation and the exchange over
 simulated ranks have no test in the quick tier at all, and are first
 tested by the gate. Giving each of those files a quick slice, one
 dimension and one centering, is **(open)**; the quick run's plain job
-has about three of its ten minutes to spare on a GitHub-like node for
-it, and the laptop's run has none.
+has under two of its ten minutes to spare on GitHub for it, and the
+laptop's run has none.
 
 **Processes and the core budget.** Compilation within one process is
 serial, so a run splits the suite over processes; how many follows from
@@ -8320,9 +8320,12 @@ within 580 s, which leaves the device tests twenty seconds of their ten
 minutes: the next testset added to `gpu_tests.jl` has to be weighed
 against that. A test process peaked at 1.0 to 1.9 GB resident on the
 CPU node, and 2.5 GB with CUDA loaded. The two quick runs are CI's
-two jobs but for its setup of about two minutes, on a node close to a
-GitHub runner; what the runners take is **(open)** until the workflow
-has run there. On the laptop the quick run, both halves, took 420 s
+two jobs. On GitHub they took 8m17 and 5m22 from start to end on the
+pull request that brought the tiers (run 46939314028): 105 and 130 s
+of precompilation, all 125 packages of the test environment, then 355
+and 157 s of tests, against Symmetry's 305 and 133 s. Under the old
+workflow that pull request would have waited 55 to 71 minutes for each
+of two cells. On the laptop the quick run, both halves, took 420 s
 while another session's work held eight of its twelve cores (three
 groups of 260–302 s, then 116 s), at 1.4 GB resident a process; on an
 idle laptop it is not measured **(open)**.

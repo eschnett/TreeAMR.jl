@@ -7715,6 +7715,17 @@ runs one process a type on the device only: 540 s for `Float64` and
 579 s for `Float32`, with the device MPI test beside them on the same
 H200 in 257 s (job 623695), once it too had leave to oversubscribe.
 
+The pull request that brought the tiers (eschnett/TreeAMR.jl#59) was
+their first run on GitHub, delayed by an outage of GitHub Actions that
+afternoon: its two quick jobs took 8m17 and 5m22, of which 105 and
+130 s were precompilation and 355 and 157 s the tests. Its gate ran on
+Symmetry through `ci/gate.sh` (jobs 623743 and 623765: 473 s
+bounds-checked, 497 s on threads, 436 s under the site's MPI, 549 and
+570 s for the device tests, 257 s for the device MPI test) and posted
+the first `gate` status, whose description GitHub cut off at 140
+characters; the script now writes "passed" once and then each run's
+time.
+
 Tried and dropped on the way: GitHub's quick run at four threads, as
 the pull-request cells had been (three processes of one thread finish a
 compilation-bound suite sooner, and the gate runs it on threads before

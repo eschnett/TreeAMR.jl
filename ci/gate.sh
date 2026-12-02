@@ -15,7 +15,8 @@
 # is one: a snapshot of a working tree, to try the gate before a commit.
 #
 # With `--post` the commit's status `gate` is set: pending by `submit`, then
-# success or failure by `collect`, with the site and each run's time. A
+# success or failure by `collect`, with the site, the runs that did not
+# pass and each run's time. A
 # status is public, so nothing is posted without `--post`; a session posts
 # only on the head commit of a pull request it opened (TESTING.md). The
 # status belongs to the commit: a new push needs a new gate run.
@@ -41,7 +42,7 @@ while [ $# -gt 0 ]; do
         --no-gpu) gpu=0; shift ;;
         --study) study="$2"; shift 2 ;;
         --post) post=1; shift ;;
-        -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
         -*) echo "gate.sh: unknown option $1" >&2; exit 2 ;;
         *) rev="$1"; shift ;;
     esac
@@ -110,24 +111,31 @@ collect)
                  grep '^gate ' || true)$'\n'
     done
     printf '%s' "$lines"
-    # "bounds passed 412 s, threads passed 380 s, …" from the runs' lines; a
-    # run that printed no last line was cancelled, or ran out of time.
-    summary=$(printf '%s' "$lines" |
-              sed -n -e 's/^gate gate-\(gpu-\)\{0,1\}\([a-z0-9-]*\): .*: \([A-Za-z]*\) in \([0-9]*\) s$/\2 \3 \4 s/p' \
-                     -e 's/^gate gate-\(gpu-\)\{0,1\}\([a-z0-9-]*\): *$/\2 did not finish/p' |
-              paste -sd, - | sed 's/,/, /g')
+    # Each run as "label state seconds", from the runs' lines; a run that
+    # printed no last line was cancelled, or ran out of time. The
+    # description says "passed" or names the runs that did not pass, once,
+    # then each run's time: a status holds 140 characters, and "passed"
+    # after each of six runs did not fit.
+    runs=$(printf '%s' "$lines" |
+           sed -n -e 's/^gate gate-\(gpu-\)\{0,1\}\([a-z0-9-]*\): .*: \([A-Za-z]*\) in \([0-9]*\) s$/\2 \3 \4/p' \
+                  -e 's/^gate gate-\(gpu-\)\{0,1\}\([a-z0-9-]*\): *$/\2 unfinished 0/p')
+    times=$(printf '%s\n' "$runs" |
+            awk 'NF && $2 != "unfinished" { printf "%s%s %s s", sep, $1, $3; sep = ", " }')
+    bad=$(printf '%s\n' "$runs" |
+          awk 'NF && $2 != "passed" { printf "%s%s", sep, $1; sep = ", " }')
     if [ "$passed" = 1 ]; then
         state=success
+        description="$site: passed; ${times:-no run reported its time}"
     else
         state=failure
+        description="$site: FAILED${bad:+ ($bad)}; ${times:-no run reported its time}"
     fi
-    description="$site: ${summary:-no run reported its time}"
     echo "gate.sh: $state: $description"
     post_status "$state" "$description"
     [ "$passed" = 1 ]
     ;;
 *)
-    sed -n '2,26p' "$0"
+    sed -n '2,27p' "$0"
     exit 2
     ;;
 esac
