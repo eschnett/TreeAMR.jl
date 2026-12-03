@@ -7752,6 +7752,22 @@ repository it is called in, so that another repository's script is a
 two-line wrapper. TreeWave's copies shadow the module's names until it
 drops them.
 
+That change's gate (eschnett/TreeAMR.jl#60, job 625382) was the first on
+one of Symmetry's EPYC 7532 nodes, and took 638 s bounds-checked, 610 s
+on threads and 554 s under MPI, against 472, 451 and 437 s on a 7543:
+every group about a third slower, `seam_tests.jl` alone 636 s. The same
+day GitHub's `plain` job took 498 s of tests on one runner and 340–353 s
+on another, for unchanged code. `seam_tests.jl` was split for it, by
+testset times under bounds checks (each of its two 3D testsets was
+about 127 s of 276 s on the laptop): the reduced domain against the
+full one went to `seam_stencil_tests.jl`, the definitions to
+`helpers/seam.jl`, where `exact_position` and `inside` became
+`seam_position` and `seam_inside`, since `position_tests.jl` has an
+`exact_position` of its own that a process running both files would
+have used. On a 7543 node the gate then took 401 s bounds-checked, 368 s
+on threads and 446 s under MPI (job 625500), the two files 266 and
+228 s.
+
 **Cluster jobs** (2026-11-16, Erik's request). The hand-written
 `bench/symmetry_*.sh` jobs became SimLaunch specs in `jobs/`, following
 SimLaunch's `CONVERTING.md`. Each script had set up its own environment
