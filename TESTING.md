@@ -287,9 +287,9 @@ multi-node MPI where a repository has it.
 
 ## Shared test code
 
-The tier marker, the core budget, the machine-wide lock and the timing
-report are the same in every repository, and live in TreeAMR, in
-`test/shared/TreeTests.jl`. A registered package ships its `test/`
+The tier markers, the core budget, the machine-wide lock, the layout of
+a suite over processes and the timing report are the same in every
+repository, and live in TreeAMR, in `test/shared/TreeTests.jl`. A registered package ships its `test/`
 directory, so another repository's `runtests.jl` includes the module
 from there:
 
@@ -299,10 +299,33 @@ using .TreeTests
 ```
 
 - It gives `set_tier!` and `tier_runs` (the run's tier, from
-  `<PACKAGE>_TEST_TIER`), `@tier` (a testset's tier), `core_budget` and
-  `split_budget` (`TREE_TEST_CORES`), `with_test_lock`, and `timed`,
-  `report_times`, `report_left_out` and `report_outcome` (what a run
-  prints).
+  `<PACKAGE>_TEST_TIER`), `@tier` (a testset's tier) and `@tier_each` (a
+  tier per iteration of a `for` testset, which is how the quick tier
+  keeps one instantiation of a claim), `core_budget` and `split_budget`
+  (`TREE_TEST_CORES`), `with_test_lock`, and `timed`, `report_times`,
+  `report_left_out` and `report_outcome` (what a run prints).
+- It gives the suite's layout: `testfile` (a file's name, weight and
+  tier, and whether it starts subprocesses), `tier_files`,
+  `left_out_files`, `unlisted_test_files` and `selected_test_files` over
+  a list of them, `suite_plan` (the files in groups within the core
+  budget, `<PACKAGE>_TEST_GROUPS` to set their number) and `run_suite`
+  (a process a group). A repository keeps its list of files, its helper
+  files and the cores its subprocesses use; it copies none of the
+  layout.
+- **The gate script is shared too**: TreeAMR's `ci/gate.sh` works on the
+  repository it is called in, naming the study after the package in
+  that repository's `Project.toml` and submitting its `jobs/gate.toml`
+  and, where there is one, its `jobs/gate-gpu.toml`. Another
+  repository's `ci/gate.sh` only finds it, in the TreeAMR its test
+  environment has, which must be instantiated:
+
+  ```bash
+  #!/bin/bash
+  # The gate (TreeAMR's TESTING.md): TreeAMR's script, on this repository.
+  here=$(cd "$(dirname "$0")/.." && pwd)
+  exec bash "$(julia --startup-file=no --project="$here/test" -e \
+      'print(dirname(dirname(Base.find_package("TreeAMR"))))')/ci/gate.sh" "$@"
+  ```
 - It uses Base and `Test` only, so that every test environment can load
   it.
 - Their names are an interface to the other repositories' tests. A

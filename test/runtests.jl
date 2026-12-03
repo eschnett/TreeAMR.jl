@@ -35,19 +35,27 @@ issubset(OPTIONS, ("--plain", "--subprocesses")) ||
 if isempty(NAMED)
     # The suite: this process starts the others and waits for them.
     const PLAN = suite_plan(filter(f -> f.spawns ? !("--plain" in OPTIONS) :
-                                        !("--subprocesses" in OPTIONS), tier_files()))
-    const NPROCESSES = max(length(PLAN.groups) + PLAN.beside, !isempty(PLAN.spawning))
+                                        !("--subprocesses" in OPTIONS),
+                                   tier_files(TEST_FILES));
+                            spawning_cores=SPAWNING_CORES)
+    const NPROCESSES = suite_processes(PLAN)
     @info "Running the $TIER tier of the tests in $(length(PLAN.groups)) process(es) " *
           "of $(PLAN.threads) thread(s), on a budget of $(PLAN.budget) cores"
     try
         with_test_lock() do
             @testset "TreeAMR.jl" begin
-                run_suite(PLAN)
+                @testset "Every test file is in a tier" begin
+                    # A file that `TEST_FILES` does not name runs in no
+                    # tier, and nothing else would notice.
+                    @test isempty(unlisted_test_files(TEST_FILES, @__DIR__;
+                                                      except=UNLISTED))
+                end
+                run_suite(PLAN, @__FILE__)
             end
         end
         PASSED[] = true
     finally
-        report_left_out(; files=left_out_files())
+        report_left_out(; files=left_out_files(TEST_FILES))
         println("\nAt most $NPROCESSES test process(es) at a time.")
         report_outcome("TreeAMR", PASSED[], time() - START)
     end
@@ -58,7 +66,7 @@ else
     foreach(include, TEST_HELPERS)
     include("mpi_jobs.jl")
 
-    const SELECTED = selected_test_files(NAMED)
+    const SELECTED = selected_test_files(TEST_FILES, NAMED)
     @info "Running $(length(SELECTED)) test file(s) in the $TIER tier on " *
           "$(Threads.nthreads()) thread(s)"
 

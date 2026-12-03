@@ -6,9 +6,10 @@
 #   ci/gate.sh collect [--site SITE] [--gpu-site SITE] [--no-gpu] [--study NAME] [--post] [REV]
 #
 # `submit` snapshots the commit REV (`HEAD`), not the working tree, as the
-# SimLaunch study `treeamr-gate-<sha>`, prepares it on the site and submits
-# `jobs/gate.toml` there and `jobs/gate-gpu.toml` on the GPU site (the same
-# site, or `trillium-gpu` for `trillium`). `collect` looks once: while a job
+# SimLaunch study `<package>-gate-<sha>`, prepares it on the site and
+# submits `jobs/gate.toml` there and, where the repository has one,
+# `jobs/gate-gpu.toml` on the GPU site (the same site, or `trillium-gpu`
+# for `trillium`). `collect` looks once: while a job
 # is queued or running it says so and exits with 3; otherwise it prints each
 # run's line and exits with 0 if every run passed and 1 if not. `--study`
 # names the study, and `submit` then uses a snapshot of that name if there
@@ -25,6 +26,12 @@
 # budget of ten minutes; each run's own time is, and is in its line. To
 # cancel a gate job use `simlaunch cancel`, never `scancel` (CLAUDE.md,
 # "Commands").
+#
+# The script serves every Tree* repository: it works on the repository
+# it is called in, whose `Project.toml` names the package and whose
+# `jobs/` holds the specs. Another repository's `ci/gate.sh` is two lines
+# that run this one from the TreeAMR its test environment has (TESTING.md,
+# "Shared test code").
 
 set -euo pipefail
 
@@ -42,7 +49,7 @@ while [ $# -gt 0 ]; do
         --no-gpu) gpu=0; shift ;;
         --study) study="$2"; shift 2 ;;
         --post) post=1; shift ;;
-        -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,/^$/p' "$0"; exit 0 ;;
         -*) echo "gate.sh: unknown option $1" >&2; exit 2 ;;
         *) rev="$1"; shift ;;
     esac
@@ -56,12 +63,17 @@ fi
 
 root=$(git rev-parse --show-toplevel)
 sha=$(git rev-parse --verify "$rev^{commit}")
-[ -n "$study" ] || study="treeamr-gate-${sha:0:10}"
+# The package of this repository, as its `Project.toml` names it.
+package=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$root/Project.toml" | head -n 1)
+[ -n "$package" ] ||
+    { echo "gate.sh: $root/Project.toml names no package; call this in a package's repository" >&2
+      exit 2; }
+[ -n "$study" ] || study="$(printf '%s' "$package" | tr '[:upper:]' '[:lower:]')-gate-${sha:0:10}"
 context=gate
 
 # The specs and the site of each: the CPU node's, and the GPU's.
 specs=("jobs/gate.toml:$site")
-[ "$gpu" = 1 ] && specs+=("jobs/gate-gpu.toml:$gpu_site")
+[ "$gpu" = 1 ] && [ -f "$root/jobs/gate-gpu.toml" ] && specs+=("jobs/gate-gpu.toml:$gpu_site")
 
 post_status() {  # state description
     [ "$post" = 1 ] || return 0
@@ -135,7 +147,7 @@ collect)
     [ "$passed" = 1 ]
     ;;
 *)
-    sed -n '2,27p' "$0"
+    sed -n '2,/^$/p' "$0"
     exit 2
     ;;
 esac

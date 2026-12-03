@@ -8176,12 +8176,14 @@ These files are not tests:
   polynomials and the rest. A file keeps its tests and says where its
   definitions went. A definition that a second test file calls goes
   here, with the definitions of the file it came from.
-- `test_groups.jl` — the list of test files with their weights and
-  tiers, and the layout of a run within its core budget (see *Tiers*
-  and *Processes and the core budget* below).
+- `test_groups.jl` — the helper files, the list of test files with
+  their weights and tiers, and the cores the files with subprocesses
+  use (see *Tiers* and *Processes and the core budget* below).
 - `shared/TreeTests.jl` — what every Tree* suite shares
-  ([TESTING.md](TESTING.md#shared-test-code)): the tier, `@tier`, the
-  core budget, the machine-wide lock and what a run prints. The other
+  ([TESTING.md](TESTING.md#shared-test-code)): the tier, `@tier` and
+  `@tier_each`, the core budget, the machine-wide lock, the layout of a
+  suite over processes (`suite_plan`, `run_suite`) and what a run
+  prints. The other
   repositories include it from the TreeAMR they test against, so its
   exported names change as the public API does.
 
@@ -8197,7 +8199,8 @@ by 2 %. CI gains nothing from such a change in any case, since
 ([TESTING.md](TESTING.md) has the rules, the five runs and their
 budgets, which hold for every Tree* repository). `test/test_groups.jl`
 gives each test file the first tier that runs it, and
-`@tier :gate @testset …` does the same for a testset. A testset left
+`@tier :gate @testset …` does the same for a testset, and `@tier_each`
+for each iteration of a `for` testset. A testset left
 out is still a testset there, holding one skipped test, which the
 summary counts as broken, and the run ends with the names of what it
 left out: a green tick claims no more than it ran. A file named on the
@@ -8247,7 +8250,8 @@ set), never from the machine it finds itself on. Until 2026-12-02 the
 suite looked at the machine instead, and a plain `Pkg.test()` on a
 laptop of twelve threads started eleven Julia processes
 ([HISTORY.md](HISTORY.md#development-environment-and-ci)).
-`test/runtests.jl` with no file names asks `suite_plan` for the layout:
+`test/runtests.jl` with no file names asks the shared module's
+`suite_plan` for the layout:
 `split_budget` gives a run started with one thread as many processes as
 its budget has cores, and a run started with more threads keeps them,
 up to the budget, in the processes that fit. `pack_groups` splits the
@@ -8257,8 +8261,9 @@ the shared compilation again; `TREEAMR_TEST_GROUPS` sets the number by
 hand. The two files that start subprocesses of their own
 (`thread_tests.jl`, `mpi_tests.jl`) run in a process of their own after
 the groups, so that their subprocesses do not come on top of them; on a
-budget of 24 cores or more, twelve are set aside for that process and
-it runs beside the groups. Every working process counts against the
+budget of 24 cores or more, twelve are set aside for that process
+(`SPAWNING_CORES`, which the suite states, since only it knows what its
+subprocesses are) and it runs beside the groups. Every working process counts against the
 budget, the ranks of an MPI job among them (see the M7 tests above for
 what the MPI test does on which budget), and the thread-independence
 test's second thread count is the budget's, up to four. The process
