@@ -51,12 +51,36 @@ jobs:
       fail-fast: false
       matrix:
         part: [plain, subprocesses]
+    # GitHub's `ubuntu-latest` runners have different x86 CPUs, and Julia
+    # builds precompiled code for the CPU it is on (`native`) unless told
+    # otherwise, so a cache saved on one CPU model and restored on another
+    # was thrown away: 125 of 163 packages rebuilt after a cache hit, 89
+    # to 131 s of a ten-minute budget, the 38 that survived being the ones
+    # shipped precompiled with Julia. `x86-64-v3` (AVX2 and FMA; Haswell
+    # and later, every runner GitHub has) is one target, so a build costs
+    # what it did and the cache is no larger; code for it loads on any of
+    # the runners, at the price of not using AVX-512 where a runner has
+    # it (TESTING.md, "Quick, on GitHub").
+    env:
+      JULIA_CPU_TARGET: "x86-64-v3"
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
           version: "1.13"
+      # Which CPU this runner has, so that a cache that was restored and
+      # then rebuilt anyway can be matched against the runner that saved
+      # it, and a slow run against its runner.
+      - name: Show the runner's CPU
+        run: lscpu | grep -E '^(Model name|Flags)' | cut -c1-200
+      # The CPU target is part of the key. Julia does not refuse a cached
+      # file built for a different target, as long as this runner's CPU
+      # can run it, so without this the caches saved before the target
+      # was set (built for `native`) would carry on being restored, and
+      # refused only when they landed on a different CPU model.
       - uses: julia-actions/cache@v3
+        with:
+          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ env.JULIA_CPU_TARGET }}
       - uses: julia-actions/julia-buildpkg@v1
       # `check_bounds: yes` is the action's default, but it is stated
       # here because the package relies on it: the transfer kernel's
@@ -137,12 +161,28 @@ jobs:
             cores: 3
             bounds: 'auto'
             coverage: true
+    # One fixed CPU target per OS, as in the quick job. `apple-m1` is the
+    # oldest Apple Silicon: GitHub documents every arm64 macOS label as an
+    # M1, but has also run TreeWave's macOS cell on an M2 Pro, and a cache
+    # built for an M1 loads on any later Apple CPU. The names are per
+    # architecture: `x86-64-v3` is an error on arm64.
+    env:
+      JULIA_CPU_TARGET: ${{ matrix.os == 'ubuntu-latest' && 'x86-64-v3' || 'apple-m1' }}
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
           version: "1.13"
+      - name: Show the runner's CPU
+        run: |
+          if command -v lscpu >/dev/null; then
+            lscpu | grep -E '^(Model name|Flags)' | cut -c1-200
+          else
+            sysctl -n machdep.cpu.brand_string
+          fi
       - uses: julia-actions/cache@v3
+        with:
+          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ env.JULIA_CPU_TARGET }}
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
         with:

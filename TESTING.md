@@ -145,6 +145,14 @@ walks out of its block is caught.
   tier in shards.
 - A push to `main` runs the same jobs. They confirm the merged commit
   and keep the caches that pull requests restore from.
+- Precompiled code is built for one fixed CPU, not the runner's own:
+  `JULIA_CPU_TARGET` is `x86-64-v3` on Linux (AVX2 and FMA, which every
+  runner has) and `apple-m1` on macOS, and the cache's key names it.
+  GitHub's runners of one label have different CPUs, and a cache built
+  for one of them is rebuilt on another, which costs a suite one to two
+  of its ten minutes. Each job prints its runner's CPU, so that a slow
+  run or a rebuilt cache can be matched to it. The same holds for the
+  scheduled run and the documentation build.
 - No macOS job: the laptop covers macOS, and macOS runners are often
   not assigned at all.
 - No viewer or figure job: those are the scheduled run's.

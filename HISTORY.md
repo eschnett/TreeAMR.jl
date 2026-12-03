@@ -7768,6 +7768,33 @@ have used. On a 7543 node the gate then took 401 s bounds-checked, 368 s
 on threads and 446 s under MPI (job 625500), the two files 266 and
 228 s.
 
+The first run on `main` after the split (run 47161837071, 2026-12-03)
+took 11 min 38 in its `plain` job, over the budget of ten, for two
+reasons at once. Its runner was a slow one, the slowest group 527 s
+against 337 s on the pull request's run. And it rebuilt 125 of 163
+packages in 131 s after a cache hit, as had three of the last four
+`plain` runs (89, 104 and 131 s), the 38 that survived being the ones
+shipped with Julia; the pull request's run, on the same cache as one of
+them, rebuilt 25 in 44 s. That is what TreeWave's CI had on 2026-11-06:
+GitHub's `ubuntu-latest` runners have different CPUs (EPYC 7763, 9V74
+and 9V45 seen there), Julia builds precompiled code for the one it is on
+unless told otherwise, and the cache key named no CPU. TreeAMR's
+workflows had not been given TreeWave's remedy, and got it here (Erik,
+2026-12-03, who preferred one generic target): `JULIA_CPU_TARGET` is
+`x86-64-v3` on Linux, AVX2 and FMA without AVX-512, and `apple-m1` on
+macOS, the cache key names the target, and each job prints its
+runner's CPU, which TreeAMR's logs had not shown. TreeWave's runs with
+that setting found their caches on an EPYC 7763 and on Xeon 6973P-C and
+6975P-C runners alike (runs 46498191221 to 46797994413: nothing
+rebuilt, or 30 of 133 packages in 48 to 63 s). The variable reaches
+the processes that build precompiled code only: a running process
+compiles for its own CPU as before (`Base.julia_cmd()` passes `-C
+native` to the suite's processes whatever the variable says). An
+`x86-64-v3` target has an FMA, so Base's `hypot` in a package image
+chooses the algorithm it chooses natively, unlike the `generic` clone
+that changed the located batch's hashes on a cluster ("Distributed
+meshes").
+
 **Cluster jobs** (2026-11-16, Erik's request). The hand-written
 `bench/symmetry_*.sh` jobs became SimLaunch specs in `jobs/`, following
 SimLaunch's `CONVERTING.md`. Each script had set up its own environment
