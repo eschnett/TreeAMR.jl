@@ -8168,5 +8168,14 @@ outflow faces and the bounded prolongation. 0.2.2 (2026-10-16) carried
 TreeGRRMHD's AMR-7 to AMR-10 — bounded point values, conservative
 staggered sets, symmetric walls and the relative boundary hook — and
 0.2.3 (2026-10-16) raised the Julia floor to 1.13, 0.2.4 carries the
-nested-mesh ghost fill (M13), 0.2.5 the half turn (M14), 0.2.6 the folds over points (M15), and 0.2.7 the element centering (M16). 0.2.11 (2026-11-24) made the communicator verbs public (TreeGRRMHD's AMR-13), and 0.2.12 (2026-11-25) carries the ghosts interpolated across a glue with closed ownership and the appendix (M20 step 4), opt-in and so a patch release. 0.3.0 (2026-11-27) carries the closed blocks (M22), an API break for every downstream, and 0.3.1 (2026-11-30) the symmetries on patches (M21), opt-in and so a patch release. The repository keeps no changelog; the release commit says what
-changed.
+nested-mesh ghost fill (M13), 0.2.5 the half turn (M14), 0.2.6 the folds over points (M15), and 0.2.7 the element centering (M16). 0.2.11 (2026-11-24) made the communicator verbs public (TreeGRRMHD's AMR-13), and 0.2.12 (2026-11-25) carries the ghosts interpolated across a glue with closed ownership and the appendix (M20 step 4), opt-in and so a patch release. 0.3.0 (2026-11-27) carries the closed blocks (M22), an API break for every downstream, and 0.3.1 (2026-11-30) the symmetries on patches (M21), opt-in and so a patch release.
+0.3.2 (2026-12-01) carries Lagrange interpolation on a forest of patches
+for a set interpolated across its glues (M23), and 0.3.3 (2026-12-01)
+the states kept unified by construction. 0.3.4 (2026-12-03) changes
+nothing under `src/`: it is the first release that holds the shared
+test code of every Tree* repository, `test/shared/TreeTests.jl` and
+`ci/gate.sh`, which the other repositories read from the TreeAMR their
+test environment has ([TESTING.md](TESTING.md#shared-test-code)); until
+it, a repository that used them took TreeAMR from `main` through
+`[sources]`. Their names are an interface from this release on. The
+repository keeps no changelog; the release commit says what changed.
