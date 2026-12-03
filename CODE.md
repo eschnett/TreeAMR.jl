@@ -7822,8 +7822,9 @@ leaving it so), `burgers_tests.jl`, `imex_tests.jl`,
 `type_tests.jl`, `thread_tests.jl`, `mpi_tests.jl` (M7) and
 `gpu_tests.jl` (M2–M8). The closed blocks of M22 are tested in
 `closed_tests.jl` (the layout, stage 0, the mask, walls, levels,
-regridding, and the memo of the schedule build), `seam_tests.jl` and
-`glue_closed_tests.jl`.
+regridding, and the memo of the schedule build), `seam_tests.jl` (the
+copies, the axis and the regrid across a seam), `seam_stencil_tests.jl`
+(a reduced domain against the full one) and `glue_closed_tests.jl`.
 
 **Pending tests** (M22). While M22 was built on its branch, a test that
 needed what a later step rebuilt was pending, marked with that step
@@ -8168,9 +8169,9 @@ These files are not tests:
   `early_launches`, `three_ranks`), which `runtests.jl` includes before
   the first test so that the jobs can start early, in the process that
   runs `mpi_tests.jl`.
-- `helpers/` — the definitions of eleven test files (`ghost`, `centering`,
+- `helpers/` — the definitions of twelve test files (`ghost`, `centering`,
   `reflect`, `rotate`, `interpolate`, `partition`, `exchange`,
-  `regrid_exchange`, `state`, `walls`, `patch`), split off from their tests so
+  `regrid_exchange`, `state`, `walls`, `patch`, `seam`), split off from their tests so
   that every test file runs on its own: the simulated communicators,
   the lockstep fills, the rotating-wave problem, the interpolation
   polynomials and the rest. A file keeps its tests and says where its
@@ -8299,22 +8300,28 @@ file pays the shared compilation once per file, 1889 s summed against
 measurements, and the laptop's with three to five groups.
 
 Measured on Symmetry, on an EPYC 7543 node and on one H200 with
-Julia 1.13.4 (jobs 623640, 623695 and 623682), each run sized by its
+Julia 1.13.4 (jobs 625500, 623695 and 623682), each run sized by its
 budget alone:
 
 | run | layout | wall |
 |---|---|---|
-| gate, `--check-bounds=yes`, one thread | 16 groups, the files with subprocesses beside them (budget 28) | 472 s |
-| gate, four threads | 12 groups, the same beside them (budget 60) | 451 s |
-| gate, `mpi_tests.jl` under HPC-X through the wrapper | the three launches at once (budget 8) | 437 s |
+| gate, `--check-bounds=yes`, one thread | 16 groups, the files with subprocesses beside them (budget 28) | 401 s |
+| gate, four threads | 12 groups, the same beside them (budget 60) | 368 s |
+| gate, `mpi_tests.jl` under HPC-X through the wrapper | the three launches at once (budget 8) | 446 s |
 | quick, `--check-bounds=yes`, `--plain` | 3 groups (budget 3) | 305 s |
 | gate, `gpu_tests.jl` on an H200, `Float64` / `Float32` | a process each, device only | 540 / 579 s |
 | gate, `mpi_device_tests.jl` on the same H200, two ranks | beside them | 257 s |
 | quick, `--check-bounds=yes`, `--subprocesses` | one process and its subprocesses (budget 3) | 133 s |
 
-The gate's time is `seam_tests.jl`'s, 450–470 s alone in its process
-either way: a run is no faster than its heaviest file, so the gate comes
-down further only by splitting that file. The threaded run's budget is
+**The AMD partitions mix two node types**, and a job cannot choose: an
+EPYC 7532 node takes about a third longer than the 7543 node of the
+table (638, 610 and 554 s for the three CPU runs of job 625382, when
+`seam_tests.jl` was still one file of 442–470 s on a 7543 and 636 s on a
+7532), so a CPU run fits the gate's ten minutes on either only if it
+takes 440 s or less on a 7543. A run is no faster than its heaviest
+file, which is why the seam tests are two files; the heaviest is now
+`gpu_tests.jl`'s CPU side, 389 s under bounds checks, and the MPI run,
+446 s, is the one closest to the limit. The threaded run's budget is
 more than its share of the node because a process compiles on one core
 most of the time; in four processes of four threads it took 941 s. The
 MPI workload's launches take 240–270 s each under MPICH_jll and 427 s
