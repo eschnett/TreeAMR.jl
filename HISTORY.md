@@ -7795,6 +7795,48 @@ chooses the algorithm it chooses natively, unlike the `generic` clone
 that changed the located batch's hashes on a cluster ("Distributed
 meshes").
 
+That change's runs (eschnett/TreeAMR.jl#62) were the first to print
+their runners. The pull request's three jobs ran on an EPYC 9V45, a Xeon
+6975P-C and an EPYC 9V74, and the run on `main` after it (47189713787)
+on a Xeon Platinum 8370C, an EPYC 9V74 and an EPYC 9V45: five CPU models
+in two runs. The 8370C is a slow one, 473 s for the slowest group of the
+`plain` job against 347 s on the 9V45, and that job took 10 min 22, of
+which 116 s rebuilt the packages. Neither run had a cache under the new
+key, a pull request's caches not being `main`'s, so both built all 125
+packages (89 to 116 s); whether a cache built on one of these CPUs loads
+on another is shown by TreeWave's runs only, until TreeAMR's next.
+
+Its gate was the first off Symmetry (Erik, 2026-12-03), whose AMD
+queues were full: the study's precompile job sat pending in `amddebugq`
+(626139, cancelled once the gate had passed elsewhere), and Trillium's
+compute nodes were all allocated or in maintenance. On Fir the CPU job
+(8322291, a 192-core EPYC 9655 node) took 288 s bounds-checked, 282 s
+on threads and 226 s under MPI, the files with subprocesses 220 and
+196 s of the first two, and the GPU job (8348506, an H100 with 12 cores
+of an EPYC 9454) 568 s and 577 s for `Float64` and `Float32` and 358 s
+for the device MPI test, against 467, 494 and 198 s on an H200 for the
+commit before (job 625519). `ci/gate.sh submit --site fir` prepared and
+submitted the CPU spec as it is. The GPU half took two steps by hand:
+
+- SimLaunch refused `jobs/gate-gpu.toml`, whose `device-mpi` run names
+  the site's MPI: Fir's recipe starts its ranks with `srun`, which a GPU
+  job's allocation there is not set up for. The job ran under a copy of
+  the site profiles, named through `SIMLAUNCH_SITES`, whose
+  `[mpi.mpiabi]` for Fir adds `launcher = "mpiexec"`, `launcher_args =
+  ["--bind-to", "none"]` and `modules = ["StdEnv/2023", "cuda/12.9"]`,
+  the recipe of M22's first measurement there (job 6364092);
+  `simlaunch prepare`, `submit` and `wait` and `ci/gate.sh collect
+  --site fir --post` ran with that variable set.
+- The first precompile job on a GPU node (8330926) failed after three
+  minutes with "Package CUDA is required but does not seem to be
+  installed": the directories that the manifest names for CUDA,
+  CUDACore and CUDATools 6.4.2 were not in the depot's packages, which
+  are the site depot's, though the preparation on the login node had
+  resolved them, and the job's own `Pkg.instantiate()` did not bring
+  them. `Pkg.instantiate()` in the study's `envs/default-test+cuda` on
+  the login node installed them, and the second precompile job
+  (8344538) finished in 9 min 13. Why they were missing was not found.
+
 **Cluster jobs** (2026-11-16, Erik's request). The hand-written
 `bench/symmetry_*.sh` jobs became SimLaunch specs in `jobs/`, following
 SimLaunch's `CONVERTING.md`. Each script had set up its own environment

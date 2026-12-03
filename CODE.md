@@ -8360,6 +8360,20 @@ last line and, with `--post`, sets the commit status `gate`
 ([TESTING.md](TESTING.md#gate-on-a-cluster) says who may post it and
 where).
 
+The gate runs on Fir as well as on Symmetry (`--site fir`), which is
+where it goes when Symmetry's AMD queues are full. On one of Fir's
+192-core EPYC 9655 nodes the CPU job took 288 s bounds-checked, 282 s
+on threads and 226 s under MPI, with the spec as it is. The GPU job
+took 568 s and 577 s for the two element types and 358 s for the device
+MPI test, on an H100 with 12 cores of an EPYC 9454: the device tests
+have no more room there than on an H200. Fir's MPI recipe starts ranks
+with `srun`, which SimLaunch refuses for a GPU job, so `ci/gate.sh
+submit --site fir` submits the CPU job and stops at the GPU spec; the
+GPU job needs a site profile whose recipe starts them with `mpiexec`
+([HISTORY.md](HISTORY.md#development-environment-and-ci) has the
+profile and the run). On Trillium and Nibi the gate has not run
+**(open)**.
+
 **CI and coverage.** CI.yml holds the two GitHub runs of
 [TESTING.md](TESTING.md). A pull request and a push to `main` run the
 **quick** tier on Linux with `check_bounds: yes`, uninstrumented, in two
