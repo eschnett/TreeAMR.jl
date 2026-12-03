@@ -1,7 +1,8 @@
 # What the test suites of the Tree* packages share (TESTING.md): the tier a
-# run is in, the marker that assigns a testset to a tier, the core budget
-# a run sizes itself by, the machine-wide lock, and the report of where
-# the time went. A helper, not a test. TreeAMR's `runtests.jl` includes it
+# run is in, the markers that assign a testset or an iteration of one to a
+# tier, the core budget a run sizes itself by, the machine-wide lock, the
+# layout of a suite's files over processes, and the report of where the
+# time went. A helper, not a test. TreeAMR's `runtests.jl` includes it
 # first, and another package's includes it from the TreeAMR it tests
 # against, which ships its `test/` directory:
 #
@@ -17,8 +18,10 @@ module TreeTests
 
 using Test
 
-export @tier, set_tier!, test_tier, tier_runs, report_left_out, core_budget,
-       split_budget, with_test_lock, timed, report_times, report_outcome
+export @tier, @tier_each, set_tier!, test_tier, tier_runs, report_left_out,
+       core_budget, split_budget, with_test_lock, timed, report_times, report_outcome,
+       testfile, tier_files, left_out_files, unlisted_test_files, selected_test_files,
+       suite_plan, suite_processes, run_suite
 
 # --- tiers -----------------------------------------------------------------
 #
@@ -31,6 +34,7 @@ const TIERS = (:quick, :gate, :full)
 
 const TIER = Ref(:quick)
 const TIER_VARIABLE = Ref("")
+const PACKAGE = Ref("")
 const LEFT_OUT = Pair{String,Symbol}[]
 
 function tier_index(tier::Symbol)
@@ -57,6 +61,7 @@ function set_tier!(package::AbstractString; env=ENV)
                             "what GitHub and the laptop run), gate (a cluster, before " *
                             "a merge) and full (everything)"))
     TIER_VARIABLE[] = variable
+    PACKAGE[] = package
     TIER[] = Symbol(choice)
     return TIER[]
 end
@@ -111,6 +116,50 @@ macro tier(tier, ex)
             end
         end
     end
+end
+
+"""
+    @tier_each tier @testset "name \$x" for x in xs … end
+
+A tier per iteration of a `for` testset. `tier` is an expression of the
+loop variables, evaluated for each iteration: an iteration whose tier
+this run holds runs, and one it does not is a testset of the same name
+holding one skipped test, which `report_left_out` lists with its name
+interpolated. The quick tier keeps a claim at its cheapest instantiation
+this way, and leaves the others to the gate:
+
+    @tier_each (D == 1 ? :quick : :gate) @testset "Converges in \$(D)D" for D in 1:3
+"""
+macro tier_each(tier, ex)
+    ex isa Expr && ex.head === :macrocall && ex.args[1] === Symbol("@testset") &&
+        ex.args[end] isa Expr && ex.args[end].head === :for ||
+        error("@tier_each marks a `for` testset: `@tier_each (D == 1 ? :quick : " *
+              ":gate) @testset \"name \$D\" for D in (1, 2) … end`")
+    name = nothing
+    for arg in ex.args[2:(end - 1)]
+        if arg isa String || (arg isa Expr && arg.head === :string)
+            name = arg
+            break
+        end
+    end
+    name === nothing &&
+        error("@tier_each needs a testset whose name is written as a string, so " *
+              "that an iteration which is left out can still be named")
+    loop = ex.args[end]
+    body = loop.args[2]
+    t = gensym("tier")
+    skip = Expr(:macrocall, GlobalRef(Test, Symbol("@test_skip")), __source__,
+                "left out of this tier")
+    loop.args[2] = quote
+        $t = $tier
+        if $(GlobalRef(@__MODULE__, :tier_runs))($t)
+            $body
+        else
+            $(GlobalRef(@__MODULE__, :left_out!))($name, $t)
+            $skip
+        end
+    end
+    return esc(ex)
 end
 
 """
@@ -319,6 +368,185 @@ function report_outcome(package::AbstractString, passed::Bool, seconds::Real;
     println(io, "\n", package, " tests, ", TIER[], " tier: ",
             passed ? "passed" : "FAILED", " in ", round(Int, seconds), " s")
     flush(io)
+    return nothing
+end
+
+# --- the suite's files, and their layout over processes ----------------------
+#
+# A suite is a list of test files, each of which runs on its own after the
+# suite's helper files, so that any split of them over processes is a
+# correct one. A repository's `test/test_groups.jl` holds the list, and
+# its `runtests.jl` asks `suite_plan` for the layout and `run_suite` to run
+# it.
+
+"""
+    testfile(name, seconds, tier=:quick; spawns=false)
+
+A test file of a suite: its `seconds` alone in a process at one thread,
+compilation included (the weight a split balances), the first `tier` that
+runs it, and whether it `spawns` subprocesses of its own, which count
+against the core budget. A new file starts in `:quick`, and moves when the
+quick run is measured over its budget.
+"""
+testfile(name, seconds, tier=:quick; spawns=false) = (; name, seconds, tier, spawns)
+
+"The `files` this run's tier holds."
+tier_files(files) = filter(f -> tier_runs(f.tier), files)
+
+"The `files` this run's tier leaves out, as `name => tier`, for `report_left_out`."
+left_out_files(files) = [f.name => f.tier for f in files if !tier_runs(f.tier)]
+
+"""
+    unlisted_test_files(files, dir; except=())
+
+The `*_tests.jl` in `dir` that `files` does not name, but for the names in
+`except`: a file the list leaves out runs in no tier, and nothing else
+would notice.
+"""
+unlisted_test_files(files, dir; except=()) =
+    setdiff(filter(endswith("_tests.jl"), readdir(dir)),
+            [f.name * ".jl" for f in files], [e * ".jl" for e in except])
+
+"""
+    selected_test_files(files, args)
+
+The test files named in `args`, with or without `.jl` and a `test/`
+prefix, checked against `files` so that a typo fails at once rather than
+after the package has loaded. A file named is run whatever its tier.
+"""
+function selected_test_files(files, args)
+    names = [replace(basename(a), r"\.jl$" => "") for a in args]
+    known = [f.name for f in files]
+    for n in names
+        n in known ||
+            throw(ArgumentError("$n is not a test file of this suite; the files are " *
+                                join(known, ", ")))
+    end
+    return names
+end
+
+"""
+    suite_plan(files; spawning_cores=nothing, group_seconds=60,
+               budget=core_budget(), threads=Threads.nthreads(), env=ENV)
+
+How a run of `files` is laid out within its core budget: the plain files
+in groups, one process a group, and the files that start subprocesses in
+a process of their own, after the groups, so that its subprocesses do not
+come on top of them. `spawning_cores` is what that process and its
+subprocesses keep busy; on a budget of twice as much or more it runs
+beside the groups instead. It has no default, since only the suite knows
+what its subprocesses are, and is needed only where a file spawns.
+
+A group lighter than `group_seconds` of weight is not worth a process,
+since each pays the shared compilation again. `<PACKAGE>_TEST_GROUPS` sets
+the number of groups by hand.
+"""
+function suite_plan(files; spawning_cores=nothing, group_seconds=60,
+                    budget=core_budget(), threads=Threads.nthreads(), env=ENV)
+    plain = [f for f in files if !f.spawns]
+    spawning = [f.name for f in files if f.spawns]
+    isempty(spawning) || spawning_cores !== nothing ||
+        throw(ArgumentError("suite_plan needs spawning_cores, the cores that the " *
+                            "process running " * join(spawning, ", ", " and ") *
+                            " keeps busy with its subprocesses: they count against " *
+                            "the core budget, and only the suite knows how many"))
+    beside = !isempty(spawning) && !isempty(plain) && budget >= 2 * spawning_cores
+    processes, each = split_budget(beside ? budget - spawning_cores : budget, threads)
+    variable = uppercase(PACKAGE[]) * "_TEST_GROUPS"
+    choice = isempty(PACKAGE[]) ? "" : get(env, variable, "")
+    n = if isempty(choice)
+        min(processes, max(1, sum(f -> f.seconds, plain; init=0) ÷ group_seconds))
+    else
+        m = tryparse(Int, choice)
+        m !== nothing && m >= 1 ||
+            throw(ArgumentError("$variable must be a positive integer, the number " *
+                                "of processes to run the plain files in; got $choice"))
+        m
+    end
+    return (; groups=pack_groups(plain, n), spawning, beside, threads=each, budget)
+end
+
+"How many test processes a `suite_plan` runs at a time, at most."
+suite_processes(plan) = max(length(plan.groups) + plan.beside, !isempty(plan.spawning))
+
+# The files split into `n` groups: heaviest first, each into the group
+# with the least weight so far, ties to the lowest group; within a group
+# the files keep the serial order. Deterministic, so a failure reproduces
+# in the same group.
+function pack_groups(files, n)
+    n >= 1 || throw(ArgumentError("a suite runs in at least one group; got $n"))
+    order = sortperm([f.seconds for f in files]; rev=true, alg=MergeSort)
+    loads = zeros(Int, n)
+    members = [Int[] for _ in 1:n]
+    for i in order
+        g = argmin(loads)
+        push!(members[g], i)
+        loads[g] += files[i].seconds
+    end
+    return [[files[i].name for i in sort(m)] for m in members if !isempty(m)]
+end
+
+# One process running `files`: `script <files…>` with this process's flags
+# (`Base.julia_cmd()` carries `--check-bounds` and `--code-coverage` but
+# not the threads), its project and `threads` threads. Its output goes to
+# a file the child writes directly, so that stdout and stderr interleave
+# as on a terminal.
+function start_test_process(script, label, files, threads)
+    project = Base.active_project()
+    path, io = mktemp()
+    counts = "$threads,$(Threads.nthreads(:interactive))"
+    cmd = `$(Base.julia_cmd()) --threads=$counts --project=$project $script $files`
+    proc = run(pipeline(cmd; stdout=io, stderr=io); wait=false)
+    return (; label, files, proc, path, io, start=time())
+end
+
+# Waits for `jobs`, reporting each as it finishes: its files, its wall
+# time and its output. A process passes if it exits successfully, which a
+# failing or erroring test prevents.
+function collect_test_processes(jobs)
+    finished = Channel{Any}(length(jobs))
+    for j in jobs
+        errormonitor(@async (wait(j.proc); put!(finished, j)))
+    end
+    for _ in jobs
+        j = take!(finished)
+        close(j.io)
+        seconds = round(Int, time() - j.start)
+        println("\n── $(j.label), $seconds s: ", join(j.files, " "))
+        print(read(j.path, String))
+        flush(stdout)          # before the summary's stderr, under `Pkg.test`
+        rm(j.path; force=true)
+        @test success(j.proc)
+    end
+    return nothing
+end
+
+"""
+    run_suite(plan, script)
+
+Run the suite as `plan` lays it out, each process as `script <files…>`,
+where `script` is the suite's `runtests.jl`, and record in the current
+testset whether each passed. The calling process only starts the others
+and waits: it has loaded neither the package nor the helpers, so it does
+not count against the budget.
+"""
+function run_suite(plan, script::AbstractString)
+    (; groups, spawning, beside, threads) = plan
+    running = Any[]
+    atexit() do
+        for j in running
+            process_running(j.proc) && kill(j.proc)
+        end
+    end
+    start(label, files) =
+        (push!(running, start_test_process(script, label, files, threads));
+         last(running))
+    jobs = [start("Group $i of $(length(groups))", files)
+            for (i, files) in enumerate(groups)]
+    label = "The files with subprocesses"
+    beside && push!(jobs, start(label, spawning))
+    collect_test_processes(jobs)
+    !beside && !isempty(spawning) && collect_test_processes([start(label, spawning)])
     return nothing
 end
 

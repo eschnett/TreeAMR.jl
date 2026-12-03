@@ -7735,6 +7735,23 @@ sizing the tiers on the laptop, whose load average passed 200 from
 another session's work while the measurement ran, which is what the
 lock and the budget are for and why the numbers are Symmetry's.
 
+TreeWave was the first other repository to change over
+(eschnett/TreeWave.jl#18, merged 2026-12-03), on the shared module
+unchanged. It had to copy what the module did not have: the layout of a
+suite over processes, which was TreeAMR's `test/test_groups.jl` cut
+down; `ci/gate.sh`, which differed in the study's name only; and a
+marker of its own, `@tier_each`, for a tier per iteration of a `for`
+testset, since `@tier` leaves a whole testset out and the quick tier
+wants `D = 1` of a claim. All three moved into TreeAMR before the
+module's names were frozen by a release (Erik, 2026-12-03):
+`suite_plan`, `run_suite` and the functions over a list of `testfile`s
+into `TreeTests`, taking the list and the cores of the spawning files
+as arguments where TreeAMR's had read globals; `@tier_each` beside
+`@tier`; and `ci/gate.sh` naming its study after the package of the
+repository it is called in, so that another repository's script is a
+two-line wrapper. TreeWave's copies shadow the module's names until it
+drops them.
+
 **Cluster jobs** (2026-11-16, Erik's request). The hand-written
 `bench/symmetry_*.sh` jobs became SimLaunch specs in `jobs/`, following
 SimLaunch's `CONVERTING.md`. Each script had set up its own environment

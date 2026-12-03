@@ -566,7 +566,8 @@ the one that says why.
   file calls goes in `test/helpers/`, and a new test file goes in
   `TEST_FILES` in `test/test_groups.jl` (`CODE.md`, "Tests"), in the
   quick tier until the quick run is measured over its budget; a testset
-  that belongs to a later tier is marked `@tier :gate`.
+  that belongs to a later tier is marked `@tier :gate`, and a `for`
+  testset whose later iterations do with `@tier_each`.
 - Keep `thread_workload.jl` and `mpi_workload.jl` self-contained, and
   everything they print deterministic (`CODE.md`, "Tests").
 - Documenter is strict: every docstring in the module must appear in a
