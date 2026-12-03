@@ -247,6 +247,20 @@ The fill across a glued face is M17 step 3 (2026-11-02). The axis map went back 
 - *The layout check is new* (`check_glue_layout`). A turned read takes the target's own stored size and offsets, so a dimension and the one it is glued onto must hold their points alike, as a seam's `symmetric_layout` asks; without the check the turned read would have used the wrong ghost widths. Its second half refuses a reversed vertex-like axis except the normal of a low face glued to a low face, because half-open ownership does not survive the reversal; the `NaN`-prefill test shows the read it prevents, of a ghost of the block across, unfilled, through a reversed tangent. Lifting it for tangents would be M14's `seam_shift` generalised to a glue; neither mesh of the milestone needs it (the annulus is glued by the identity, the sphere's sets are element sets), so it was left for Erik to decide. He decided (2026-11-03) to keep refusing it, and to lift it with the patch-corner refusal for cell- and vertex-centered sets, the first milestone whose meshes need it ([CODE.md](CODE.md#centerings)).
 - *Every glued prolongation keeps its level alone* in `stage_groups`, turned or not, which the plan had asked for turned groups only: conservative, and only edges and corners can be coarse-fine across a glue.
 
+The layout check was skipped for a set interpolated across its glues
+(M20), on the argument that its ghosts across a kinked glue are
+interpolated in its own layout, and `UnifySchedule` never made it. So an
+edge or a face set across a glue that exchanges two axes built, under
+`:interpolate` and as a unify schedule for a flux with `G = 0`, and
+`glue_copies` silently dropped its glued face's copies, whose images are
+no points of the set: stage A averaged nothing there, and the component
+along one logical axis was never related to the one along the other.
+TreeGRRMHD found it designing its AMR-16 (a family of sets the axis map
+permutes) on 2026-12-03, and 0.3.5 refuses it: an interpolated set is
+checked at a kinked entry for the centering alone, the ghost widths
+being free there, and in full at a turned entry, which it copies; a
+unify schedule is checked as the ghost fill is.
+
 A test helper raced, not the package: a closure the concurrent boundary hooks called assigned a name that was also a local of its enclosing function, so the hooks shared one boxed variable. A closure that a hook calls must not assign a name of its enclosing scope.
 
 The boundary plan gained a field, `patches`, `block_patches` uploaded at schedule build (M17 step 5), so that a hook handed the patch queries no tree per fill. Its type is a parameter of the plan, so it is in every `GhostSchedule`'s type, which is why the compile-timing comparison of the final head is among M17's remaining checks.
@@ -8177,5 +8191,9 @@ test code of every Tree* repository, `test/shared/TreeTests.jl` and
 `ci/gate.sh`, which the other repositories read from the TreeAMR their
 test environment has ([TESTING.md](TESTING.md#shared-test-code)); until
 it, a repository that used them took TreeAMR from `main` through
-`[sources]`. Their names are an interface from this release on. The
-repository keeps no changelog; the release commit says what changed.
+`[sources]`. Their names are an interface from this release on. 0.3.5
+(2026-12-03) refuses an edge or a face set across a glue that exchanges
+its axes when it is interpolated across its glues or unified without a
+ghost fill, as the ghost fill of a set that copies already did
+([Ghost filling](#ghost-filling)). The repository keeps no changelog;
+the release commit says what changed.

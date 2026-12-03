@@ -498,6 +498,38 @@ end
     end
 end
 
+@testset "A set staggered by axis is refused across a glue that exchanges its axes" begin
+    # Guards against averaging, or copying, a component along one logical
+    # axis with one along another: an edge or a face set across a glue that
+    # exchanges two axes holds its points on the glued face where the patch
+    # across has none, and the glue carries its component onto another set.
+    # Refused whether the set copies or is interpolated across the glue, by
+    # the ghost fill and by the unify schedule alike, which unifies a flux
+    # with no ghosts. Interpolated, only the centering must survive the map:
+    # ghosts across a kinked glue are interpolated in the set's own layout.
+    swapped, _ = laid_out((4, 3), ((1, 2), (2, 1)))
+    @test TreeAMR.haskinked(swapped)
+    for glue in (:copy, :interpolate), C in ((:cell, :vertex), (:vertex, :cell))
+        why = glue === :copy ? "hold their points alike" : "no points of the patch across"
+        fs = FieldSet(swapped, 1; G=0, centering=C, glue=glue)
+        @test_throws why UnifySchedule(fs)
+        @test_throws why GhostSchedule(FieldSet(swapped, 1; G=2, centering=C, glue=glue),
+                                       Operators(prolongation=2, restriction=2, glue=4))
+    end
+    # Centered alike, it builds, interpolated with ghost widths that differ.
+    @test UnifySchedule(FieldSet(swapped, 1; G=0, centering=vertexcentered(2))) isa
+          UnifySchedule
+    @test UnifySchedule(FieldSet(swapped, 1; G=(1, 2), centering=vertexcentered(2),
+                                 glue=:interpolate)) isa UnifySchedule
+    # Across a glue that keeps the axes, an edge set unifies, interpolated or
+    # not: the component stays along its axis.
+    ring = patch_ring(4, (2, 1))
+    for glue in (:copy, :interpolate)
+        @test UnifySchedule(FieldSet(ring, 1; G=0, centering=(:cell, :vertex),
+                                     glue=glue)) isa UnifySchedule
+    end
+end
+
 @testset "Groups across different glued faces are told apart, in one order" begin
     # Two ranks lay a message out by sorting its transfers' keys, so a key
     # must carry the glued face its source lies across — the axis map the

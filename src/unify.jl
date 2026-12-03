@@ -52,7 +52,10 @@ layout.
 A cell-centered set has no shared point and is refused, and so is an
 element set (P > 0), whose conservative scheme needs mortar fluxes; a
 forest with what a later step of M22 rebuilds is refused as
-`GhostSchedule` refuses it. Building it is collective over a distributed
+`GhostSchedule` refuses it, and so is a layout a glue's axis map does
+not carry: an edge or a face set across a glue that exchanges its axes,
+interpolated or not, whose component along one logical axis the glue
+carries onto another set. Building it is collective over a distributed
 forest, and the schedule is tied to the forest's leaves and to the set's
 layout as they were: `unify!` refuses a stale or mismatched one.
 """
@@ -99,6 +102,11 @@ function UnifySchedule(fs::FieldSet{T,D}) where {T,D}
             "the field set that holds the face quantity, whose centering is vertex-like " *
             "in the face dimension (`facecentered($D, d)`), not over the cell-centered " *
             "state."))
+        # Stage 0 copies across a glue through its axis map, as the fill
+        # does, and stage A averages a glued face's copies: the layout
+        # `GhostSchedule` refuses is refused here too.
+        check_glue_layout(forest.conn, ghosts, fs.centering, stags;
+                          interpolated=interpolates(forest, fs.glue))
         return nothing, layouthash(ghosts, fs.centering, T, nameof(typeof(backend)))
     end
     # This rank's blocks, in global leaf indices, as in `GhostSchedule`.
