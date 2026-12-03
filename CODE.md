@@ -8373,7 +8373,12 @@ checks, on macOS, and once more on Linux for coverage. A macOS cell that
 was never assigned a runner ends cancelled with no steps; it is rerun
 and is not a failure. Changes to Markdown and `docs/` run no CI at all,
 and tags are not tested, since TagBot tags a commit that has passed on
-`main`. The measurements behind this are in
+`main`. Every job builds its precompiled code for one fixed CPU,
+`x86-64-v3` on Linux and `apple-m1` on macOS, and keys its cache by it,
+because GitHub's runners of one label have different CPUs and a cache
+built for one was rebuilt on another, 89 to 131 s of the quick job's
+ten minutes; the tests themselves still compile for the runner's own
+CPU. The measurements behind this are in
 [HISTORY.md](HISTORY.md#development-environment-and-ci).
 
 `julia-actions/julia-runtest` defaults `coverage` to `true`; CI.yml
