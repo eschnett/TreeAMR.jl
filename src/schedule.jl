@@ -3145,9 +3145,15 @@ end
 # `corner_composes`): not refused. A set interpolated across its glues
 # copies across turned entries, so it is checked at a corner of two of
 # them, and not at one with a kinked face.
-check_patch_corners(::OneBrick, N::Int, G, c, order::Int) = nothing
+#
+# A unify schedule reads and writes no ghost, so it asks about the corner
+# line alone (`regions = false`): its stage 0 copies across one glue at a
+# time as the fill's does, and would leave the copies of a corner line's
+# point on three patches more than one number.
+check_patch_corners(::OneBrick, N::Int, G, c, order::Int; regions::Bool=true) = nothing
 function check_patch_corners(conn::Patches{D}, N::Int, G::NTuple{D,Int},
-                             c::NTuple{D,Int}, order::Int) where {D}
+                             c::NTuple{D,Int}, order::Int;
+                             regions::Bool=true) where {D}
     conn.corners || return nothing
     for p in eachindex(conn.roots), d in 1:D, e in (d + 1):D, sd in 1:2, se in 1:2
         ed, ee = conn.glue[glue_slot(p, d, sd, D)], conn.glue[glue_slot(p, e, se, D)]
@@ -3164,6 +3170,7 @@ function check_patch_corners(conn::Patches{D}, N::Int, G::NTuple{D,Int},
             "Interpolate the set across its glues (`glue = :interpolate`), which " *
             "averages every copy of such a point, or hold one of the two dimensions " *
             "cell-centered."))
+        regions || continue
         isempty(target_range(N, G[d], c[d], sd == 2 ? 1 : -1, 0, false)) && continue
         isempty(target_range(N, G[e], c[e], se == 2 ? 1 : -1, 0, false)) && continue
         throw(ArgumentError(

@@ -259,7 +259,12 @@ TreeGRRMHD found it designing its AMR-16 (a family of sets the axis map
 permutes) on 2026-12-03, and 0.3.5 refuses it: an interpolated set is
 checked at a kinked entry for the centering alone, the ghost widths
 being free there, and in full at a turned entry, which it copies; a
-unify schedule is checked as the ghost fill is.
+unify schedule is checked as the ghost fill is. `UnifySchedule` had also
+skipped `check_patch_corners`, so a set that copies across a cubed
+sphere's glues and is vertex-like along both glued dimensions built one,
+and stage 0 left its corner lines' copies on three patches unjoined;
+0.3.5 refuses that too, for the corner line alone, since a unify
+schedule has no ghost region.
 
 A test helper raced, not the package: a closure the concurrent boundary hooks called assigned a name that was also a local of its enclosing function, so the hooks shared one boxed variable. A closure that a hook calls must not assign a name of its enclosing scope.
 
@@ -8194,6 +8199,7 @@ it, a repository that used them took TreeAMR from `main` through
 `[sources]`. Their names are an interface from this release on. 0.3.5
 (2026-12-03) refuses an edge or a face set across a glue that exchanges
 its axes when it is interpolated across its glues or unified without a
-ghost fill, as the ghost fill of a set that copies already did
-([Ghost filling](#ghost-filling)). The repository keeps no changelog;
+ghost fill, as the ghost fill of a set that copies already did, and a
+unify schedule for a set that copies onto a patch corner's line, as the
+ghost fill already did ([Ghost filling](#ghost-filling)). The repository keeps no changelog;
 the release commit says what changed.

@@ -2748,7 +2748,10 @@ is the plain copy it always is. What is new:
   the map permutes is **(proposed)** downstream (TreeGRRMHD's AMR-16).
   `UnifySchedule` makes the same check, since its stage 0 copies across
   a glue and its stage A averages, and a flux with no ghosts builds no
-  `GhostSchedule`.
+  `GhostSchedule`. It refuses a patch corner's line as well, for a set
+  that copies and is vertex-like along both glued dimensions there: it
+  has no ghost region to refuse, but its stage 0 reaches the corner
+  line's copies one glue at a time, as the fill's does.
 - *Phase 1 stays race free*, by the seam's argument: a copy or a
   restriction across a glue reads the real source's owned points nearest
   the face, and the layout refusals above are what keep that true along

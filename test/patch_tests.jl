@@ -530,6 +530,31 @@ end
     end
 end
 
+@testset "A unify schedule refuses a patch corner's line that copies do not join" begin
+    # Guards against a corner line whose copies stay several numbers: on a
+    # cubed sphere three patches hold every point of a patch corner's line,
+    # and stage 0 copies across one glue at a time, which does not reach the
+    # patch across the corner. A unify schedule has no ghosts, so a set
+    # vertex-like along both glued dimensions is refused for its points on
+    # the line alone, as the ghost fill refuses it, and nothing else is: a
+    # set cell-like along one of them has no point there, a set interpolated
+    # across its glues averages the line's copies in stage A, and where four
+    # patches of a cut brick meet the corner composes and the copies join.
+    sphere = cubed_sphere()
+    for C in (vertexcentered(3), edgecentered(3, 3))
+        @test_throws "a patch corner" UnifySchedule(FieldSet(sphere, 1; G=0,
+                                                             centering=C))
+        @test UnifySchedule(FieldSet(sphere, 1; G=0, centering=C, glue=:interpolate)) isa
+              UnifySchedule
+    end
+    @test UnifySchedule(FieldSet(sphere, 1; G=0, centering=facecentered(3, 3))) isa
+          UnifySchedule
+    cut, _ = brick_cut((4, 4), ((2,), (2,)))
+    @test cut.conn.corners
+    @test UnifySchedule(FieldSet(cut, 1; G=0, centering=vertexcentered(2))) isa
+          UnifySchedule
+end
+
 @testset "Groups across different glued faces are told apart, in one order" begin
     # Two ranks lay a message out by sorting its transfers' keys, so a key
     # must carry the glued face its source lies across — the axis map the

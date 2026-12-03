@@ -55,7 +55,10 @@ forest with what a later step of M22 rebuilds is refused as
 `GhostSchedule` refuses it, and so is a layout a glue's axis map does
 not carry: an edge or a face set across a glue that exchanges its axes,
 interpolated or not, whose component along one logical axis the glue
-carries onto another set. Building it is collective over a distributed
+carries onto another set; and a set that copies across its glues and is
+vertex-like along both glued dimensions at a patch corner, as on a cubed
+sphere, whose points on the corner line are shared by three or more
+patches that stage 0 does not join. Building it is collective over a distributed
 forest, and the schedule is tied to the forest's leaves and to the set's
 layout as they were: `unify!` refuses a stale or mismatched one.
 """
@@ -104,9 +107,15 @@ function UnifySchedule(fs::FieldSet{T,D}) where {T,D}
             "state."))
         # Stage 0 copies across a glue through its axis map, as the fill
         # does, and stage A averages a glued face's copies: the layout
-        # `GhostSchedule` refuses is refused here too.
+        # `GhostSchedule` refuses is refused here too, and so is a patch
+        # corner's line, whose copies stage 0 reaches one glue at a time.
+        # There is no ghost region to refuse, and a set interpolated across
+        # its glues averages the line's copies in stage A.
+        interpolated = interpolates(forest, fs.glue)
         check_glue_layout(forest.conn, ghosts, fs.centering, stags;
-                          interpolated=interpolates(forest, fs.glue))
+                          interpolated=interpolated)
+        interpolated || check_patch_corners(forest.conn, N, ghosts, stags, 0;
+                                            regions=false)
         return nothing, layouthash(ghosts, fs.centering, T, nameof(typeof(backend)))
     end
     # This rank's blocks, in global leaf indices, as in `GhostSchedule`.
