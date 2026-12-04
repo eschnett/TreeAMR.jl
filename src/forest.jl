@@ -174,12 +174,12 @@ leaf-only linear octree.
   outflow. A forest has one seam at most. See "Half turn" in `CODE.md`.
 - A forest may instead be several bricks — **patches** — glued at their
   faces (M17; the second form below), each with its own `roots` and its
-  own logical `extents`. `glue` lists, for each glued face, the face
+  own `extents` in chart coordinates. `glue` lists, for each glued face, the face
   across it and the signed axis permutation `map` that carries this
   patch's axes onto that patch's: `map[e] = ±a` sends axis `e` here to
   axis `a` there, reversed for a minus. Both directions of every gluing
-  are listed, mutually inverse. The coordinates stay logical, patch by
-  patch — the map from a patch's box to physical space is the
+  are listed, mutually inverse. The coordinates are chart coordinates, patch
+  by patch — the map from a patch's box to physical space is the
   application's — so patch extents may overlap or coincide, and
   [`patch`](@ref) and [`block_patches`](@ref) say which patch a block is
   in. Every patch has one cell size, and a glued face is neither
@@ -229,7 +229,7 @@ may also give its own faces kinds (M21), as the fields
 `mirror = ((k_lo, k_hi), …)` — the **mirror label** of each reflecting
 face, the axis its plane is normal to, and 0 elsewhere — and
 `outflow = ((lo, hi), …)`, one pair per dimension each. So a symmetry
-plane that is a different logical face on each patch is said where it
+plane that is a different chart face on each patch is said where it
 is; a field set's `parity` is then declared per label, entry `k` under
 the mirror normal to axis `k`. A face is set one way, not glued, and a
 label belongs to faces of one dimension of a patch. See "Symmetries on
@@ -506,7 +506,7 @@ function patch_dimension(patches)
             patch.roots isa Tuple{Integer,Vararg{Integer}} || throw(ArgumentError(
             "patch $p, $(repr(patch)), is not a named tuple `(roots = (…), extents = " *
             "(…))` whose roots are a tuple of integers: each patch is a brick of " *
-            "roots, with its own logical extents"))
+            "roots, with its own extents in chart coordinates"))
         extra = [n for n in keys(patch) if !(n in (:roots, :extents, :mirror, :outflow))]
         isempty(extra) || throw(ArgumentError(
             "patch $p, $(repr(patch)), has the field(s) $(join(extra, ", ")), and a " *
@@ -532,7 +532,7 @@ function patch_forest(::Val{D}, ::Type{T}, patches, glue, N, periodic, reflectin
         "combined"))
     extents === nothing || throw(ArgumentError(
         "a forest of patches takes its extents patch by patch, as `(roots = (…), " *
-        "extents = (…))`, not as a keyword: each patch has its own logical box"))
+        "extents = (…))`, not as a keyword: each patch has its own chart box"))
     check_N(N)
     faces = face_kinds(ntuple(_ -> false, D),
                        something(reflecting, ntuple(_ -> (false, false), D)),
@@ -561,7 +561,7 @@ function patch_connectivity(::Val{D}, ::Type{T}, patches, glue,
         ext = haskey(patch, :extents) ? patch.extents : ntuple(d -> (zero(T), T(r[d])), D)
         ext isa NTuple{D,Tuple{Real,Real}} || throw(ArgumentError(
             "patch $p has extents $(repr(ext)), which are not $D pairs `(lo, hi)`: a " *
-            "patch's extents are its logical box, one interval per dimension"))
+            "patch's extents are its chart box, one interval per dimension"))
         push!(roots, map(Int, r))
         push!(extents, check_brick(T, r, ext, " of patch $p"))
     end
@@ -573,7 +573,7 @@ function patch_connectivity(::Val{D}, ::Type{T}, patches, glue,
         isapprox(h[p], h[1]; rtol=4096 * eps(T)) || throw(ArgumentError(
             "patch $p has roots of width $(h[p]), and patch 1 roots of width $(h[1]): " *
             "the patches differ in cell size, and every patch of a forest has the one " *
-            "cell size of each level, in logical units — `root_spacing` is the " *
+            "cell size of each level, in chart units — `root_spacing` is the " *
             "forest's — so that a glued face meets the face across it cell for cell. " *
             "Give the patches extents in proportion to their roots"))
     end
@@ -744,7 +744,7 @@ end
 # the forest-wide `faces` on every unglued face, with label `d`, and each
 # patch's own `mirror` and `outflow`, checked. A face is set one way only,
 # a glued face is not a wall, and within a patch a label belongs to the
-# faces of one dimension, since two logical axes of one patch are not
+# faces of one dimension, since two chart axes of one patch are not
 # normal to one plane.
 function patch_faces(::Val{D}, patches, faces::NTuple{D,NTuple{2,FaceKind}},
                      table::Vector{GlueEntry{D}}) where {D}
@@ -791,7 +791,7 @@ function patch_faces(::Val{D}, patches, faces::NTuple{D,NTuple{2,FaceKind}},
             k != 0 && k == labels[glue_slot(p, e, t, D)] && throw(ArgumentError(
                 "patch $p has mirror label $k on a face of dimension $d and on one of " *
                 "dimension $e: a label names the axis a mirror plane is normal to, and " *
-                "two logical axes of one patch are not normal to one plane"))
+                "two chart axes of one patch are not normal to one plane"))
         end
     end
     return kinds, labels
@@ -916,7 +916,7 @@ nroots(forest::Forest{D}) where {D} =
 The patch (M17) that leaf `k`, or flat root index `root`, lies in: 1 on a
 forest of one brick, and otherwise the index into the list of patches the
 forest was built from. Patch extents may overlap or coincide, since the
-coordinates are logical patch by patch, so it is the patch number, not a
+coordinates are chart coordinates, patch by patch, so it is the patch number, not a
 position, that says which of the application's maps a block is under; see
 [`block_patches`](@ref) for every block at once.
 """
@@ -1628,7 +1628,7 @@ crossing_patch(conn::Patches, c::Crossing) =
 # turn, or a patch face whose kind is its own rather than the forest-wide
 # keywords'. Point interpolation folds through the per-patch table there;
 # a forest whose only mirrors are the forest-wide keywords keeps the
-# brick's logical fold.
+# brick's fold in chart coordinates.
 function symmetric_patches(forest::Forest{D}) where {D}
     forest.conn isa Patches || return false
     conn = forest.conn::Patches{D}

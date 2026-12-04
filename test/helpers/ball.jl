@@ -82,7 +82,7 @@ ball_forest(b::TestBall; N=8, kw...) =
     Forest([(roots=ball_roots(b, p),) for p in 1:ball_patches(b)]; N=N,
            glue=ball_glue(b), kw...)
 
-# Shell `(k, s)`'s face point `f = Lc c` over logical `ξ`, continued past
+# Shell `(k, s)`'s face point `f = Lc c` over chart position `ξ`, continued past
 # the face's edges.
 ball_face_point(b::TestBall, ξ, k, s) =
     ntuple(j -> j == k ? s * b.Lc : b.Lc * (2ξ[j] / b.n - 1), 3)

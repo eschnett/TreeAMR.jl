@@ -97,7 +97,7 @@ M17, released in 0.2.8, glues several bricks of roots, *patches*, at
 their faces, for an annulus or a cubed sphere on uniform meshes (see
 [Forests of patches](@ref)). M19, released in 0.2.9, interpolates
 element sets through the element's own polynomial and forests of
-patches at logical points or, through the application's atlas, physical
+patches at chart points or, through the application's atlas, physical
 ones ([`locate`](@ref), [`ElementPolynomial`](@ref)). M20, released in
 0.2.12, fills a finite-difference set's ghosts across a glue by
 interpolation through the atlas, for the kinked maps of a cubed sphere
@@ -111,7 +111,10 @@ and released in 0.3.1, gives a forest of patches the symmetries a brick
 has — mirror planes as faces of each patch they cut, and quarter and
 half turns as glue entries — so that a ball of patches can be computed
 in a half, a quarter or an eighth of it (see [Forests of
-patches](@ref)). Next is visualization export (M9b).
+patches](@ref)). M24, implemented and not yet released, lets a field set
+name its variables as tensor components instead of declaring their
+parities and turns by hand (see [Variables as tensor components](@ref)).
+Next is visualization export (M9b).
 
 This page is a guide to the package. The docstrings are in the API
 reference, one page per layer — [Tree and geometry](api/tree.md),
@@ -500,15 +503,50 @@ julia> hs.work[1, 2, :, 1]            # ρ = xy and v = x, turned from (0.125, 0
 See "Half turn" under "Domain and boundaries" and *Half turns* under
 "Rotating seams" in the design document.
 
+## Variables as tensor components
+
+A `parity`, a `rotation` and a `halfturn` say, variable by variable,
+what a mirror and a turn do. For a component of a Cartesian tensor that
+is geometry, so a field set may instead name each variable as a
+component of a [`TensorField`](@ref), and TreeAMR derives all three,
+on a brick and on a forest of patches alike (M24). The keywords are
+derived exactly as one would write them, and given beside the
+components they must agree; a set declared either way fills bit for bit
+alike, so adopting `components` is optional and changes nothing else:
+
+```jldoctest rotating
+julia> ρ, v = TensorField(:ρ, 0), TensorField(:v, 1);
+
+julia> ts = FieldSet(quadrant, 3; G = 1, components = [ρ[], v[1], v[2]]);
+
+julia> ts.rotation        # as written by hand above: v_x′ = −v_y, v_y′ = v_x
+3-element Vector{Int64}:
+  1
+ -3
+  2
+```
+
+Indices run over `0 … 3`, `0` being time: TreeGeneralizedHarmonic's
+`h_ab` is `TensorField(:h, 2; symmetric = (1, 2))`, its components
+`h[0, 0]`, `h[0, 1]`, …, `h[3, 3]`. A symmetric group's indices may come
+in any order; an antisymmetric group's must increase. An axial vector is
+declared as the antisymmetric tensor it is dual to, `B_{jk} = ε_{jki}
+B^i`, so that a variable holding `B^x` is `B[2, 3]` and one holding
+`B^y` is minus `B[1, 3]`: the stored numbers do not change. A set must
+hold every component a turn of its forest carries its variables onto,
+and is refused, naming the component, where it does not; the two sets of
+a [`RotationPair`](@ref) hold each other's images, variable for
+variable. See "Variables and their symmetries" in the design document.
+
 ## Forests of patches
 
 A forest may also be several bricks of roots, **patches**, glued at
 their faces (M17), for a domain that no one brick covers: an annulus, a
-cubed sphere. Each patch has its own `roots` and its own logical
-`extents`, and `glue` lists, for each glued face `(patch, dim, side)`,
-the face across it and the signed axis permutation `map` that carries
+cubed sphere. Each patch has its own `roots` and its own `extents` in
+chart coordinates, and `glue` lists, for each glued face `(patch, dim,
+side)`, the face across it and the signed axis permutation `map` that carries
 this patch's axes onto that patch's, both directions of every gluing.
-The coordinates stay logical, patch by patch: the map from a patch's box
+The coordinates are chart coordinates, patch by patch: the map from a patch's box
 to space is the application's, and the boxes may coincide, so a
 callback is told the patch of its point by wrapping it in
 [`WithPatch`](@ref). Four patches with one box, glued around a ring by
@@ -554,7 +592,7 @@ set that copies across a glue, unless both orders of crossing the two
 faces agree, as at a turn's axis. A set interpolated across a glue
 (`glue = :interpolate`) has a source there like any other ghost, and
 element sets are filled on faces only and never reach one, so a cubed
-sphere runs both. A logical position names a point in each patch, so
+sphere runs both. A chart position names a point in each patch, so
 point location on a forest of patches takes a [`PatchPoint`](@ref), or a
 physical point through the application's atlas (see [Interpolating to
 points](@ref)). See "A multi-patch forest" under "Domain and boundaries"
@@ -566,7 +604,7 @@ ball of patches is computed in a half, a quarter or an eighth of it. A
 faces kinds, `mirror = ((k_lo, k_hi), …)`, the mirror label of each
 reflecting face — the axis its plane is normal to — and 0 elsewhere,
 and `outflow = ((lo, hi), …)`. A field set's `parity` is then declared
-per label, so a plane that is a different logical face on each patch
+per label, so a plane that is a different chart face on each patch
 reflects each variable as the plane's own axis says. A **turn** about an
 axis is a glue entry with `turn = r`, the quarter turns that carry a
 point beyond the face to its image, and the forest names the turn's
@@ -813,7 +851,7 @@ julia> r.inside
 ```
 
 On a forest of patches a position names a point in every patch whose box
-holds it, so a point is a [`PatchPoint`](@ref)`(ξ, p)`, a logical
+holds it, so a point is a [`PatchPoint`](@ref)`(ξ, p)`, a chart
 position in patch `p`. `Lagrange` reads ghosts, so it takes a set built
 with `glue = :interpolate`, whose ghosts across a glue are interpolated
 onto each patch's grid, and refuses one that copies them across a glue

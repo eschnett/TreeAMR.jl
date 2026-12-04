@@ -147,7 +147,7 @@ end
 
 The physical position of the lower corner of block `k`'s interior (the
 outer corner of its first interior cell, not that cell's center). On a
-forest of patches (M17) it is in the logical coordinates of `k`'s patch.
+forest of patches (M17) it is in the chart coordinates of `k`'s patch.
 
 It is a node's position, formed by [`nodeposition`](@ref
 TreeAMR.nodeposition) as `lo + B·h` from the patch's anchor `lo` (zero

@@ -3,7 +3,7 @@
 
 using TreeAMR: GluePlan, chart_aligned
 
-# A polynomial of degree five in each logical coordinate, different in
+# A polynomial of degree five in each chart coordinate, different in
 # each patch, which a six-point stencil reproduces exactly. Its terms that
 # differ between the patches vanish on the glued faces `ξ₁ ∈ {0, 1}`, and
 # every term in `ξ₂` at the wrap's `ξ₂ ∈ {0, 1}`, so that the copies of a
@@ -16,7 +16,7 @@ glue_poly(ξ, p) = 0.5 + p * ξ[1]^4 * (1 - ξ[1]) +
 @testset "Interpolated ghosts across a kinked glue reproduce a patch's polynomial exactly" begin
     # Guards the stencil: the window, its clamping into the patch across,
     # the weights and the source block's index arithmetic. Data that is a
-    # polynomial of degree glue - 1 in each patch's logical coordinates is
+    # polynomial of degree glue - 1 in each patch's chart coordinates is
     # interpolated exactly wherever the ghost lands, kink or not.
     for n in (1, 2)
         forest = kinked_forest(n)
@@ -387,7 +387,7 @@ kinked_pair(n) = Forest([(roots=(n, n), extents=((0.0, 1.0), (0.0, 1.0))) for _ 
                         N=8, glue=patch_glue_both((1, 1, 2), (2, 1, 1), (1, 2)))
 
 # The torus's smooth function as each patch's map places it, and its
-# first and second derivatives along logical dimension `d`, by central
+# first and second derivatives along chart dimension `d`, by central
 # differences of that function in 256-bit arithmetic.
 kinked_data(ξ, p) = kinked_wave(KINKED, TreeAMR.chart_map(KINKED, ξ, p))
 function kinked_derivatives(ξ, p, d)
@@ -444,7 +444,7 @@ end
     @test all(<(-0.9), rate(copied, 2))
 end
 
-# A polynomial of degree `k - 1` in each logical coordinate, different in
+# A polynomial of degree `k - 1` in each chart coordinate, different in
 # each patch, which a `k`-point stencil reproduces exactly; its terms that
 # differ between the patches vanish on the glued faces, and its terms in
 # `ξ₂` at the wrap, as `glue_poly`'s do.

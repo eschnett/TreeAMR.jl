@@ -5,7 +5,7 @@
 # "Finite differences across a glue" in CODE.md; the balls are in
 # `helpers/ball.jl`, the fill and the ghost list in `helpers/glue.jl`.
 
-# A polynomial of degree five in each logical coordinate, different in
+# A polynomial of degree five in each chart coordinate, different in
 # each patch, which a six-point stencil reproduces exactly; its part that
 # differs between the patches vanishes on every face of the patch's box,
 # so that the copies of a glued point agree bit for bit and stage A's mean
@@ -33,7 +33,7 @@ end
     # shells over its low faces by a reversed normal, and the outermost
     # shells' stencils reach the outer sphere's plane, which the hook
     # fills. Data that is a polynomial of degree glue - 1 in each patch's
-    # logical coordinates is interpolated exactly wherever a ghost lands.
+    # chart coordinates is interpolated exactly wherever a ghost lands.
     for (ball, atlas) in ((seven_ball(2, 1), seven_ball(2, 1)),
                           (seven_ball(2, 2), seven_ball(2, 2)),
                           (thirteen_ball(2, 1, 1), AlignedBall(thirteen_ball(2, 1, 1))),

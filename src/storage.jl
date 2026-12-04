@@ -327,6 +327,20 @@ a different parity in a reflecting dimension. Over a forest without a
 half turn it may be omitted, and if given is checked for its shape and
 otherwise ignored.
 
+`components` names each variable as a component of a [`TensorField`](@ref)
+instead (M24): one entry per variable, `components = [ρ[], S[1], S[2],
+S[3]]`. What a mirror, a quarter turn and a half turn do to a component
+of a Cartesian tensor is geometry, so `parity`, `rotation` and `halfturn`
+are then derived — `parity` under the mirror of every axis, `rotation`
+and `halfturn` where the forest has the turn — and stored as a keyword
+declaration would store them. Given beside them, the keywords must say
+the same, and are kept. Refused, with the reason: a component given
+twice, and a set whose variables a turn carries onto a component it does
+not hold; under a quarter turn a set whose layout does not turn into
+itself maps variable `v` onto variable `v` of its partner, which
+[`RotationPair`](@ref) checks. See "Variables and their symmetries" in
+`CODE.md`.
+
 A field set is tied to the forest's *current* leaf array. Block indices
 are deliberately not stable across regridding (M4), which compacts the
 block slots and rebuilds the storage.
@@ -344,6 +358,9 @@ block slots and rebuilds the storage.
              rotation = (1, -3, 2, 4))
     FieldSet(half, 4; G = 2,            # the same, on a half-turn forest
              halfturn = (1, -2, -3, 4))
+    ρ, v = TensorField(:ρ, 0), TensorField(:v, 1)
+    FieldSet(octant, 4; G = 2,          # the same, on any of them
+             components = [ρ[], v[1], v[2], v[3]])
     FieldSet(forest, 2; G = 1,          # elements of order 3, N = 8k
              centering = elementcentered(D), P = 3)
 
@@ -384,6 +401,10 @@ mutable struct FieldSet{T,D,R,A<:AbstractArray{T}}
     # The signed variable map of a half-turn seam (M14), as checked by
     # `halfturns_of`; `nothing` when none was given.
     const halfturn::Union{Nothing,Vector{Int}}
+    # The tensor components the variables are declared as (M24), from which
+    # `parity`, `rotation` and `halfturn` were derived; `nothing` for a set
+    # declared by those alone.
+    const components::Union{Nothing,Vector{TensorComponent}}
     # The per-variable factor each mirrored or rotated transfer
     # multiplies by, `factors[v, col]`, on the storage's backend: the
     # `3^D` mirror states of a transfer group (see `parityfactors`), and
@@ -426,7 +447,7 @@ function FieldSet{T}(forest::Forest{D,R}, nvars::Integer;
                      G::Union{Integer,Tuple{Vararg{Integer}},Nothing}=nothing,
                      centering=cellcentered(D), P=nothing,
                      parity=nothing, rotation=nothing, halfturn=nothing,
-                     glue::Symbol=:copy,
+                     components=nothing, glue::Symbol=:copy,
                      backend::Backend=CPU()) where {T,D,R}
     nvars > 0 || throw(ArgumentError("nvars must be positive, got $nvars"))
     check_glue(glue)
@@ -441,6 +462,14 @@ function FieldSet{T}(forest::Forest{D,R}, nvars::Integer;
     stored = storedsize(forest.N, ghosts, staggers(centers))
     order = element_order(P, centers, forest.N, ghosts, forest)
     check_glue_order(glue, order)
+    # Components (M24) derive the keyword declarations, which the rest
+    # validates and builds the tables from as though they had been given.
+    cs = components_of(components, Int(nvars))
+    if cs !== nothing
+        parity, rotation, halfturn = declarations_from(cs, forest, Int(nvars), ghosts,
+                                                       staggers(centers), parity,
+                                                       rotation, halfturn)
+    end
     parities = parities_of(parity, forest, Int(nvars))
     rotations = rotations_of(rotation, forest, Int(nvars), ghosts, staggers(centers),
                              parities)
@@ -485,13 +514,41 @@ function FieldSet{T}(forest::Forest{D,R}, nvars::Integer;
     # in `zerofill!` below.
     zerofill!(work, backend)
     return FieldSet{T,D,R,typeof(work)}(forest, Int(nvars), ghosts, centers, order,
-                                        glue, parities, rotations, halfturns, factors,
-                                        rotvars, work, nothing, nothing)
+                                        glue, parities, rotations, halfturns, cs,
+                                        factors, rotvars, work, nothing, nothing)
 end
 FieldSet(forest::Forest{D,R}, nvars::Integer; kwargs...) where {D,R} =
     FieldSet{R}(forest, nvars; kwargs...)
 
 staggers(fs::FieldSet) = staggers(fs.centering)
+
+# What the maps of the forest do to the set's variables, as one number the
+# ranks compare when they build a schedule, regrid or interpolate (M24): a
+# set declared differently on two ranks would exchange messages that match
+# and fill its ghosts with different signs, without an error. The keyword
+# declarations, given or derived from components, are host values, and
+# print alike in every process.
+actionhash(fs::FieldSet) = layouthash(fs.parity, fs.rotation, fs.halfturn)
+
+# The keyword declarations of a set declared by `components` (M24): those
+# given are checked against the components and kept, the others derived.
+function declarations_from(cs::Vector{TensorComponent}, forest::Forest{D}, nvars::Int,
+                           G::NTuple{D,Int}, c::NTuple{D,Int}, parity, rotation,
+                           halfturn) where {D}
+    symmetric = rotating_dims(forest) === nothing || symmetric_layout(forest, G, c)
+    dp, dr, dh = derived_declarations(cs, forest, symmetric)
+    parity === nothing ||
+        check_agreement(parities_of(parity, forest, nvars), dp, "parity", cs,
+                        "the mirrors of the axes")
+    rotation === nothing ||
+        check_agreement(signed_map(rotation, nvars, "rotation", "a quarter turn"), dr,
+                        "rotation", cs, "the quarter turn")
+    halfturn === nothing ||
+        check_agreement(signed_map(halfturn, nvars, "halfturn", "a half turn"), dh,
+                        "halfturn", cs, "the half turn")
+    return something(parity, dp), something(rotation, Some(dr)),
+           something(halfturn, Some(dh))
+end
 
 check_glue(glue::Symbol) =
     glue === :copy || glue === :interpolate || throw(ArgumentError(
@@ -554,11 +611,11 @@ end
 
 # The per-variable factor table of the mirrored transfers: column `col`
 # is the mirror state `s` of a transfer group, `col = 1 + Σ_d s_d 3^(d-1)`
-# with `s_d` = 0 (not mirrored along `d`), 1 (mirrored rows) or 2 (the
-# derived upper wall row of a vertex-like dimension), and the entry is
-# the product over `d` of `1`, the sign `σ` of the variable's parity, or
-# `(1 + σ)/2` respectively — see "Ghost filling" in CODE.md. Every entry
-# is -1, 0 or 1, so the multiplication in the kernel is exact.
+# with `s_d` = 0 (not mirrored along `d`), 1 (mirrored rows) or 2 (stage
+# P's projection of a wall plane onto its mirror image, M22), and the
+# entry is the product over `d` of `1`, the sign `σ` of the variable's
+# parity, or `(1 + σ)/2` respectively — see "Ghost filling" in CODE.md.
+# Every entry is -1, 0 or 1, so the multiplication in the kernel is exact.
 function parityfactors(::Type{T}, parities::Vector{NTuple{D,Parity}},
                        ::Val{D}) where {T,D}
     nstates = 3^D
@@ -869,6 +926,21 @@ function RotationPair(a::FieldSet{T,D}, b::FieldSet{S,E}) where {T,D,S,E}
         "the two sets of a RotationPair must live on one backend, since a transfer " *
         "reads one and writes the other: got $(nameof(typeof(backend))) and " *
         "$(nameof(typeof(get_backend(b.work))))"))
+    # Declared by components (M24), each set holds the other's images,
+    # variable for variable, which its derived rotation assumes.
+    if a.components !== nothing && b.components !== nothing
+        Q = quarter_turn(d1, d2)
+        for (x, y, which) in ((a, b, "first"), (b, a, "second"))
+            for v in 1:x.nvars
+                c′ = act(Q, x.components[v])[1]
+                c′ == y.components[v] || throw(ArgumentError(
+                    "variable $v of the $which set, $(x.components[v]), is carried by " *
+                    "the quarter turn onto $c′, so variable $v of the other set must " *
+                    "be $c′, and it is $(y.components[v]): the two sets of a pair " *
+                    "hold each other's images, variable for variable"))
+            end
+        end
+    end
     qa, qb = a.rotation, b.rotation
     σ, s = composed_rotation((qa, qb, qa, qb), a.nvars)
     all(v -> σ[v] == v && s[v] == 1, 1:a.nvars) || throw(ArgumentError(
@@ -1249,7 +1321,7 @@ with `g(x, p, δ) -> vals`. `WithPatch` goes outside, since it adds an
 argument to whatever form it wraps. The forms without it are unchanged.
 
 The reason is that a position does not say which patch it is in. The
-coordinates of a forest of patches are logical, patch by patch, and the
+coordinates of a forest of patches are chart coordinates, patch by patch, and the
 patches' boxes may overlap or coincide — the six faces of a cubed sphere
 are all naturally `[-1, 1]² × [r₀, r₁]` — so the application, whose map
 from each patch's box to space it is, needs the patch to place a point.

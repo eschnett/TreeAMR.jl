@@ -70,6 +70,9 @@ export Parity, EvenParity, OddParity, NoParity
 # Rotating symmetry (M12)
 export RotationPair
 
+# Variables as tensor components (M24)
+export TensorField
+
 # Point interpolation
 export locate_point, locate, LocatedPoints, interpolate, interpolate!,
        PatchPoint, InterpolationBasis, Lagrange, ElementPolynomial,
@@ -94,6 +97,7 @@ include("morton.jl")
 include("forest.jl")
 include("geometry.jl")
 include("elements.jl")
+include("tensors.jl")
 include("storage.jl")
 include("operators.jl")
 include("glue.jl")

@@ -172,7 +172,7 @@ end
 
 # The index-free Laplacian of every variable over the spacing, the
 # five-point stencil of `bench_rhs_kernel!` per variable: on the ball the
-# spacing is the logical one, which prices the same reads.
+# spacing is the chart one, which prices the same reads.
 @kernel function unify_rhs_kernel!(du, @Const(work), @Const(spacings), ::Val{DD},
                                    ::Val{GG}, nvars::Int) where {DD,GG}
     I = @index(Global, NTuple)

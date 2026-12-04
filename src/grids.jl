@@ -116,7 +116,7 @@ end
     PatchGrid(grid, p)
 
 The points of `grid` — a [`UniformGrid`](@ref) or an [`AffineGrid`](@ref)
-of logical positions — as [`PatchPoint`](@ref)s of patch `p` of a forest
+of chart positions — as [`PatchPoint`](@ref)s of patch `p` of a forest
 of patches, in the grid's shape and order.
 """
 struct PatchGrid{D,T,K,G<:AbstractPointGrid{D,T,K}} <: AbstractArray{PatchPoint{D,T},K}
@@ -225,8 +225,8 @@ end
 """
     positions(pts::LocatedPoints) -> AbstractVector
 
-The position of every located point, on the points' backend: logical
-without an atlas — on a forest of patches the position in its patch,
+The position of every located point, on the points' backend: in chart
+coordinates without an atlas — on a forest of patches the position in its patch,
 `pts.patch` saying which — and physical through
 [`chart_map`](@ref TreeAMR.chart_map) with one. A point outside keeps the
 position it was given.
