@@ -3145,9 +3145,15 @@ end
 # `corner_composes`): not refused. A set interpolated across its glues
 # copies across turned entries, so it is checked at a corner of two of
 # them, and not at one with a kinked face.
-check_patch_corners(::OneBrick, N::Int, G, c, order::Int) = nothing
+#
+# A unify schedule reads and writes no ghost, so it asks about the corner
+# line alone (`regions = false`): its stage 0 copies across one glue at a
+# time as the fill's does, and would leave the copies of a corner line's
+# point on three patches more than one number.
+check_patch_corners(::OneBrick, N::Int, G, c, order::Int; regions::Bool=true) = nothing
 function check_patch_corners(conn::Patches{D}, N::Int, G::NTuple{D,Int},
-                             c::NTuple{D,Int}, order::Int) where {D}
+                             c::NTuple{D,Int}, order::Int;
+                             regions::Bool=true) where {D}
     conn.corners || return nothing
     for p in eachindex(conn.roots), d in 1:D, e in (d + 1):D, sd in 1:2, se in 1:2
         ed, ee = conn.glue[glue_slot(p, d, sd, D)], conn.glue[glue_slot(p, e, se, D)]
@@ -3164,6 +3170,7 @@ function check_patch_corners(conn::Patches{D}, N::Int, G::NTuple{D,Int},
             "Interpolate the set across its glues (`glue = :interpolate`), which " *
             "averages every copy of such a point, or hold one of the two dimensions " *
             "cell-centered."))
+        regions || continue
         isempty(target_range(N, G[d], c[d], sd == 2 ? 1 : -1, 0, false)) && continue
         isempty(target_range(N, G[e], c[e], se == 2 ? 1 : -1, 0, false)) && continue
         throw(ArgumentError(
@@ -3186,15 +3193,38 @@ sidename(s::Integer) = s == 1 ? "low" : "high"
 # `perm[a]` here, as a seam asks of a set it turns into itself
 # (`symmetric_layout`). A reversal carries a closed range onto a closed
 # range (M22), so the glue may reverse any axis and join any two faces.
-check_glue_layout(::OneBrick, G, centering, c) = nothing
+#
+# A set interpolated across its glues (`interpolated`) interpolates its
+# ghosts across a kinked entry in its own layout, so the ghost widths may
+# differ there; the centering may not. A set staggered by axis whose
+# stagger the map carries onto a dimension held otherwise has points on
+# the glued face that are no points of the patch across, so stage A finds
+# no copy to average them with (`glue_copies` drops the image), and such a
+# set — an edge or a face set — holds a component along a logical axis,
+# which the map carries onto another set, not onto itself. A turned entry
+# is copied for every set, and checked in full.
+check_glue_layout(::OneBrick, G, centering, c; interpolated::Bool=false) = nothing
 function check_glue_layout(conn::Patches{D}, G::NTuple{D,Int}, centering::NTuple{D,Symbol},
-                           c::NTuple{D,Int}) where {D}
+                           c::NTuple{D,Int}; interpolated::Bool=false) where {D}
     for p in eachindex(conn.roots), d in 1:D, s in 1:2
         entry = conn.glue[glue_slot(p, d, s, D)]
         entry.patch == 0 && continue
         face, there = (p, d, s), (entry.patch, entry.face...)
+        kinked = interpolated && entry.turn == 0
         for a in 1:D
             e = Int(entry.perm[a])
+            kinked && centering[a] != centering[e] && throw(ArgumentError(
+                "face $face is glued to face $there with axis $e of patch $p onto axis " *
+                "$a of patch $(entry.patch), and this set is $(centering[e])-centered " *
+                "along the one and $(centering[a])-centered along the other (centering " *
+                "$centering): its points on the glued face are no points of the patch " *
+                "across, so their copies there cannot be averaged, and a set staggered " *
+                "by axis, an edge or a face set, holds a component along a logical " *
+                "axis, which the glue carries onto another set rather than onto itself. " *
+                "A glue that exchanges two axes needs the set centered alike along " *
+                "them, interpolated or not: store Cartesian components in a set " *
+                "centered alike in every dimension"))
+            kinked && continue
             G[a] == G[e] && centering[a] == centering[e] || throw(ArgumentError(
                 "face $face is glued to face $there with axis $e of patch $p onto axis " *
                 "$a of patch $(entry.patch), and this layout holds the two differently " *
@@ -3235,8 +3265,12 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
         if interpolates(forest, glue)
             # Interpolated across its glue (M20): a patch corner has a
             # source like any other ghost, and the source is read in its
-            # own patch's frame, so neither refusal below applies.
-            # Behind a barrier, as everything only such a set runs.
+            # own patch's frame, so the patch corners are not refused, and
+            # the layout only where it still matters: the centering at a
+            # kinked entry, whose glued face's points need copies across,
+            # and in full at a turned one, which copies. The rest behind a
+            # barrier, as everything only such a set runs.
+            check_glue_layout(forest.conn, gs, cs, ss; interpolated=true)
             Base.inferencebarrier(check_glue_interpolation)(forest, N, gs, ss, operators,
                                                             atlas)
             Base.inferencebarrier(check_glue_levels)(forest, blockrange(forest))
