@@ -252,6 +252,25 @@ The fill across a glued face is M17 step 3 (2026-11-02). The axis map went back 
 - *The layout check is new* (`check_glue_layout`). A turned read takes the target's own stored size and offsets, so a dimension and the one it is glued onto must hold their points alike, as a seam's `symmetric_layout` asks; without the check the turned read would have used the wrong ghost widths. Its second half refuses a reversed vertex-like axis except the normal of a low face glued to a low face, because half-open ownership does not survive the reversal; the `NaN`-prefill test shows the read it prevents, of a ghost of the block across, unfilled, through a reversed tangent. Lifting it for tangents would be M14's `seam_shift` generalised to a glue; neither mesh of the milestone needs it (the annulus is glued by the identity, the sphere's sets are element sets), so it was left for Erik to decide. He decided (2026-11-03) to keep refusing it, and to lift it with the patch-corner refusal for cell- and vertex-centered sets, the first milestone whose meshes need it ([CODE.md](CODE.md#centerings)).
 - *Every glued prolongation keeps its level alone* in `stage_groups`, turned or not, which the plan had asked for turned groups only: conservative, and only edges and corners can be coarse-fine across a glue.
 
+The layout check was skipped for a set interpolated across its glues
+(M20), on the argument that its ghosts across a kinked glue are
+interpolated in its own layout, and `UnifySchedule` never made it. So an
+edge or a face set across a glue that exchanges two axes built, under
+`:interpolate` and as a unify schedule for a flux with `G = 0`, and
+`glue_copies` silently dropped its glued face's copies, whose images are
+no points of the set: stage A averaged nothing there, and the component
+along one logical axis was never related to the one along the other.
+TreeGRRMHD found it designing its AMR-16 (a family of sets the axis map
+permutes) on 2026-12-03, and 0.3.5 refuses it: an interpolated set is
+checked at a kinked entry for the centering alone, the ghost widths
+being free there, and in full at a turned entry, which it copies; a
+unify schedule is checked as the ghost fill is. `UnifySchedule` had also
+skipped `check_patch_corners`, so a set that copies across a cubed
+sphere's glues and is vertex-like along both glued dimensions built one,
+and stage 0 left its corner lines' copies on three patches unjoined;
+0.3.5 refuses that too, for the corner line alone, since a unify
+schedule has no ghost region.
+
 A test helper raced, not the package: a closure the concurrent boundary hooks called assigned a name that was also a local of its enclosing function, so the hooks shared one boxed variable. A closure that a hook calls must not assign a name of its enclosing scope.
 
 The boundary plan gained a field, `patches`, `block_patches` uploaded at schedule build (M17 step 5), so that a hook handed the patch queries no tree per fill. Its type is a parameter of the plan, so it is in every `GhostSchedule`'s type, which is why the compile-timing comparison of the final head is among M17's remaining checks.
@@ -8240,5 +8259,19 @@ outflow faces and the bounded prolongation. 0.2.2 (2026-10-16) carried
 TreeGRRMHD's AMR-7 to AMR-10 — bounded point values, conservative
 staggered sets, symmetric walls and the relative boundary hook — and
 0.2.3 (2026-10-16) raised the Julia floor to 1.13, 0.2.4 carries the
-nested-mesh ghost fill (M13), 0.2.5 the half turn (M14), 0.2.6 the folds over points (M15), and 0.2.7 the element centering (M16). 0.2.11 (2026-11-24) made the communicator verbs public (TreeGRRMHD's AMR-13), and 0.2.12 (2026-11-25) carries the ghosts interpolated across a glue with closed ownership and the appendix (M20 step 4), opt-in and so a patch release. 0.3.0 (2026-11-27) carries the closed blocks (M22), an API break for every downstream, and 0.3.1 (2026-11-30) the symmetries on patches (M21), opt-in and so a patch release. The repository keeps no changelog; the release commit says what
-changed.
+nested-mesh ghost fill (M13), 0.2.5 the half turn (M14), 0.2.6 the folds over points (M15), and 0.2.7 the element centering (M16). 0.2.11 (2026-11-24) made the communicator verbs public (TreeGRRMHD's AMR-13), and 0.2.12 (2026-11-25) carries the ghosts interpolated across a glue with closed ownership and the appendix (M20 step 4), opt-in and so a patch release. 0.3.0 (2026-11-27) carries the closed blocks (M22), an API break for every downstream, and 0.3.1 (2026-11-30) the symmetries on patches (M21), opt-in and so a patch release.
+0.3.2 (2026-12-01) carries Lagrange interpolation on a forest of patches
+for a set interpolated across its glues (M23), and 0.3.3 (2026-12-01)
+the states kept unified by construction. 0.3.4 (2026-12-03) changes
+nothing under `src/`: it is the first release that holds the shared
+test code of every Tree* repository, `test/shared/TreeTests.jl` and
+`ci/gate.sh`, which the other repositories read from the TreeAMR their
+test environment has ([TESTING.md](TESTING.md#shared-test-code)); until
+it, a repository that used them took TreeAMR from `main` through
+`[sources]`. Their names are an interface from this release on. 0.3.5
+(2026-12-03) refuses an edge or a face set across a glue that exchanges
+its axes when it is interpolated across its glues or unified without a
+ghost fill, as the ghost fill of a set that copies already did, and a
+unify schedule for a set that copies onto a patch corner's line, as the
+ghost fill already did ([Ghost filling](#ghost-filling)). The repository keeps no changelog;
+the release commit says what changed.
