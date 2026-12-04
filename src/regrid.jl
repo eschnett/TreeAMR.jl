@@ -1124,7 +1124,8 @@ function check_regrid_set!(layout, forest::Forest, fs::FieldSet, sched)
         "$(length(blockrange(forest))) on this rank"))
     backend = get_backend(fs.work)
     push!(layout, (fs.nvars, fs.G, fs.centering, fs.P, fs.glue,
-                   eltype(fs.work), nameof(typeof(backend)), sched === nothing))
+                   eltype(fs.work), nameof(typeof(backend)), sched === nothing,
+                   actionhash(fs)))
     sched === nothing && return nothing
     sched.forest === forest || throw(ArgumentError(
         "schedule was built for a different forest"))

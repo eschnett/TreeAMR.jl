@@ -262,37 +262,7 @@ end
 
 # --- Step 3: turns as glue entries -------------------------------------------
 
-# A brick's seam written as glue entries of the one patch it is: the quarter
-# turn's low face of axis 1 glued to the low face of axis 2 and back, turned
-# by 1 and 3; the half turn's low face of axis 1 glued to itself, reversed
-# along axis 2, turned by 2.
-function seam_glue(D, kind)
-    if kind === :quarter
-        σ = ntuple(e -> e == 1 ? -2 : e == 2 ? 1 : e, D)
-        τ = ntuple(e -> e == 1 ? 2 : e == 2 ? -1 : e, D)
-        return [(from=(1, 1, 1), to=(1, 2, 1), map=σ, turn=1),
-                (from=(1, 2, 1), to=(1, 1, 1), map=τ, turn=3)]
-    end
-    return [(from=(1, 1, 1), to=(1, 1, 1), map=ntuple(e -> e <= 2 ? -e : e, D), turn=2)]
-end
-
-# The brick with its seam, in 3D with a mirror at the low face of axis 3
-# beneath the turn, as an octant's, and the one patch with the same leaves.
-function seam_forests(D, kind; refine=false, N=4)
-    roots = ntuple(_ -> 2, D)
-    zlow = ntuple(d -> d == 3 ? (true, false) : (false, false), D)
-    turn = kind === :quarter ? (rotating=(1, 2),) : (halfturn=(1, 2),)
-    brick = Forest(roots; N=N, reflecting=zlow, turn...)
-    if refine
-        refine!(brick, brick.leaves[1])
-        balance!(brick)
-        refine!(brick, brick.leaves[end])
-        balance!(brick)
-    end
-    patched = Forest([(roots=roots, mirror=ntuple(d -> d == 3 ? (3, 0) : (0, 0), D))];
-                     N=N, glue=seam_glue(D, kind), leaves=brick.leaves, turn...)
-    return brick, patched
-end
+# `seam_glue` and `seam_forests` are in `test/helpers/seam.jl`.
 
 # Three variables, a scalar odd under the mirror of axis 3 and a vector in the
 # plane, with the map of each turn.

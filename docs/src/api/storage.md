@@ -21,5 +21,6 @@ AllVariables
 WithPatch
 Parity
 RotationPair
+TensorField
 KernelAbstractions.get_backend(::FieldSet)
 ```

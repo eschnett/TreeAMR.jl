@@ -997,22 +997,25 @@ end
     excluded[j] = stencil_hits(region, place, Val(n))
     W = ntuple(d -> basisweights(basis, ξ[d], Val(M)), Val(D))
 
-    # Physical units, and the sign a derivative picks up across each wall
-    # the point was mirrored over and through each quarter turn.
+    # Physical units, and the sign a derivative picks up from the fold's
+    # map (M24): a multi-index is a symmetric tuple of indices, which the
+    # map carries as it carries a component's. On a forest of patches the
+    # fold is in chart coordinates and the chain rule carries the
+    # derivatives back (`chain_folded_point!`), so none is applied here.
     ih = inv(h)
-    d1, d2 = g.rotating
+    mask = 0
+    for d in 1:D
+        fold[d] && (mask |= 1 << (d - 1))
+    end
+    fmap = g.patched ? identity_map() : fold_map(mask, r, g.rotating)
     scale = ntuple(Val(K)) do k
         s = one(T)
-        flips = 0
         for d in 1:D
             for _ in 1:derivs[k][d]
                 s *= ih
             end
-            fold[d] && !g.patched && (flips += derivs[k][d])
-            (r == 1 || r == 2) && d == d1 && (flips += derivs[k][d])
-            (r == 3 || r == 2) && d == d2 && (flips += derivs[k][d])
         end
-        isodd(flips) ? -s : s
+        multiindex_action(fmap, derivs[k])[2] < 0 ? -s : s
     end
     col, stride = 1, 1
     for d in 1:D
@@ -1021,6 +1024,10 @@ end
     end
     col += stride * r
 
+    # The multi-indices the map carries the requested ones onto: an odd
+    # number of quarter turns exchanges the plane's two axes, which the
+    # contraction needs as a constant (`swapped`), since multi-indices known
+    # at run time cost 21%.
     if swapped !== nothing && isodd(r)
         contract_point!(values, work, vars, rotvars, factors, W, scale, swapped, first, b,
                         col, r, j, Val(n), Val(M))
@@ -2197,7 +2204,8 @@ function interpolate_distributed!(values, excluded, fs::FieldSet{T,D}, u, xs, ba
         # points it receives with its own arguments.
         layout = layouthash(string(basis), u === nothing, ms, collect(Int, vars),
                             string(convertregion(T, exclude)), fs.nvars, fs.G,
-                            fs.centering, T, nameof(typeof(get_backend(fs.work))))
+                            fs.centering, T, nameof(typeof(get_backend(fs.work))),
+                            actionhash(fs))
         pts, leafof = locate_on_host(forest, g, tohost(xs),
                                      !hasrotating(forest) || seam_turns(fs))
     catch err
@@ -2383,7 +2391,7 @@ function interpolate_routed!(values, excluded, fs::FieldSet{T,D}, u, pts::Locate
         layout = layouthash(string(basis), u === nothing, ms, collect(Int, vars),
                             string(convertregion(T, exclude)), fs.nvars, fs.G,
                             fs.centering, T, nameof(typeof(get_backend(fs.work))),
-                            string(typeof(atlas)))
+                            string(typeof(atlas)), actionhash(fs))
         # A point beyond a rotating seam of a set that cannot turn it, found
         # from the folds this rank kept, before anything is sent.
         if hasrotating(forest) && !seam_turns(fs) && npts > 0

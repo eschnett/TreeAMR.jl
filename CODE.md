@@ -17,8 +17,8 @@ the annulus and the seven-patch ball; TreeWaveOLDG on TreeMultiPatch and
 TreeMultiPatch's registration remain. M23, `Lagrange` on a forest of
 patches for a set interpolated across its glues, is implemented
 ([Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches)).
-M24, variables declared as tensor components, is proposed, ahead of
-TreeGRRMHD's AMR-16
+M24, variables declared as tensor components, is implemented and not
+yet released, ahead of TreeGRRMHD's AMR-16
 ([Variables and their symmetries](#variables-and-their-symmetries)).
 Next is visualization export
 (M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
@@ -1619,9 +1619,9 @@ declared up front:
   even everywhere, the `d` component of a vector is odd in `d` and even
   elsewhere, and a product of components takes the product of their
   parities. The parity is required, with no default, since it is physics.
-  Declaring the variables as tensor components instead, from which the
-  parity, the `rotation` and the `halfturn` below follow, is proposed
-  under [Variables and their symmetries](#variables-and-their-symmetries).
+  A set may declare its variables as tensor components instead, from
+  which the parity, the `rotation` and the `halfturn` below follow
+  ([Variables and their symmetries](#variables-and-their-symmetries)).
   `NoParity` exists for dimensions without a reflecting face and is
   refused in one that has one. A variable without a parity has
   no value beyond the wall, and ghosts without a value do not stay in the
@@ -1972,17 +1972,16 @@ declared up front:
 
 ### Variables and their symmetries
 
-**(proposed)** *(M24 in
-[PLAN.md](PLAN.md#m24--variables-as-tensor-components), which also says
-what it keeps compatible and how `interpolate!`'s fold changes; how the
-design came about is under "Domain and boundaries" in
-[HISTORY.md](HISTORY.md#domain-and-boundaries).)*
+*(M24, implemented and not yet released; how the design came about is
+under "Domain and boundaries" in
+[HISTORY.md](HISTORY.md#domain-and-boundaries), the record under M24 in
+[HISTORY.md](HISTORY.md#m24--variables-as-tensor-components).)*
 
 Each map TreeAMR applies exactly — a mirror at a reflecting face, a
 quarter or half turn at a seam or a turned entry, and, for components
 along a patch's chart axes, a glue — carries a variable at one point
-onto a variable at another. Today a field set declares what each map
-does to each variable (`parity`, `rotation`, `halfturn`, under
+onto a variable at another. A field set may declare what each map does
+to each variable by hand (`parity`, `rotation`, `halfturn`, under
 [Domain and boundaries](#domain-and-boundaries)). For a tensor
 component it is geometry: once a variable is named as a component, its
 behaviour under every map follows. So TreeAMR owns tensor types, a set
@@ -2045,16 +2044,26 @@ choose its behaviour under a map**: a configuration that a map does not
 carry onto itself cannot use that map, and a map composed with an
 internal symmetry, such as ideal MHD's `B → −B`, is not provided.
 
-**The internal form is the action.** One function gives it for a field
-set and a map: from the index tuples for every `P` when the set has
-components, and from the keywords for the forest's maps and their
-products when it has not, since a consistent keyword declaration need
-not be any tensor's components. Every table is built from it — `factors`
-and `rotvars` ([Ghost filling](#ghost-filling)), a `RotationPair`'s,
-stage P's projections, stage A's turned members, and `interpolate!`'s
-fold, which turns a derivative as a component with the derivative's
-indices appended — in the layouts the tables have now, so the kernels
-do not change.
+**The internal form is the action of the forest's generators.** A set's
+tables — `factors` and `rotvars` ([Ghost filling](#ghost-filling)), a
+`RotationPair`'s, stage P's projections, stage A's turned members, and
+the value of `interpolate!`'s fold — are composed from what each
+generator does to its variables: the mirror of each axis (`parity`, per
+axis or label), the quarter turn (`rotation`) and the half turn
+(`halfturn`). They are not built from the action of each composed map,
+since stage P's projection of a wall plane, `(1 + σ)/2` per mirrored
+dimension, needs each mirror's sign by itself. So components compile
+into the three generator actions, exactly the values a keyword
+declaration gives, and the tables, their layouts and the kernels are the
+keywords' path unchanged; a set declared both ways is checked to agree.
+The action of any signed permutation on components, which derives the
+generators' and which a glue's transition will need (AMR-16), is one
+function, `variable_action`; a consistent keyword declaration need not
+be any tensor's components, so a set declared by keywords alone has only
+its generators'. `interpolate!`'s derivatives at a folded point are the
+same action on a multi-index, a symmetric tuple of indices
+(`multiindex_action` of the fold's map, `fold_map`), on a brick and,
+after the chain rule, on a forest of patches.
 
 **The declaration.** A field set takes `components`, one per variable,
 beside or instead of `parity`, `rotation` and `halfturn`; given
@@ -2077,7 +2086,23 @@ and the ranks compare a hash of what they were given before any search
 ([Distributed meshes](#distributed-meshes)). Each set's action enters
 that hash, for both kinds of declaration: a set declared differently on
 two ranks would exchange messages that match and fill ghosts with
-different signs, without an error.
+different signs, without an error. The number is `actionhash`, over the
+three generator actions, and `GhostSchedule`, `UnifySchedule`, `regrid!`
+and `interpolate` fold it into what they compare.
+
+*The code*: `src/tensors.jl` — `SignedPerm` with `mirror_map`,
+`quarter_turn`, `half_turn` and `fold_map`, `TensorField` and its
+components, `act`, `variable_action`, `multiindex_action`, and
+`derived_declarations` with the generators of a forest (`forest_turns`);
+`declarations_from` in `src/storage.jl`, which `FieldSet` calls, and the
+pair's check of its partner's components. The tests are
+`test/tensor_tests.jl`: the documented maps, the old hand-written folds
+of a multi-index against the action for every mirror, turn and order,
+the refusals, every downstream's shape of declaration on every symmetric
+forest against the keywords written as the downstreams write them, a
+fill and `unify!`, a pair, the ranks' comparison, and a vector's and a
+symmetric tensor's second derivatives at folded points on a brick and
+through a turned glue.
 
 ### Data layout
 

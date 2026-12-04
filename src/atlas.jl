@@ -310,31 +310,6 @@ function launch_chain!(values, chartderivs, pts::LocatedPoints, atlas, ms, fillv
     return values
 end
 
-# The physical symmetry of a fold (M21), as a signed permutation of the
-# axes: with `x = M x′` the point and the image it was folded to, `M` the
-# mirrors of the labels in `mask` then `turn` quarter turns in the plane
-# `(k1, k2)` (`e_k1 → e_k2`, `e_k2 → -e_k1`), `∂ᵢu(x) = sᵢ ∂′_{π(i)}` of
-# the turned variables at `x′`. Returns `(π, s)`.
-@inline function fold_axes(mask::Int, turn::Int, plane::NTuple{2,Int}, ::Val{D}) where {D}
-    k1, k2 = plane
-    # `M e_j = σ_j e_{τ(j)}`.
-    function column(j)
-        i, σ = j, (mask >> (j - 1)) & 1 == 1 ? -1 : 1
-        for _ in 1:turn
-            if i == k1
-                i = k2
-            elseif i == k2
-                i, σ = k1, -σ
-            end
-        end
-        return i, σ
-    end
-    cols = ntuple(column, Val(D))
-    π = ntuple(i -> something(findfirst(c -> c[1] == i, cols), i), Val(D))
-    s = ntuple(i -> cols[π[i]][2], Val(D))
-    return π, s
-end
-
 # The requested physical derivatives of point `j` of a symmetric forest
 # (M21): at its folded position `y` in the patch `patches[j]` it landed in,
 # each multi-index carried back by the fold's signed permutation.
@@ -359,12 +334,15 @@ end
         ntuple(a -> ntuple(i -> T(a == i), Val(D)), Val(D))
     H = O >= 2 ? chart_H(atlas, y, q, Val(O)) :
         ntuple(_ -> ntuple(_ -> ntuple(_ -> zero(T), Val(D)), Val(D)), Val(D))
+    # The fold's map (M21, M24): the mirrors of the labels in the code's
+    # low bits, then its quarter turns in the plane of labels `plane`, with
+    # `x = M x′` the point and the image it was folded to. Each requested
+    # multi-index is carried as a symmetric tuple of indices:
+    # `∂_m u(x) = σ ∂′_{m′}` of the turned variables at `x′`.
     c = Int(codes[j])
-    π, s = fold_axes(c & ((1 << D) - 1), c >> D, plane, Val(D))
+    fmap = fold_map(c & ((1 << D) - 1), c >> D, plane)
     for k in 1:length(MS)
-        m = MS[k]
-        m′ = ntuple(e -> sum(ntuple(i -> π[i] == e ? m[i] : 0, Val(D))), Val(D))
-        σ = prod(ntuple(i -> isodd(m[i]) ? s[i] : 1, Val(D)))
+        m′, σ = multiindex_action(fmap, MS[k])
         for iv in 1:nv
             values[iv, k, j] = σ * physical_derivative(chartderivs, iv, j, m′, K, H)
         end

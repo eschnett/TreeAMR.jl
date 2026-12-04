@@ -642,11 +642,15 @@ is in [HISTORY.md](HISTORY.md#m23--lagrange-on-sets-interpolated-across-a-glue).
 
 ### M24 — Variables as tensor components
 
-*(Proposed 2026-12-04, with Erik's decisions of that day; the design is
+*(Proposed 2026-12-04, with Erik's decisions of that day, and
+implemented the same day on eschnett/TreeAMR.jl#66; the design is
 "Variables and their symmetries" in
 [CODE.md](CODE.md#variables-and-their-symmetries), how it came about
 under "Domain and boundaries" in
-[HISTORY.md](HISTORY.md#domain-and-boundaries).)*
+[HISTORY.md](HISTORY.md#domain-and-boundaries), the record under M24 in
+[HISTORY.md](HISTORY.md#m24--variables-as-tensor-components). What
+remains is the last three done-when items: the gate, the downstream and
+companion suites, and the releases.)*
 A field set may declare its variables as components of Cartesian
 tensors, and TreeAMR derives from them what every mirror and turn does
 to each variable, where today the set declares it variable by variable
@@ -737,7 +741,8 @@ neither is in `Base` or in any downstream.
   `RotationPair` of `B_yz` and `B_zx` on a quadrant, in 2D and 3D, too;
 - `interpolate!`'s derivatives up to second order of a vector and of a
   symmetric tensor, at points folded by every mirror and turn of a brick
-  and of a reduced ball, agree with the full domain's to rounding, and
+  and through a turned glue of a forest of patches, agree with the exact
+  or the full domain's to rounding, and
   `--trace-compile-timing` of `test/mpi_workload.jl` is compared against
   `main`, since the fold kernel's arguments change;
 - the docs build, the local run and the gate pass, and the downstream

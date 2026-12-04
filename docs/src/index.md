@@ -111,7 +111,10 @@ and released in 0.3.1, gives a forest of patches the symmetries a brick
 has — mirror planes as faces of each patch they cut, and quarter and
 half turns as glue entries — so that a ball of patches can be computed
 in a half, a quarter or an eighth of it (see [Forests of
-patches](@ref)). Next is visualization export (M9b).
+patches](@ref)). M24, implemented and not yet released, lets a field set
+name its variables as tensor components instead of declaring their
+parities and turns by hand (see [Variables as tensor components](@ref)).
+Next is visualization export (M9b).
 
 This page is a guide to the package. The docstrings are in the API
 reference, one page per layer — [Tree and geometry](api/tree.md),
@@ -499,6 +502,41 @@ julia> hs.work[1, 2, :, 1]            # ρ = xy and v = x, turned from (0.125, 0
 
 See "Half turn" under "Domain and boundaries" and *Half turns* under
 "Rotating seams" in the design document.
+
+## Variables as tensor components
+
+A `parity`, a `rotation` and a `halfturn` say, variable by variable,
+what a mirror and a turn do. For a component of a Cartesian tensor that
+is geometry, so a field set may instead name each variable as a
+component of a [`TensorField`](@ref), and TreeAMR derives all three,
+on a brick and on a forest of patches alike (M24). The keywords are
+derived exactly as one would write them, and given beside the
+components they must agree; a set declared either way fills bit for bit
+alike, so adopting `components` is optional and changes nothing else:
+
+```jldoctest rotating
+julia> ρ, v = TensorField(:ρ, 0), TensorField(:v, 1);
+
+julia> ts = FieldSet(quadrant, 3; G = 1, components = [ρ[], v[1], v[2]]);
+
+julia> ts.rotation        # as written by hand above: v_x′ = −v_y, v_y′ = v_x
+3-element Vector{Int64}:
+  1
+ -3
+  2
+```
+
+Indices run over `0 … 3`, `0` being time: TreeGeneralizedHarmonic's
+`h_ab` is `TensorField(:h, 2; symmetric = (1, 2))`, its components
+`h[0, 0]`, `h[0, 1]`, …, `h[3, 3]`. A symmetric group's indices may come
+in any order; an antisymmetric group's must increase. An axial vector is
+declared as the antisymmetric tensor it is dual to, `B_{jk} = ε_{jki}
+B^i`, so that a variable holding `B^x` is `B[2, 3]` and one holding
+`B^y` is minus `B[1, 3]`: the stored numbers do not change. A set must
+hold every component a turn of its forest carries its variables onto,
+and is refused, naming the component, where it does not; the two sets of
+a [`RotationPair`](@ref) hold each other's images, variable for
+variable. See "Variables and their symmetries" in the design document.
 
 ## Forests of patches
 

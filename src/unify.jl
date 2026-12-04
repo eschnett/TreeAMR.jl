@@ -99,7 +99,8 @@ function UnifySchedule(fs::FieldSet{T,D}) where {T,D}
             "the field set that holds the face quantity, whose centering is vertex-like " *
             "in the face dimension (`facecentered($D, d)`), not over the cell-centered " *
             "state."))
-        return nothing, layouthash(ghosts, fs.centering, T, nameof(typeof(backend)))
+        return nothing, layouthash(ghosts, fs.centering, T, nameof(typeof(backend)),
+                                   actionhash(fs))
     end
     # This rank's blocks, in global leaf indices, as in `GhostSchedule`.
     owned = blockrange(forest)
