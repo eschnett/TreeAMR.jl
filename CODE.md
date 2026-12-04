@@ -2028,8 +2028,12 @@ to `+g_xz`, `B_zy` to `−B_yz`). Indices `0` and past `D` are left alone,
 for a three-component vector on a 2D mesh and the time index of
 `Φ_{iab}`. The image must be a variable of the set, or of its partner;
 a set not closed under the forest's maps is refused. A component that is
-not stored is given by the index symmetries or is never an image;
-declaring one zero is **(open)**, since no case has needed it.
+not stored is given by the index symmetries or is never an image. None
+is declared zero: a map relates two components exactly, `c(Px) =
+±c′(x)`, so one carried onto a component that is zero everywhere is zero
+everywhere too, and a zero declaration could not loosen the closure; it
+would serve only code that rebuilds a full tensor, which TreeAMR does
+not have.
 
 **Axial vectors are antisymmetric tensors**, so that no pseudo-tensor is
 declared: `B_{jk} = ε_{jki} B^i`, and `B^x` is declared as `B_yz`. The
@@ -2064,10 +2068,16 @@ B = TensorField(:B, 2; antisymmetric = (1, 2))      # B^x stored as B_yz
 U = FieldSet(forest, 5; G, components = [ρ[], S[1], S[2], S[3], B[2, 3]])
 ```
 
-The basis belongs to the field, so that AMR-16 adds `:chart` without
-changing the call; whether it is a required keyword or defaults to the
-Cartesian one, the package's standing contract for components, is
-**(open)**.
+The basis belongs to the field, as the keyword `basis`, so that AMR-16
+adds `:chart` without changing the call. It defaults to `:cartesian`,
+the package's standing contract for components (Erik's decision).
+
+**Every rank declares the same.** Building a schedule is collective,
+and the ranks compare a hash of what they were given before any search
+([Distributed meshes](#distributed-meshes)). Each set's action enters
+that hash, for both kinds of declaration: a set declared differently on
+two ranks would exchange messages that match and fill ghosts with
+different signs, without an error.
 
 ### Data layout
 

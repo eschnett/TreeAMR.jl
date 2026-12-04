@@ -664,7 +664,10 @@ stored as the antisymmetric tensor it is dual to; `interpolate!`'s
 derivative fold is part of the milestone; a patch's coordinates are
 called **chart** coordinates, not logical ones (renamed throughout on
 2026-12-04); the milestone is one step, one pull request and one
-release; and it is done before TreeGRRMHD's AMR-16, which builds on it.
+release; and it is done before TreeGRRMHD's AMR-16, which builds on it. A
+field's basis defaults to the Cartesian one; a set's action enters what
+the ranks compare at a schedule's build; and no component is declared
+zero.
 The identifiers `TensorField` and the keyword `components` are fixed:
 neither is in `Base` or in any downstream.
 
@@ -680,7 +683,11 @@ neither is in `Base` or in any downstream.
   component, the map and the image; and a set given both forms whose
   keywords disagree with its components, naming the variable and the
   map. Over a forest with a mirror or a turn a set needs one of the two,
-  as today.
+  as today. The basis defaults to the Cartesian one.
+- *The action among what the ranks compare* at a schedule's build, for
+  both kinds of declaration, so that a set declared differently on two
+  ranks is refused on all of them rather than filled with different
+  signs.
 - *Every table built from the action*, for the keyword form too:
   `factors`, `rotvars`, stage P's projections, stage A's turned members,
   and a `RotationPair`'s tables, whose checks (`Q_a Q_b Q_a Q_b = I`, the
@@ -712,10 +719,6 @@ neither is in `Base` or in any downstream.
   map, an action or a member otherwise; the docstrings, the API page of
   the storage layer, and a note for downstreams on adopting
   `components`, which is optional.
-
-The plan of the pull request settles whether the basis is a required
-keyword, and whether a set's action enters what the ranks compare when
-they build a schedule (the keywords do not today).
 
 *Done when:*
 
