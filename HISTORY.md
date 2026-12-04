@@ -68,6 +68,7 @@ of them. Each milestone's steps are listed in its record under
   - [M21 — Symmetries on patches](#m21--symmetries-on-patches)
   - [M22 — Closed blocks](#m22--closed-blocks)
   - [M23 — Lagrange on sets interpolated across a glue](#m23--lagrange-on-sets-interpolated-across-a-glue)
+  - [M24 — Variables as tensor components](#m24--variables-as-tensor-components)
 - [Downstream checks](#downstream-checks)
 - [Development environment and CI](#development-environment-and-ci)
 - [Releases](#releases)
@@ -7392,6 +7393,70 @@ M12 was decided with Erik, after M7 and before M9b.
     test's points were moved off the nodes, and CODE.md says so.
   - *Not done:* the release (proposed as 0.3.2), TreeIOHDF5's
     `[compat]` list, and TreeGeneralizedHarmonic's use.
+
+### M24 — Variables as tensor components
+
+- **M24 — Variables as tensor components.** *(Proposed and implemented
+  on 2026-12-04, on eschnett/TreeAMR.jl#66, as one step; how the design
+  came about and Erik's decisions are under
+  [Domain and boundaries](#domain-and-boundaries).)* The record:
+
+  - *The internal form, refined while planning.* The design said every
+    table would be built from the action of each map on a set's
+    variables. Reading the table builders showed they compose the
+    columns from the generators' actions — the mirror of each axis or
+    label, the quarter turn, the half turn — and that stage P's
+    projection of a wall plane, `(1 + σ)/2` per mirrored dimension,
+    needs each mirror's sign by itself, which the action of a composed
+    map does not give. So components compile into `parity`, `rotation`
+    and `halfturn`, exactly as a keyword declaration gives them, and the
+    builders and kernels did not change; `variable_action`, for any
+    signed permutation, derives the generators' and is kept for a glue's
+    transition (AMR-16). CODE.md says so.
+  - *What changed.* `src/tensors.jl` (`SignedPerm`, `TensorField` and its
+    components, `act`, `variable_action`, `multiindex_action`,
+    `fold_map`, `derived_declarations`); `FieldSet`'s `components` and
+    field of that name; `RotationPair`'s check of its partner's
+    components; `actionhash` in the layout hashes of `GhostSchedule`,
+    `UnifySchedule`, `regrid!` and both `interpolate` paths; and
+    `interpolate!`'s derivative signs on a brick and the chain rule's
+    permutation on patches, each now one action of the fold's map,
+    `fold_axes` gone. Two comments that still described mirror state 2
+    as M10's derived upper wall row now say stage P.
+  - *An asymmetric set under a quarter turn* derives its rotation as
+    `±v`, variable `v` of its partner, since its own components do not
+    say which set the partner is; `RotationPair` then requires the
+    partner's variable `v` to be the image. A partner in another order
+    is refused rather than reordered, since the derived map is stored
+    when the set is built.
+  - *What a component-declared set stores that a keyword set often does
+    not.* Its parity is derived for every axis, also on a forest without
+    a mirror, where keyword sets usually give none, so its factor table
+    differs from such a set's in columns no transfer reads; the tests
+    compare against keyword declarations that give the parities too.
+  - *The tests* (`test/tensor_tests.jl`, 1224 in 24 s on the laptop).
+    The old brick signs and the old patch permutation, written out in
+    the test, agree with `multiindex_action ∘ fold_map` for every mirror
+    pattern, turn and multi-index up to order three in `D = 1, 2, 3`.
+    Six declarations in the downstreams' shapes — TreeHydro's state and
+    its fluxes `F^{ed}`, TreeGeneralizedHarmonic's `h_ab` and `Φ_iab`,
+    TreeGRRMHD's `A_i` and `B_jk` — on seven symmetric forests have the
+    tables of the keywords written as the downstreams write theirs, bit
+    for bit. The planned "reduced ball" for the derivatives became the
+    brick's mirrors and turns and one patch glued to itself by a turn,
+    which run the same code at a fraction of the cost. The fifteen files
+    the change touches pass unchanged (50799 tests, 13 min).
+  - *What it costs to compile.* The serial `test/mpi_workload.jl`, with
+    `--trace-compile-timing` in three alternating rounds on the laptop
+    (Apple M3 Pro, Julia 1.13): 82.6, 82.8 and 83.0 s with 1737 roots
+    against `main`, 86.9, 84.1 and 81.8 s with 1746 against M24, within
+    the laptop's noise. The nine new roots are on the host — the
+    `string` of the layouts the ranks now compare with the action in
+    them, and `SignedPerm`'s constructor — and no kernel compiles
+    anything new. The workload prints the same, but for the tag of the
+    chart-point line, `logical` before the rename of
+    [Domain and boundaries](#domain-and-boundaries). The docs build,
+    doctests included, passes.
 
 ## Downstream checks
 
