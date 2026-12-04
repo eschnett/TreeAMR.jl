@@ -377,7 +377,7 @@ function glue_plan(::Type{T}, forest::Forest{D,R}, regions, G::NTuple{D,Int},
                          upload_glue(plan, backend), GlueBuffers())
 end
 
-# The logical position of stored index `idx` of leaf `key`.
+# The chart position of stored index `idx` of leaf `key`.
 function ghost_position(::Type{R}, forest::Forest{D}, key::MortonKey{D},
                         idx::NTuple{D,<:Integer}, G::NTuple{D,Int},
                         c::NTuple{D,Int}) where {R,D}
@@ -476,7 +476,7 @@ has_symmetry(forest::Forest) =
 # across. Returns `(ξ′, q′, mirrors, turn)`, with the mirrors by label and
 # the turns that carried it, or `nothing` where the point lies past a face
 # that is neither. Exact up to the rounding of the reflection about the
-# face, both maps being signed permutations of logical coordinates.
+# face, both maps being signed permutations of chart coordinates.
 function fold_patch_point(forest::Forest{D,R}, ξ::NTuple{D,R}, q::Int) where {D,R}
     conn = forest.conn::Patches{D}
     mirrors = ntuple(_ -> false, D)

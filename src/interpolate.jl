@@ -510,7 +510,7 @@ struct PointGeometry{D,T}
     # A forest of patches with a symmetry of its own patches (M21): a point
     # is folded through the per-patch table (`patch_fold`), never through
     # the forest-wide faces, and its derivatives are carried back in
-    # physical space by the chain rule rather than flipped logically.
+    # physical space by the chain rule rather than flipped in chart coordinates.
     patched::Bool
 end
 
@@ -527,16 +527,17 @@ function PointGeometry(::Type{T}, forest::Forest{D}) where {T,D}
 end
 
 # The geometry of a location from plain positions, which a forest of
-# patches refuses (M17): its coordinates are logical, patch by patch, so a
-# position names a point in every patch whose box holds it. Every path
+# patches refuses (M17): its coordinates are chart coordinates, patch by
+# patch, so a position names a point in every patch whose box holds it. Every path
 # that takes positions builds this — `locate_point`, `locate`, and
 # `interpolate` serially and across ranks — and every rank holds the
 # same forest, so every rank refuses together.
 function plain_geometry(::Type{T}, forest::Forest) where {T}
     ispatched(forest) && throw(ArgumentError(
         "a plain position names no one point on a forest of patches: its coordinates " *
-        "are logical, patch by patch, and the patches' boxes may overlap or coincide. " *
-        "Pass each point as a PatchPoint(ξ, p), a logical position in patch p, or a " *
+        "are chart coordinates, patch by patch, and the patches' boxes may overlap " *
+        "or coincide. " *
+        "Pass each point as a PatchPoint(ξ, p), a chart position in patch p, or a " *
         "physical position with the application's atlas, which maps it to one " *
         "(CODE.md, \"Interpolation on element sets and patches\")."))
     return PointGeometry(T, forest)
@@ -545,7 +546,7 @@ end
 """
     PatchPoint(ξ, p)
 
-A point given as a logical position `ξ` in patch `p` of a forest of
+A point given as a chart position `ξ` in patch `p` of a forest of
 patches (M17), which is how [`locate`](@ref), [`interpolate`](@ref) and
 [`locate_point`](@ref) take a point there, where a plain position names a
 point in every patch whose box holds it. `ξ` is located in patch `p`
@@ -581,7 +582,7 @@ end
 
 # How a point past one face of a patch folds (M21), plain bits for a
 # kernel: `kind` 1 for a mirror of label `label`, 2 for a turned glue
-# into patch `q`, by `turn` quarter turns, where the logical position is
+# into patch `q`, by `turn` quarter turns, where the chart position is
 # `base[a] ± ξ[perm[a]]` (minus where `flip[a]`), 0 for any other face.
 struct FaceFold{D,T}
     kind::Int8
@@ -621,7 +622,7 @@ function face_folds(::Type{T}, forest::Forest{D}, p::Int) where {T,D}
     end
 end
 
-# A logical position `ξ` of patch `p` folded into a patch's closed box
+# A chart position `ξ` of patch `p` folded into a patch's closed box
 # through the per-patch table (M21), as `fold_patch_point` folds a glue
 # ghost: across mirror faces and turned glues. Returns `(ξ, q, mask, turn,
 # ok)`, `mask` the mirror labels as bits; `ok` is false where the point
@@ -1273,13 +1274,13 @@ element set.
   derivative of it set to `fill`. Under `:error` every `inside[j]` is
   `true`.
 - `atlas` is the application's map between physical space and the
-  forest's logical coordinates (M19; [`TreeAMR.chart_locate`](@ref) and
+  forest's chart coordinates (M19; [`TreeAMR.chart_locate`](@ref) and
   its three companions). With one, `xs` are physical positions, which
   the atlas maps to a patch and a position there; `derivs` are physical
-  derivatives, which the chain rule forms from every logical one up to
+  derivatives, which the chain rule forms from every chart derivative up to
   their order through the atlas's Jacobian and Hessian; and `exclude`
   is a physical region, tested at the image of every stencil point.
-  Without one, positions and derivatives are the forest's logical ones;
+  Without one, positions and derivatives are the forest's chart ones;
   on a forest of patches (M17) a point is then a
   [`PatchPoint`](@ref).
 
@@ -1723,7 +1724,7 @@ end
 end
 
 # A physical point through the application's atlas (M19): `chart_locate`
-# names its patch and logical position, which is then located as a
+# names its patch and chart position, which is then located as a
 # `PatchPoint` is. A point the atlas puts in no patch is outside; one it
 # puts outside its patch's box, past every fold, is a broken contract,
 # marked with leaf `-2` for the host to refuse, naming the atlas.
@@ -1802,7 +1803,7 @@ fs.forest, xs), basis)` for a set of type `T`, bit for bit.
 
 On a forest of patches a point is a [`PatchPoint`](@ref), and with an
 `atlas` on either a physical position: the application's atlas maps it
-to a patch and a logical position there through
+to a patch and a chart position there through
 [`chart_locate`](@ref TreeAMR.chart_locate), which runs for every point
 in the launch, and `interpolate` then returns physical derivatives
 through the chain rule. The atlas folds the global topology and
@@ -1986,17 +1987,18 @@ function interpolate_located!(values, excluded, fs::FieldSet{T,D}, u, pts::Locat
     ms = check_interpolation(values, excluded, fs, u, pts, basis, derivs, vars)
     atlas = pts.atlas
     # With an atlas the derivatives asked for are physical: the kernel
-    # evaluates every logical one up to their highest order, and the chain
+    # evaluates every chart derivative up to their highest order, and the chain
     # rule maps them at each point's position in its patch.
-    lms = atlas === nothing ? ms : logical_derivs(basis, ms, Val(D))
+    lms = atlas === nothing ? ms : needed_chart_derivs(basis, ms, Val(D))
     atlas === nothing || check_atlas_interpolation(atlas, T, Val(D), ms, exclude)
     length(pts) == 0 && return values, excluded
-    logical = atlas === nothing ? values :
+    chartderivs = atlas === nothing ? values :
               allocate(get_backend(fs.work), T, (length(vars), length(lms), length(pts)))
     # A batch of this rank's own blocks names them by global leaf.
     boffset = first(blockrange(fs.forest)) - 1
-    status = launch_evaluation!(logical, excluded, fs, u, pts, PointGeometry(T, fs.forest),
-                                basis, lms, vars, exclude, boffset, T(fill))
+    status = launch_evaluation!(chartderivs, excluded, fs, u, pts,
+                                PointGeometry(T, fs.forest), basis, lms, vars, exclude,
+                                boffset, T(fill))
     # A point beyond a rotating seam of a set that cannot turn it, marked
     # where the kernel found it and refused as the fused path refuses it.
     if any(!=(0), status)
@@ -2011,19 +2013,19 @@ function interpolate_located!(values, excluded, fs::FieldSet{T,D}, u, pts::Locat
             "for its value alone (CODE.md, \"Symmetries on patches\")."))
         throw(outside_error(fs, tohost(pts.ξ)[j], j))
     end
-    atlas === nothing || launch_chain!(values, logical, pts, atlas, ms, T(fill))
+    atlas === nothing || launch_chain!(values, chartderivs, pts, atlas, ms, T(fill))
     return values, excluded
 end
 
-# The logical derivatives the chain rule needs for the physical ones `ms`:
+# The chart derivatives the chain rule needs for the physical ones `ms`:
 # every one up to their highest order, each of which the basis must have.
-function logical_derivs(basis, ms, ::Val{D}) where {D}
+function needed_chart_derivs(basis, ms, ::Val{D}) where {D}
     lms = multi_indices(Val(D), maximum(sum, ms))
     for m in lms, c in m
         why = check_derivative(basis, c)
         why === nothing || throw(ArgumentError(
             "with an atlas a physical derivative of total order $(sum(m)) mixes every " *
-            "logical one of that order, and " * why))
+            "chart derivative of that order, and " * why))
     end
     return lms
 end
@@ -2278,7 +2280,7 @@ end
 # block, patch, folded position and fold to the block's owner, which keeps
 # them, as the caller keeps the routing. Each `interpolate` at the batch
 # is then one `allgather` of its checks and one `alltoallv` back — two
-# with an `exclude` region — of logical derivatives from the serial
+# with an `exclude` region — of chart derivatives from the serial
 # kernel; the chain rule runs on the calling rank, where the atlas ran, so
 # the values are the serial ones bit for bit at any rank count. An outside
 # point under `:mark` is sent nowhere. ("Interpolation on element sets
@@ -2374,7 +2376,7 @@ function interpolate_routed!(values, excluded, fs::FieldSet{T,D}, u, pts::Locate
     try
         check_located(fs, pts)
         ms = check_interpolation(values, excluded, fs, u, pts, basis, derivs, vars)
-        lms = atlas === nothing ? ms : logical_derivs(basis, ms, Val(D))
+        lms = atlas === nothing ? ms : needed_chart_derivs(basis, ms, Val(D))
         atlas === nothing || check_atlas_interpolation(atlas, T, Val(D), ms, exclude)
         # What every rank must pass alike, since an owner evaluates the
         # points it received with its own arguments.
@@ -2402,21 +2404,21 @@ function interpolate_routed!(values, excluded, fs::FieldSet{T,D}, u, pts::Locate
     # Evaluate what this rank received, over its own blocks.
     backend = get_backend(fs.work)
     nv, K, nrecv = length(vars), length(lms), length(r.leaf)
-    rlogical = allocate(backend, T, (nv, K, nrecv))
+    rchartderivs = allocate(backend, T, (nv, K, nrecv))
     rexcluded = allocate(backend, Bool, nrecv)
     if nrecv > 0
         rinside = allocate(backend, Bool, nrecv)
         fill!(rinside, true)
         recv = LocatedPoints{D,T}(forest, pts.generation, r.leaf, r.patch, r.y, r.y, r.code,
                                   rinside, atlas, :error)
-        launch_evaluation!(rlogical, rexcluded, fs, u, recv, PointGeometry(T, forest),
+        launch_evaluation!(rchartderivs, rexcluded, fs, u, recv, PointGeometry(T, forest),
                            basis, lms, vars, exclude, first(blockrange(forest)) - 1,
                            fillvalue)
     end
 
     # Answer: each owner's segment goes back to the rank that asked, in
     # the order of `perm`; an outside point keeps `fill`.
-    back, _ = alltoallv(comm, vec(tohost(rlogical)), r.rcounts .* (nv * K))
+    back, _ = alltoallv(comm, vec(tohost(rchartderivs)), r.rcounts .* (nv * K))
     answers = reshape(back, nv, K, length(r.perm))
     full = Array{T}(undef, nv, K, npts)
     fill!(full, fillvalue)

@@ -160,7 +160,7 @@ end
     fs = ball_lagrange_set(ball, ball, 8)
     n = ball.n
     shell(k) = ball_shell_index(k, 1)
-    # Patch and logical position of each copy: the cube's high face along `k`
+    # Patch and chart position of each copy: the cube's high face along `k`
     # is the inner face of shell `(k, +1)`, the tangential coordinates shared.
     copies(ξ) = [[PatchPoint(ξ, 1)];
                  [PatchPoint(Base.setindex(ξ, 0.0, k), shell(k)) for k in 1:3 if ξ[k] == n]]

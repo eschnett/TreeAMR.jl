@@ -17,6 +17,9 @@ the annulus and the seven-patch ball; TreeWaveOLDG on TreeMultiPatch and
 TreeMultiPatch's registration remain. M23, `Lagrange` on a forest of
 patches for a set interpolated across its glues, is implemented
 ([Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches)).
+M24, variables declared as tensor components, is proposed, ahead of
+TreeGRRMHD's AMR-16
+([Variables and their symmetries](#variables-and-their-symmetries)).
 Next is visualization export
 (M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
 decided what and when, the alternatives tried, measurements that later
@@ -35,6 +38,7 @@ below names a step of the milestone records there
   - [Closed blocks](#closed-blocks)
   - [Tree structure](#tree-structure)
   - [Domain and boundaries](#domain-and-boundaries)
+  - [Variables and their symmetries](#variables-and-their-symmetries)
   - [Data layout](#data-layout)
   - [Precision](#precision)
 - [Operations](#operations)
@@ -1615,6 +1619,9 @@ declared up front:
   even everywhere, the `d` component of a vector is odd in `d` and even
   elsewhere, and a product of components takes the product of their
   parities. The parity is required, with no default, since it is physics.
+  Declaring the variables as tensor components instead, from which the
+  parity, the `rotation` and the `halfturn` below follow, is proposed
+  under [Variables and their symmetries](#variables-and-their-symmetries).
   `NoParity` exists for dimensions without a reflecting face and is
   refused in one that has one. A variable without a parity has
   no value beyond the wall, and ghosts without a value do not stay in the
@@ -1833,17 +1840,16 @@ declared up front:
   bit for bit. The shape is Erik's (the alternatives are in
   [HISTORY.md](HISTORY.md#domain-and-boundaries)):
   - *Bricks glued at faces.* Each patch has its own `roots` and its own
-    logical `extents`. Inside a patch neighbor finding stays a brick's
-    index arithmetic, and only a step that leaves a patch consults the
-    glue table (see "Across a glued face" under
-    [Tree structure](#tree-structure)), so the common case pays one type
-    test.
-  - *The coordinates stay logical.* The map from a patch's box to
+    `extents` in chart coordinates. Inside a patch neighbor finding
+    stays a brick's index arithmetic, and only a step that leaves a
+    patch consults the glue table (see "Across a glued face" under [Tree
+    structure](#tree-structure)), so the common case pays one type test.
+  - *The coordinates are chart coordinates.* The map from a patch's box to
     physical space is the application's, with its Jacobian, its metric,
     its physical CFL and its `√g`-weighted norms, which it forms through
     `block_fold` ([Folds over points](#folds-over-points)), handing
     `block_patches` to `map_blocks!` as an argument where a kernel needs
-    the patch; `volume_weighted_norm` keeps weighting by logical volume.
+    the patch; `volume_weighted_norm` keeps weighting by chart volume.
     So patch extents need not be distinct, nor disjoint: a cubed
     sphere's six patches may all be `[−1, 1]² × [r₀, r₁]`, their natural
     box. Nothing in the package maps a coordinate back to a block except
@@ -1857,9 +1863,9 @@ declared up front:
     brick, which `WithPatch` hands to the coordinate callbacks ("The
     patch of a point" under
     [Application interface](#application-interface-sketch)). The patches
-    still tile the domain, each logical point belonging to one patch's
+    still tile the domain, each chart point belonging to one patch's
     mesh; overlapping patches in the overset sense are out of scope.
-    The cube check applies per patch, in logical space, and every patch
+    The cube check applies per patch, in chart coordinates, and every patch
     has the one cell size of each level (`root_spacing` reads patch 1's,
     which is every patch's), so a glued face meets the face across it
     cell for cell.
@@ -1963,6 +1969,105 @@ declared up front:
   condition hook. For a vertex-like dimension both wall planes are the
   block's own (M22), and the hook fills the `G` ghosts beyond each (see
   [Centerings](#centerings)).
+
+### Variables and their symmetries
+
+**(proposed)** *(M24 in
+[PLAN.md](PLAN.md#m24--variables-as-tensor-components), which also says
+what it keeps compatible and how `interpolate!`'s fold changes; how the
+design came about is under "Domain and boundaries" in
+[HISTORY.md](HISTORY.md#domain-and-boundaries).)*
+
+Each map TreeAMR applies exactly — a mirror at a reflecting face, a
+quarter or half turn at a seam or a turned entry, and, for components
+along a patch's chart axes, a glue — carries a variable at one point
+onto a variable at another. Today a field set declares what each map
+does to each variable (`parity`, `rotation`, `halfturn`, under
+[Domain and boundaries](#domain-and-boundaries)). For a tensor
+component it is geometry: once a variable is named as a component, its
+behaviour under every map follows. So TreeAMR owns tensor types, a set
+may declare its variables as components, and the per-variable keywords
+stay as they are.
+
+**Terms**, each with one meaning in this document:
+
+- A **field** is a physical quantity with a tensor type and a basis:
+  `ρ`, `S_i`, `g_ij`, `B_ij`.
+- A **tensor type** is a rank and its index symmetries, groups of
+  indices under which it is symmetric or antisymmetric.
+- The **basis** is the **Cartesian** one, the physical axes every patch
+  shares, or a patch's **chart** basis, along its chart axes, which
+  AMR-16 needs for an edge's circulation and a face's flux. Only the
+  Cartesian one is accepted until then.
+- A **component** is a field and an index tuple, each index `0 … 3`,
+  `0` being time.
+- A **variable** is a stored component, slot `v` of a field set. A field
+  set is storage, one centering and one layout, and may hold components
+  of several fields; a field's components may lie in several sets, as a
+  `RotationPair`'s do.
+- A **map** is a signed permutation `P` of the axes, applied to
+  positions and components alike; older text calls it an orientation, a
+  turn, an axis map, `σ`, or `perm`/`flip`. Its **action** on a field
+  set gives each variable the variable it reads and a sign.
+- A **member** is only a copy in stage A's mean
+  ([Closed blocks](#closed-blocks)).
+
+**The maps are signed permutations the forest already knows.** On a
+brick, dimension `d` is axis `d`: a mirror negates its axis, the quarter
+turn of `rotating = (d1, d2)` takes `e_{d1}` to `e_{d2}` and `e_{d2}` to
+`−e_{d1}`, the half turn negates both. On a forest of patches a
+mirror's label is the axis its plane is normal to, and a turned entry
+turns in the plane of the labels `turnplane`
+([Symmetries on patches](#symmetries-on-patches)). A glue is the
+identity on Cartesian components, and a transfer mirrored and turned at
+once applies the product. `P` is orthogonal and `|det P| = 1`, so upper
+and lower indices transform alike and a density weight drops out: a
+component `T_{i₁…i_k}` goes to the one component `T_{π(i₁)…π(i_k)}`,
+signed, which the type's symmetries bring to the stored order (`g_zx`
+to `+g_xz`, `B_zy` to `−B_yz`). Indices `0` and past `D` are left alone,
+for a three-component vector on a 2D mesh and the time index of
+`Φ_{iab}`. The image must be a variable of the set, or of its partner;
+a set not closed under the forest's maps is refused. A component that is
+not stored is given by the index symmetries or is never an image;
+declaring one zero is **(open)**, since no case has needed it.
+
+**Axial vectors are antisymmetric tensors**, so that no pseudo-tensor is
+declared: `B_{jk} = ε_{jki} B^i`, and `B^x` is declared as `B_yz`. The
+stored number does not change, since the Cartesian frame is fixed and
+right-handed, and `ε`, which carries the orientation, is never stored;
+`B_jk = (dA)_jk` needs no orientation either, so AMR-16's face fluxes
+transform by `P` across a glue that reverses one. **A field does not
+choose its behaviour under a map**: a configuration that a map does not
+carry onto itself cannot use that map, and a map composed with an
+internal symmetry, such as ideal MHD's `B → −B`, is not provided.
+
+**The internal form is the action.** One function gives it for a field
+set and a map: from the index tuples for every `P` when the set has
+components, and from the keywords for the forest's maps and their
+products when it has not, since a consistent keyword declaration need
+not be any tensor's components. Every table is built from it — `factors`
+and `rotvars` ([Ghost filling](#ghost-filling)), a `RotationPair`'s,
+stage P's projections, stage A's turned members, and `interpolate!`'s
+fold, which turns a derivative as a component with the derivative's
+indices appended — in the layouts the tables have now, so the kernels
+do not change.
+
+**The declaration.** A field set takes `components`, one per variable,
+beside or instead of `parity`, `rotation` and `halfturn`; given
+together, they must agree:
+
+```julia
+ρ = TensorField(:ρ, 0)                              # a scalar
+S = TensorField(:S, 1)                              # S_i
+g = TensorField(:g, 2; symmetric = (1, 2))          # g_ij
+B = TensorField(:B, 2; antisymmetric = (1, 2))      # B^x stored as B_yz
+U = FieldSet(forest, 5; G, components = [ρ[], S[1], S[2], S[3], B[2, 3]])
+```
+
+The basis belongs to the field, so that AMR-16 adds `:chart` without
+changing the call; whether it is a required keyword or defaults to the
+Cartesian one, the package's standing contract for components, is
+**(open)**.
 
 ### Data layout
 
@@ -4097,19 +4202,20 @@ On a forest of patches (M17) a plain position is refused by
 `plain_geometry`, which every path that takes positions builds —
 `locate_point`, `locate`, `interpolate` serially, and `interpolate`
 across ranks, before anything is gathered, so that every rank refuses
-together. Its coordinates are logical, patch by patch, and the patches'
-boxes may overlap or coincide, so a position names no one point. A
-point there is a `PatchPoint(ξ, p)`, a logical position in a named
-patch, or a physical position, which the application's atlas maps to
-one ([Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches)).
-This is the only coordinate-to-block path in `src/`, and so the only
-thing disjoint patch extents would have served. The refusal covers a
-forest of one patch built through the `patches` form as well — a
-self-glued wrap among them, whose wrap the patch's geometry would not
-see. Such a forest names one point by a position, but nothing needs it
-located: one patch without glue, or wrapped onto its opposite face by
-the identity, is a brick the brick form builds and locates in, and a
-twisted wrap has no user. The brick form is unaffected.
+together. Its coordinates are chart coordinates, patch by patch, and the
+patches' boxes may overlap or coincide, so a position names no one
+point. A point there is a `PatchPoint(ξ, p)`, a chart position in a
+named patch, or a physical position, which the application's atlas maps
+to one ([Interpolation on element sets and
+patches](#interpolation-on-element-sets-and-patches)). This is the only
+coordinate-to-block path in `src/`, and so the only thing disjoint patch
+extents would have served. The refusal covers a forest of one patch
+built through the `patches` form as well — a self-glued wrap among them,
+whose wrap the patch's geometry would not see. Such a forest names one
+point by a position, but nothing needs it located: one patch without
+glue, or wrapped onto its opposite face by the identity, is a brick the
+brick form builds and locates in, and a twisted wrap has no user. The
+brick form is unaffected.
 
 ### Interpolation on element sets and patches
 
@@ -4137,7 +4243,7 @@ r = interpolate(fs, u, pts, basis; …)        # from a state vector, for a basi
 interpolate!(values, excluded, fs, [u,] pts, basis; …)
 r = interpolate(fs, [u,] xs, basis; atlas, outside, derivs, vars, exclude, fill)
 
-PatchPoint(ξ, p)                  # a logical position in patch p
+PatchPoint(ξ, p)                  # a chart position in patch p
 UniformGrid(lo, hi, dims)         # isbits AbstractArrays of points, computed from the index
 AffineGrid(origin, axes, dims)
 PatchGrid(grid, p)
@@ -4198,7 +4304,7 @@ multi_indices(Val(D), maxorder)
   position there is refused; a patch the forest does not have is
   refused naming the range; a `ξ` outside its patch's box, after the
   mirror at a reflecting face, is an outside point. On the four-patch
-  annulus, logical points give the values of the brick of four times
+  annulus, chart points give the values of the brick of four times
   the roots bit for bit (`patch_tests.jl`). The fused kernel takes plain
   positions on a brick only; `PatchPoint`s, and every point of a forest
   of patches, go through `locate`. With an atlas, on either, a physical
@@ -4209,7 +4315,7 @@ multi_indices(Val(D), maxorder)
   `ξ` in patch `p`'s closed box; a `ξ` outside it is refused as a
   broken contract, naming the atlas, not taken as an outside point.
   TreeAMR follows no glue for a `ξ` just outside the box: that would be
-  a second fold mechanism in logical coordinates, with corners where two
+  a second fold mechanism in chart coordinates, with corners where two
   glues apply, while clamping inside the atlas is one line. The one fold
   TreeAMR keeps on a patch is the mirror at a reflecting face, because
   it carries the variable's parity, which the atlas does not know; on a
@@ -4242,29 +4348,27 @@ multi_indices(Val(D), maxorder)
   map is the atlas's job: TreeAMR offers no Newton helper, since a map
   without a closed-form inverse is a problem for the package that owns
   the patch system, which also knows which patch to start from.
-- **Derivatives are physical with an atlas,** logical without one. The
-  kernel evaluates every logical derivative up to the highest order
-  asked for, `multi_indices(Val(D), order)`, each of which the basis
-  must have (so a physical second derivative of an element set needs
-  `P ≥ 2`), and the calling rank maps them in a second launch over the
-  points (`chain_kernel!`),
-  `∂ᵢu = Kᵃᵢ ∂ₐũ` and
-  `∂ᵢ∂ⱼu = Kᵃᵢ Kᵇⱼ ∂ₐ∂ᵦũ − (Kᵃₖ Hᵏ_bc Kᵇᵢ Kᶜⱼ) ∂ₐũ` with `K = J⁻¹`
-  inverted in `T` in closed form for `D ≤ 3`. The map is exact, so the
-  rates are the logical ones: on Q₃ data through affine maps in 2D and
-  3D, `xᵢ = sinh ξᵢ` and a shear `x₂ = ξ₂ + cξ₁²`, against the inverse
-  map differentiated by hand, the value agrees to `1e-15`, the first
-  derivatives to `2e-14` and the second to `1e-12` (`atlas_tests.jl`). A
-  fold's signs apply to the logical derivatives first, and `J` and `H`
-  are evaluated at the atlas's `ξ`, the one `LocatedPoints` keeps; the
-  identity atlas gives the values without one exactly, beyond a
-  reflecting wall too. Each variable is taken as a scalar,
-  right for a Cartesian component; a component in a patch's logical
-  basis is the application's to transform, from `chart_jacobian` at the
-  located `ξ`. With an atlas an `exclude` region is physical, and every
-  stencil point is mapped through `chart_map` and tested
-  (`MappedRegion`), `nᴰ` evaluations per query, since a curved chart
-  breaks the ellipsoid's separable test.
+- **Derivatives are physical with an atlas,** in chart coordinates
+  without one. The kernel evaluates every chart derivative up to the
+  highest order asked for, `multi_indices(Val(D), order)`, each of which
+  the basis must have (so a physical second derivative of an element set
+  needs `P ≥ 2`), and the calling rank maps them in a second launch over
+  the points (`chain_kernel!`), `∂ᵢu = Kᵃᵢ ∂ₐũ` and `∂ᵢ∂ⱼu = Kᵃᵢ Kᵇⱼ
+  ∂ₐ∂ᵦũ − (Kᵃₖ Hᵏ_bc Kᵇᵢ Kᶜⱼ) ∂ₐũ` with `K = J⁻¹` inverted in `T` in
+  closed form for `D ≤ 3`. The map is exact, so the rates are the chart
+  ones: on Q₃ data through affine maps in 2D and 3D, `xᵢ = sinh ξᵢ` and
+  a shear `x₂ = ξ₂ + cξ₁²`, against the inverse map differentiated by
+  hand, the value agrees to `1e-15`, the first derivatives to `2e-14`
+  and the second to `1e-12` (`atlas_tests.jl`). A fold's signs apply to
+  the chart derivatives first, and `J` and `H` are evaluated at the
+  atlas's `ξ`, the one `LocatedPoints` keeps; the identity atlas gives
+  the values without one exactly, beyond a reflecting wall too. Each
+  variable is taken as a scalar, right for a Cartesian component; a
+  component in a patch's chart basis is the application's to transform,
+  from `chart_jacobian` at the located `ξ`. With an atlas an `exclude`
+  region is physical, and every stencil point is mapped through
+  `chart_map` and tested (`MappedRegion`), `nᴰ` evaluations per query,
+  since a curved chart breaks the ellipsoid's separable test.
 - **`ElementPolynomial()`** evaluates the degree-`P` tensor polynomial
   of the element containing the point through its `(P+1)ᴰ` owned nodes.
   `P` is the field set's: at the call the basis is specialized
@@ -4409,7 +4513,7 @@ multi_indices(Val(D), maxorder)
   `allgather` of its checks — the arguments hashed as M11's, and a point
   beyond a rotating seam of a set that cannot turn it, which the caller
   finds from the folds it kept — and one `alltoallv` back, two with an
-  `exclude` region, of logical derivatives from the serial kernel; the
+  `exclude` region, of chart derivatives from the serial kernel; the
   chain rule runs on the calling rank, where the atlas ran, so the
   values are the serial ones bit for bit at any rank count, and a batch
   is evaluated any number of times without locating again. Under
@@ -4438,7 +4542,7 @@ multi_indices(Val(D), maxorder)
 Not part of it, until an application asks:
 
 - a per-variable rank table, so that TreeAMR transforms a component in
-  a patch's logical basis, as the per-interface variable map M17 leaves
+  a patch's chart basis, as the per-interface variable map M17 leaves
   open would let the glue do;
 - a stencil clamped to the owned points next to a glued face, as an
   opt-in;
@@ -4508,13 +4612,13 @@ stencil does (M23, under
 
 **Where a ghost lies, and what fills it.** A ghost of block `b` of
 patch `p` beyond a glued face of `p` — across a face, an edge or a
-patch corner, which no longer needs refusing — sits at the logical
+patch corner, which no longer needs refusing — sits at the chart
 position `nodeposition` gives it, past `p`'s box. `chart_map(atlas, ξ,
 p)` takes it to a physical `x`, so **the atlas's maps must be defined
 past each patch's box** by the widest exchange region, `G_d + c_d`
 spacings, which M19's contract did not ask; a cubed sphere's maps
 continue naturally. `chart_locate(atlas, x)` names the patch `q ≠ p` and
-the logical `ξ′` there, and the search of M19's location step
+the chart position `ξ′` there, and the search of M19's location step
 (`fold_point`, `locate_leaf`) the block `s` of `q` holding `ξ′`. A
 ghost region that leaves its patch through an outer face too, beside a
 glued one, is the boundary hook's, as beyond an outer face of a brick;
@@ -4743,7 +4847,7 @@ A brick has its symmetries: mirror planes at reflecting faces, and a
 quarter turn and a half turn about a line ("Domain and boundaries").
 A forest of patches has none of them. Its face kinds are per `(dim,
 side)` and apply to every patch at once, so a mirror plane that is a
-different logical face on each patch cannot be said, and it refuses
+different chart face on each patch cannot be said, and it refuses
 `rotating` and `halfturn`. This section adds both, for the seven- and
 thirteen-patch balls cut to a half, a quarter or an eighth, with a
 spinning black hole at the centre in mind.
@@ -4779,13 +4883,13 @@ the two `z` shells' quarters, each glued to itself.
 
 A symmetry face may be any face of a patch. Under half-open ownership a
 turn had to join a low face to a low face, so that both seam planes were
-owned, and the layout oriented every reduced patch so; closed blocks
-own both planes of every block, and a glue carries a closed range onto
-a closed range whatever it reverses (*Glues* under
-[Closed blocks](#closed-blocks)). Where a cut is at logical zero of the
-full patch — the cube's and the shells' tangential coordinates on both
-balls — positions in the reduced patch and the full one are formed from
-zero alike, and agree bit for bit (*Positions* under
+owned, and the layout oriented every reduced patch so; closed blocks own
+both planes of every block, and a glue carries a closed range onto a
+closed range whatever it reverses (*Glues* under [Closed
+blocks](#closed-blocks)). Where a cut is at zero of the chart
+coordinates of the full patch — the cube's and the shells' tangential
+coordinates on both balls — positions in the reduced patch and the full
+one are formed from zero alike, and agree bit for bit (*Positions* under
 [Centerings](#centerings)).
 
 **Mirror planes: face kinds per patch face.** A forest of patches stores
@@ -4813,15 +4917,15 @@ out.
 
 *Parity is per label.* A set's `parity` keeps its shape, one entry per
 dimension for each variable, but on a forest of patches entry `k` is the
-variable's parity under the mirror labelled `k`, not along logical
+variable's parity under the mirror labelled `k`, not along chart
 dimension `k`. The states hold Cartesian components (M20's global
 components), so the label of a mirror is the physical axis its plane is
 normal to, and a vector's `k` component is odd under label `k`, whatever
-logical dimension the face is on each patch. On a brick, and for the
+chart dimension the face is on each patch. On a brick, and for the
 forest-wide keywords, label and dimension coincide. A group's factor
 column is taken from its blocks' labels, which the `GroupKey` gains
 (`labels`, the label of each mirrored dimension, 0 elsewhere), so that
-blocks on two patches whose walls mirror the same logical dimensions
+blocks on two patches whose walls mirror the same chart dimensions
 under different labels do not share a group; a brick's keys are
 unchanged.
 
@@ -4967,12 +5071,12 @@ Both are handled by folding into the domain and reading the source's
 symmetry ghosts, as #50 designed:
 
 - *The atlas may return a point past a symmetry face.* TreeAMR folds the
-  position logically, through the forest's own faces: mirrored across a
-  reflecting face, carried across a turned entry by its axis map and
-  offset into the patch across. The fold is exact, since both maps are
-  signed permutations of logical coordinates, and it collects the
-  symmetry that carried the point: a mirror mask over labels and a turn
-  `r`.
+  position in chart coordinates, through the forest's own faces:
+  mirrored across a reflecting face, carried across a turned entry by
+  its axis map and offset into the patch across. The fold is exact,
+  since both maps are signed permutations of chart coordinates, and it
+  collects the symmetry that carried the point: a mirror mask over
+  labels and a turn `r`.
 - *Or the atlas folds the point itself* (Erik's decision for #50, for
   extraction spheres at large radius): a point in the wedge of a patch
   the reduction removed lies past no kept patch's cut within reach of
@@ -4983,7 +5087,7 @@ symmetry ghosts, as #50 designed:
   type, and a report on a forest without a symmetry of its own patches
   is refused as a broken contract.
 - *A ghost beyond an outflow face and a kinked glue* is located at its
-  clamp: its logical position, clamped along the target patch's outflow
+  clamp: its chart position, clamped along the target patch's outflow
   normal onto the face plane, is mapped and located as any interpolated
   ghost, which is the outflow condition's "repeat the nearest owned
   point" taken before the glue rather than after it. A ghost beyond an
@@ -5018,30 +5122,31 @@ column and the sign. Derivatives are carried back in physical space: the
 chain rule runs at the folded position, in the patch the leaf names, and
 each requested multi-index is permuted and signed by the fold's
 symmetry, a signed permutation of the physical axes built from the
-mirror labels and the turn in its plane. A logical transform would need
-the multi-indices permuted per point across a turned entry between two
-patches, where a brick seam's are a constant of the forest. A
-`PatchPoint` located without an atlas gets its value there, and its
-derivatives at a folded point are refused, saying why: only the atlas's
-maps give the physical frame they are carried back in. A forest whose
-only mirrors are the forest-wide keywords keeps the brick's logical
-fold. The basis enters only through the stencil it builds at the folded
-point: an element set's polynomial reads no ghost, and `Lagrange` on a
-set interpolated across its glues (M23; *On a forest of patches a
-stencil reads ghosts only where they lie on its patch's grid* under
-[Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches))
-reads the ghosts the symmetry fills beside the plane and those
-interpolated across the kinks, so a horizon finder on a symmetric ball
-of a finite-difference code gets the full ball's answers. On the kinked
-strip, past the mirror (forest-wide or a patch's own) and past the half
-turn's seam, through an atlas that returns positions past the plane and
-through one that folds them itself, the value and its first and second
-physical derivatives at `n = 6` are the full strip's to `10⁻¹⁰` of the
-largest (`glue_lagrange_tests.jl`). Off the stored nodes, that is: on a
-node along the plane's normal an even-`n` stencil, which switches at
-the node, takes the upper side's points and its image the lower side's,
-so the derivatives along the normal differ there by their
-interpolation error, as at a brick's mirror (`2 × 10⁻⁶` on the strip).
+mirror labels and the turn in its plane. A transform in chart
+coordinates would need the multi-indices permuted per point across a
+turned entry between two patches, where a brick seam's are a constant of
+the forest. A `PatchPoint` located without an atlas gets its value
+there, and its derivatives at a folded point are refused, saying why:
+only the atlas's maps give the physical frame they are carried back in.
+A forest whose only mirrors are the forest-wide keywords keeps the
+brick's fold in chart coordinates. The basis enters only through the
+stencil it builds at the folded point: an element set's polynomial reads
+no ghost, and `Lagrange` on a set interpolated across its glues (M23;
+*On a forest of patches a stencil reads ghosts only where they lie on
+its patch's grid* under [Interpolation on element sets and
+patches](#interpolation-on-element-sets-and-patches)) reads the ghosts
+the symmetry fills beside the plane and those interpolated across the
+kinks, so a horizon finder on a symmetric ball of a finite-difference
+code gets the full ball's answers. On the kinked strip, past the mirror
+(forest-wide or a patch's own) and past the half turn's seam, through an
+atlas that returns positions past the plane and through one that folds
+them itself, the value and its first and second physical derivatives at
+`n = 6` are the full strip's to `10⁻¹⁰` of the largest
+(`glue_lagrange_tests.jl`). Off the stored nodes, that is: on a node
+along the plane's normal an even-`n` stencil, which switches at the
+node, takes the upper side's points and its image the lower side's, so
+the derivatives along the normal differ there by their interpolation
+error, as at a brick's mirror (`2 × 10⁻⁶` on the strip).
 
 **Counting needs nothing new.** With the trapezoid's weights a seam
 point is half on each of its faces and its orbit's halves make one
@@ -5079,13 +5184,13 @@ in hand.
 **The layout declares the symmetry; the forest records it.** A reduced
 ball is chosen by its layout (`SevenPatchBall(…; symmetry = :octant)`
 and the like, in TreeMultiPatch), which alone knows where the planes
-cross each patch, and passes the forest what that means logically: the
-patches, their mirror faces and labels, the turned entries and the
-turn's labels, through the keywords above. TreeAMR checks the logic it
-can see — labels in range and given a parity, an entry turned by `r`
-reversed by `−r mod 4`, the two orders of a crossing at an axis
-agreeing, the field sets' maps against their parities. That a reduced
-layout is the full one's quotient — a mirror face on its plane,
+cross each patch, and passes the forest what that means in chart
+coordinates: the patches, their mirror faces and labels, the turned
+entries and the turn's labels, through the keywords above. TreeAMR
+checks the logic it can see — labels in range and given a parity, an
+entry turned by `r` reversed by `−r mod 4`, the two orders of a crossing
+at an axis agreeing, the field sets' maps against their parities. That a
+reduced layout is the full one's quotient — a mirror face on its plane,
 `chart_map` across a turned entry the turn of `chart_map` on this side —
 is geometry, and TreeMultiPatch's to test.
 
@@ -5348,7 +5453,7 @@ Silently skipping the check instead would trade a named error for a
 wrong number of variables written into the storage.
 
 **The patch of a point** (M17). On a forest of patches a position does
-not say which patch it is in — the patches' logical boxes may overlap
+not say which patch it is in — the patches' chart boxes may overlap
 or coincide ("A multi-patch forest" under
 [Domain and boundaries](#domain-and-boundaries)) — so a coordinate
 callback that places a point through the application's map of each
@@ -7327,7 +7432,7 @@ two package extensions in `ext/`; each layer uses only the ones before it:
 | residency | `device.jl` | `todevice` (host-built metadata uploaded once, where it is already being rebuilt) and `check_floattype` |
 | communicator | `communicator.jl`; `ext/TreeAMRMPIExt.jl` | M7: abstract `Communicator`, `SerialCommunicator` (rank 0 of 1), `communicator`, and the verbs (`commrank`, `commsize`, `allgather`, `allgatherv` public; `alltoallv`, `bcast`, `commnodes`, `isend`/`irecv`/`waitall`, `hoststaging`), each with a serial method; the MPI extension (weak dependency MPI.jl) adds `MPICommunicator` — a cached `MPI_Comm_dup` with its rank, size and `deviceaware` setting — and one MPI.jl call per verb |
 | tree | `morton.jl`, `forest.jl` | `MortonKey{D}` (root, level, coords; curve order computed on the fly), `Forest{D}` = sorted leaf vector + `generation` counter + connectivity (one brick, or patches and their glue table, M17); neighbor finding (oriented across a rotating seam or a glued face), `refine!`/`coarsen!`, `balance!` (conformity at a seam and a glued face) |
-| geometry | `geometry.jl` | key + stored cell index → physical coordinates (logical, patch by patch, on a forest of patches); `block_origins`, `block_lows`, `block_bases`, `block_spacings` and `block_patches`; `nodeposition`, which forms every position, is in `storage.jl` |
+| geometry | `geometry.jl` | key + stored cell index → physical coordinates (chart coordinates, patch by patch, on a forest of patches); `block_origins`, `block_lows`, `block_bases`, `block_spacings` and `block_patches`; `nodeposition`, which forms every position, is in `storage.jl` |
 | storage | `storage.jl` | `FieldSet`: one `(N+2G₁+c₁, …, N+2G_D+c_D, nvars, nblocks)` array over all leaves, ghosts included; the per-dimension `G` and the centering live here, not on the forest, and so do `parity`, `rotation` and their tables; `RotationPair` |
 | operators | `operators.jl` | `Operators` (family + orders), `check_operators`, Lagrange weights |
 | exchange | `schedule.jl`, `ghosts.jl` | `GhostSchedule` (built when the tree changes) and `fill_ghosts!` (replays it) |
@@ -8056,7 +8161,7 @@ brick through the layout map (to 1e-14 where refined beside the glue,
 whose sums run in another order); the annulus, every 2D centering and
 the element one, each ghost what the patch across owns; the cubed
 sphere, every cell and vertex set refused and an element set exact.
-`WithPatch`: two patches on one logical box filled through it, so that
+`WithPatch`: two patches on one chart box filled through it, so that
 they hold different data at the same position, in `D = 1, 2, 3`, equal
 to the brick through the layout; every boundary form handed each outer
 ghost its block's patch on the ring; on a brick the forms with and

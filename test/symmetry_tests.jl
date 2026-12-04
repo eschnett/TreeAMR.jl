@@ -2,7 +2,7 @@
 # CODE.md). Step 2: the kinds of a patch's own faces, a mirror face's label
 # and the parity declared under it. The oracle is a brick with reflecting
 # and outflow faces, laid out as two patches whose axes are swapped, so
-# that a mirror plane is a different logical face on each patch; the
+# that a mirror plane is a different chart face on each patch; the
 # reflecting and outflow tests hold the brick's faces against the full
 # domain.
 
@@ -55,7 +55,7 @@ mirrored_brick(patched, place, roots, reflecting, outflow) =
            leaves=laid_out_leaves(patched, place, roots))
 
 # Two variables, the second odd under mirror label 2 (the brick's axis 2)
-# and even elsewhere, so that a parity taken along the patch's logical
+# and even elsewhere, so that a parity taken along the patch's chart
 # dimension rather than its label has the wrong sign.
 mirror_parity(D) = [ntuple(_ -> EvenParity, D),
                     ntuple(d -> d == 2 ? OddParity : EvenParity, D)]
@@ -202,7 +202,7 @@ end
     # Each refusal names what the face would contradict: a label outside
     # the axes, a face both mirrored and extrapolated, a glued face made a
     # wall, a face set by the forest-wide keyword too, one label on two
-    # logical axes of a patch, a shape that is not one pair per dimension,
+    # chart axes of a patch, a shape that is not one pair per dimension,
     # and a field set without a parity under a label some face mirrors.
     glue = patch_glue_both((1, 1, 2), (2, 1, 1), (1, 2))
     two(m1, m2; kw...) = Forest([(roots=(2, 2), m1...), (roots=(2, 2), m2...)]; N=4,
@@ -213,7 +213,7 @@ end
     @test_throws "is glued to face" two((mirror=((0, 1), (0, 0)),), ())
     @test_throws "is set one way" two((mirror=((0, 0), (2, 0)),), ();
                                       reflecting=((false, false), (true, false)))
-    @test_throws "two logical axes of one patch" two((mirror=((1, 0), (1, 0)),), ())
+    @test_throws "two chart axes of one patch" two((mirror=((1, 0), (1, 0)),), ())
     @test_throws "is not 2 pairs" two((mirror=((0, 0),),), ())
     @test_throws "is not 2 pairs" two((outflow=((0, 0), (0, 0)),), ())
     @test_throws "and the kinds of its own faces" two((walls=1,), ())
@@ -231,7 +231,7 @@ end
     # the face's label: the second variable, odd under label 2, must be
     # zero on the plane of brick axis 2 after a fill, however the data
     # disagreed there, and the first, even, untouched. A parity read along
-    # the patch's logical dimension zeroes the wrong variable. And the
+    # the patch's chart dimension zeroes the wrong variable. And the
     # trapezoid's weights at the patch's own wall: `total_mass` is the
     # brick's, the sum running in another order (to a few ulp).
     D = length(roots)
@@ -340,7 +340,7 @@ end
     # kinked entry's copies are refused. The brick seam written as a glue
     # holds the seam's stored points bit for bit, so `Lagrange` at
     # `PatchPoint`s must give the seam's answers bit for bit: inside, with
-    # logical derivatives, and beyond the seam, folded by the turned entry
+    # chart derivatives, and beyond the seam, folded by the turned entry
     # rather than by the seam's rotation, the value.
     for C in (cellcentered(2), vertexcentered(2))
         brick, patched = seam_forests(2, kind; N=8)
@@ -588,7 +588,7 @@ end
     # rounding. A `PatchPoint` past the plane, without an atlas, gets its
     # value; past a patch's own symmetry face its derivatives, which only
     # the atlas's maps can carry back, are refused with the reason, while
-    # past a forest-wide mirror they are flipped logically, as before.
+    # past a forest-wide mirror they are flipped in chart coordinates, as before.
     function element_strip(forest, full)
         nv = length(strip_data(Val(sym), (0.0, 0.0)))
         fs = FieldSet(forest, nv; G=1, centering=elementcentered(2), P=3,
@@ -624,7 +624,7 @@ end
         kind in (:quarter, :half)
     # A brick's quadrant (or half plane) written as one patch glued to
     # itself by a turn, through the identity atlas, against the full plane:
-    # points beyond the seam are folded logically across the turned entry
+    # points beyond the seam are folded in chart coordinates across the turned entry
     # and their derivatives carried back by the turn in physical space. The
     # data have the symmetry — a scalar a quarter turn leaves alone and its
     # gradient, a vector that turns with the plane — so the folded answer

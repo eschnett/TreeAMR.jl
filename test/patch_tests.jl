@@ -8,7 +8,7 @@
 # written out independently of the glue table: by hand for the small
 # forests, and for the cubed sphere by folding a point that leaves one face
 # of the cube over the edge onto the next. The tree's answer is a node at
-# a level; the oracle's is the region of logical space beyond a block,
+# a level; the oracle's is the region of chart coordinates beyond a block,
 # carried across the face and intersected with the leaves of the patch it
 # lands in.
 #
@@ -170,7 +170,7 @@ end
     @test_throws "is ambiguous on a forest of 2 patches" root_index(forest, (0, 0))
     @test_throws "is not a patch of the forest" root_index(forest, 3, (0, 0))
     @test block_patches(forest) == Int32[fill(1, 6); fill(2, 6)]
-    # Each patch's own logical box, with the one cell size.
+    # Each patch's own chart box, with the one cell size.
     @test block_origin(forest, forest.leaves[7]) == (0.0, 5.0)
     @test block_origin(forest, forest.leaves[12]) == (2.0, 6.0)
     @test all(==(root_spacing(forest)), block_spacings(forest))
@@ -417,7 +417,7 @@ end
 
 @testset "The annulus fills every ghost across its glue from the patch across: $C" for C in
                                                                                          PATCH_CENTERINGS_2D
-    # The milestone's acceptance mesh: a ring of patches over one logical box
+    # The milestone's acceptance mesh: a ring of patches over one chart box
     # each, glued end to end, with no patch corner, so every centering runs.
     # Given different data on every patch, every ghost across a glued face
     # must hold what the donor the ring's own map names owns at that point,
@@ -439,7 +439,7 @@ end
 end
 
 @testset "A cubed sphere refuses its patch corners and fills an element set exactly" begin
-    # Six patches over one logical box each, glued along both tangential
+    # Six patches over one chart box each, glued along both tangential
     # dimensions with swapped and reversed axes: a block in the corner of a
     # face has a ghost region beyond two glued faces at once, which a cell-
     # or vertex-centered set would read and the fill cannot fill, so its
@@ -620,7 +620,7 @@ end
 
 @testset "Patches with identical extents fill and exchange correctly: D=$D" for D in (1, 2,
                                                                                     3)
-    # Two patches on one logical box: a position alone does not say which
+    # Two patches on one chart box: a position alone does not say which
     # of them a point is in, so a callback handed the position only would
     # give them the same data. Handed the patch through WithPatch, each
     # patch is filled through its own map, initial data and boundary values
@@ -643,7 +643,7 @@ end
         fill_by_coordinates!(WithPatch(fp), fsp)
         fill_by_coordinates!(WithPatch(AllVariables(all2)), fsa)
         fill_by_coordinates!(f, fsb)
-        # The two patches hold different data at the same logical position
+        # The two patches hold different data at the same chart position
         # (refined, a 1D pair has no two such blocks at one level).
         ps, origins = block_patches(patched), block_origins(patched)
         twins = [(a, b) for a in 1:nblocks(fsp), b in 1:nblocks(fsp)
@@ -670,7 +670,7 @@ end
 end
 
 @testset "WithPatch hands each outer ghost its block's patch, on every form" begin
-    # The annulus' four patches share one logical box, and its radial faces
+    # The annulus' four patches share one chart box, and its radial faces
     # are outer: a boundary hook must be handed, at every point of every
     # region it fills, that point's position, the variable, the region's
     # direction and the patch of the block, which the position alone does
@@ -761,7 +761,7 @@ end
 end
 
 @testset "PatchPoints on the annulus are the brick of four times the roots, bit for bit" begin
-    # A logical point in patch p of the four-patch ring is the point two
+    # A chart point in patch p of the four-patch ring is the point two
     # roots per patch along the brick of eight roots, so with the same
     # data in the same blocks the two must read the same nodes with the
     # same weights. A search that ignored the patch's first root, or a
@@ -796,7 +796,7 @@ end
 end
 
 @testset "A PatchGrid is its PatchPoints, in the grid's order" begin
-    # A viewer samples each patch on a logical grid; the grid must locate
+    # A viewer samples each patch on a chart grid; the grid must locate
     # in the patch it names, point for point as the array of PatchPoints.
     ring = patch_ring(4, (2, 1))
     fs = FieldSet(ring, 1; G=1, centering=elementcentered(2), P=1)

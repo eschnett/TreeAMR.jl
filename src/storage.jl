@@ -1249,7 +1249,7 @@ with `g(x, p, δ) -> vals`. `WithPatch` goes outside, since it adds an
 argument to whatever form it wraps. The forms without it are unchanged.
 
 The reason is that a position does not say which patch it is in. The
-coordinates of a forest of patches are logical, patch by patch, and the
+coordinates of a forest of patches are chart coordinates, patch by patch, and the
 patches' boxes may overlap or coincide — the six faces of a cubed sphere
 are all naturally `[-1, 1]² × [r₀, r₁]` — so the application, whose map
 from each patch's box to space it is, needs the patch to place a point.

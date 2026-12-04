@@ -126,7 +126,7 @@ end
 
 # --- test atlases (M19) --------------------------------------------------------
 #
-# Each is a map of a brick's or a patch's logical coordinates `ξ` to
+# Each is a map of a brick's or a patch's chart coordinates `ξ` to
 # physical ones `x`, with its inverse in closed form for `chart_locate`,
 # and an independent `inverse_derivs(atlas, x)`: `ξ`, `K[a][i] = ∂ξᵃ/∂xⁱ`
 # and `S[a][i][j] = ∂²ξᵃ/∂xⁱ∂xʲ`, differentiated by hand from the inverse,
@@ -183,7 +183,7 @@ inverse_derivs(a::ShearAtlas, x) =
      (((0.0, 0.0), (0.0, 0.0)), ((-2a.c, 0.0), (0.0, 0.0))))
 
 # The physical derivative `m` of `u = g ∘ ξ(x)` at `x`, from the exact
-# logical derivatives `dm(ξ, v, ·)` of `g` and the inverse's derivatives.
+# chart derivatives `dm(ξ, v, ·)` of `g` and the inverse's derivatives.
 function physical_oracle(atlas, dm, x, v, m)
     D = length(x)
     ξ, K, S = inverse_derivs(atlas, x)

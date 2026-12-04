@@ -97,7 +97,7 @@ M17, released in 0.2.8, glues several bricks of roots, *patches*, at
 their faces, for an annulus or a cubed sphere on uniform meshes (see
 [Forests of patches](@ref)). M19, released in 0.2.9, interpolates
 element sets through the element's own polynomial and forests of
-patches at logical points or, through the application's atlas, physical
+patches at chart points or, through the application's atlas, physical
 ones ([`locate`](@ref), [`ElementPolynomial`](@ref)). M20, released in
 0.2.12, fills a finite-difference set's ghosts across a glue by
 interpolation through the atlas, for the kinked maps of a cubed sphere
@@ -504,11 +504,11 @@ See "Half turn" under "Domain and boundaries" and *Half turns* under
 
 A forest may also be several bricks of roots, **patches**, glued at
 their faces (M17), for a domain that no one brick covers: an annulus, a
-cubed sphere. Each patch has its own `roots` and its own logical
-`extents`, and `glue` lists, for each glued face `(patch, dim, side)`,
-the face across it and the signed axis permutation `map` that carries
+cubed sphere. Each patch has its own `roots` and its own `extents` in
+chart coordinates, and `glue` lists, for each glued face `(patch, dim,
+side)`, the face across it and the signed axis permutation `map` that carries
 this patch's axes onto that patch's, both directions of every gluing.
-The coordinates stay logical, patch by patch: the map from a patch's box
+The coordinates are chart coordinates, patch by patch: the map from a patch's box
 to space is the application's, and the boxes may coincide, so a
 callback is told the patch of its point by wrapping it in
 [`WithPatch`](@ref). Four patches with one box, glued around a ring by
@@ -554,7 +554,7 @@ set that copies across a glue, unless both orders of crossing the two
 faces agree, as at a turn's axis. A set interpolated across a glue
 (`glue = :interpolate`) has a source there like any other ghost, and
 element sets are filled on faces only and never reach one, so a cubed
-sphere runs both. A logical position names a point in each patch, so
+sphere runs both. A chart position names a point in each patch, so
 point location on a forest of patches takes a [`PatchPoint`](@ref), or a
 physical point through the application's atlas (see [Interpolating to
 points](@ref)). See "A multi-patch forest" under "Domain and boundaries"
@@ -566,7 +566,7 @@ ball of patches is computed in a half, a quarter or an eighth of it. A
 faces kinds, `mirror = ((k_lo, k_hi), …)`, the mirror label of each
 reflecting face — the axis its plane is normal to — and 0 elsewhere,
 and `outflow = ((lo, hi), …)`. A field set's `parity` is then declared
-per label, so a plane that is a different logical face on each patch
+per label, so a plane that is a different chart face on each patch
 reflects each variable as the plane's own axis says. A **turn** about an
 axis is a glue entry with `turn = r`, the quarter turns that carry a
 point beyond the face to its image, and the forest names the turn's
@@ -813,7 +813,7 @@ julia> r.inside
 ```
 
 On a forest of patches a position names a point in every patch whose box
-holds it, so a point is a [`PatchPoint`](@ref)`(ξ, p)`, a logical
+holds it, so a point is a [`PatchPoint`](@ref)`(ξ, p)`, a chart
 position in patch `p`. `Lagrange` reads ghosts, so it takes a set built
 with `glue = :interpolate`, whose ghosts across a glue are interpolated
 onto each patch's grid, and refuses one that copies them across a glue

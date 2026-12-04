@@ -422,7 +422,7 @@ element_workload(Val(3); roots=2, N=4, P=1, periodic=true)
 # A glued face is filled by the same `run_phase!` over the same kind of
 # groups, but a glued group reads its source through the glue's axis map,
 # and the boundary hook is handed each block's patch. Three forests: the
-# annulus, four patches of one logical box each around a ring, glued with
+# annulus, four patches of one chart box each around a ring, glued with
 # the identity, every centering, the wave evolved on the two that carry
 # it; a brick cut in two with its second half laid out with the axes
 # swapped and both reversed, refined beside the glue, so that phase 2

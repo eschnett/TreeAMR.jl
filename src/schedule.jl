@@ -403,7 +403,7 @@ end
 # mirror label of the face the target is mirrored across (M21), where it
 # differs from the dimension itself, and 0 elsewhere: the parity the
 # kernel multiplies by is the variable's under that label, so two blocks
-# whose walls mirror one logical dimension under different labels do not
+# whose walls mirror one chart dimension under different labels do not
 # share a group (`labelled_mirror`). Zero on a brick, whose labels are its
 # dimensions, so that a brick's keys are what they were.
 struct GroupKey{D}

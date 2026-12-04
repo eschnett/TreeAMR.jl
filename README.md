@@ -68,7 +68,7 @@ coupling that keeps a summation-by-parts scheme's discrete energy an
 exact invariant.
 M17 glues several bricks of roots, patches, at their faces, their axes
 permuted and reversed as each glue says, for an annulus or a cubed
-sphere on uniform meshes; the coordinates stay logical, patch by patch,
+sphere on uniform meshes; the coordinates are chart coordinates, patch by patch,
 and the application's map places each patch's points. It is
 accepted by TreeWaveOLDG, whose scalar wave converges at order `P` on a
 four-patch annulus, and was released in 0.2.8.

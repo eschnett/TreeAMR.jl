@@ -827,7 +827,7 @@ end
 # Physical points over the annulus's bounding box, its hole and corners
 # included, located once through the atlas and routed to the owners of
 # their blocks, then evaluated with physical gradients and an excluded
-# region; logical PatchPoints in every patch; and the element lattice,
+# region; PatchPoints in chart coordinates in every patch; and the element lattice,
 # which every rank evaluates alone. Each rank asks for its own uneven
 # slice, so the values gathered in rank order are the serial ones.
 function located_case(tag)
@@ -857,7 +857,7 @@ function located_case(tag)
           for j in 1:97]
     q = interpolate(fs, qs[RANK == 0 ? (1:97) : (1:0)], ElementPolynomial();
                     derivs=((0, 0), (1, 1)))
-    emit(tag, "logical", digest(gathered(forest, q.values)))
+    emit(tag, "chart", digest(gathered(forest, q.values)))
     lat = interpolate(fs, element_lattice(fs, 2), ElementPolynomial())
     emit(tag, "lattice", length(gathered(forest, lat.inside)),
          digest(gathered(forest, lat.values)))
@@ -1148,7 +1148,7 @@ end
 
 # --- forests of patches (M17) ----------------------------------------------
 
-# The annulus, four patches of `(2, 2)` roots on one logical box each,
+# The annulus, four patches of `(2, 2)` roots on one chart box each,
 # glued around a ring with the identity, and a cubed-sphere shell, six
 # faces of `(2, 2, 1)` roots glued along both tangents with swapped and
 # reversed axes, whose patch corners leave the element set as the one it
