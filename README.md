@@ -40,7 +40,7 @@ and forests of patches, through an application's atlas, came with
 across a glue, for finite differences on a cubed sphere, came with
 0.2.12, and TreeWave's wave runs on them on the seven-patch ball. M23 lets
 `Lagrange` interpolate such a set at physical points on a forest of
-patches. M24, implemented and not yet released, lets a field set name
+patches. M24, released in 0.3.6, lets a field set name
 its variables as components of Cartesian tensors (`TensorField`), from
 which what every mirror and turn does to them follows. M7 is measured on a
 cluster: weak scaling to four nodes, the distributed run on CUDA GPUs

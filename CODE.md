@@ -17,8 +17,8 @@ the annulus and the seven-patch ball; TreeWaveOLDG on TreeMultiPatch and
 TreeMultiPatch's registration remain. M23, `Lagrange` on a forest of
 patches for a set interpolated across its glues, is implemented
 ([Interpolation on element sets and patches](#interpolation-on-element-sets-and-patches)).
-M24, variables declared as tensor components, is implemented and not
-yet released, ahead of TreeGRRMHD's AMR-16
+M24, variables declared as tensor components, is released in 0.3.6,
+ahead of TreeGRRMHD's AMR-16
 ([Variables and their symmetries](#variables-and-their-symmetries)).
 Next is visualization export
 (M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
@@ -1972,7 +1972,7 @@ declared up front:
 
 ### Variables and their symmetries
 
-*(M24, implemented and not yet released; how the design came about is
+*(M24, released in 0.3.6; how the design came about is
 under "Domain and boundaries" in
 [HISTORY.md](HISTORY.md#domain-and-boundaries), the record under M24 in
 [HISTORY.md](HISTORY.md#m24--variables-as-tensor-components).)*

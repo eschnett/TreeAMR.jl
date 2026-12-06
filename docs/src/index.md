@@ -111,7 +111,7 @@ and released in 0.3.1, gives a forest of patches the symmetries a brick
 has — mirror planes as faces of each patch they cut, and quarter and
 half turns as glue entries — so that a ball of patches can be computed
 in a half, a quarter or an eighth of it (see [Forests of
-patches](@ref)). M24, implemented and not yet released, lets a field set
+patches](@ref)). M24, released in 0.3.6, lets a field set
 name its variables as tensor components instead of declaring their
 parities and turns by hand (see [Variables as tensor components](@ref)).
 Next is visualization export (M9b).

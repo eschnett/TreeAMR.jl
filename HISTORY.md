@@ -7476,6 +7476,25 @@ M12 was decided with Erik, after M7 and before M9b.
     chart-point line, `logical` before the rename of
     [Domain and boundaries](#domain-and-boundaries). The docs build,
     doctests included, passes.
+  - *The checks before the release*, on the merge of `main` (0.3.5) into
+    the branch: the local run (436 s) and Metal's `gpu_tests` (1037
+    tests, 373 s) on the laptop; the gate, its CPU half on Symmetry
+    (bounds 400 s, threads 396 s, MPI 438 s) and its device half on
+    Trillium's H100s, since Symmetry's H200s were taken (375, 389 and
+    169 s); TreeWave's suite and TreeHydro's (12716 tests) on Symmetry;
+    and TreeIOHDF5's on Trillium (1250 tests). TreeIOHDF5's suite run
+    first on Symmetry, whose site Julia is 1.14.0-beta2, failed 4 tests
+    for a reason of its own: 1.14 prints `MultiFloat{Float32, 2}` by
+    its alias, `Float32x2`, and TreeIOHDF5 names a limb type in a file
+    and matches it on load by the printed name; on Julia 1.13, the
+    floor and CI's version, it passes.
+  - *The release*: merged as eschnett/TreeAMR.jl#66 and released as
+    0.3.6 on 2026-12-06; TreeIOHDF5 needs a compat-only release that
+    accepts it.
+  - *Left out, for later*: the chart basis, a field's components across
+    sets beyond a `RotationPair`, and anything a glue does to components
+    (TreeGRRMHD's AMR-16 and AMR-17); variable names in `show` and in
+    checkpoints; porting the downstreams to `components`.
 
 ## Downstream checks
 
@@ -8273,5 +8292,8 @@ it, a repository that used them took TreeAMR from `main` through
 its axes when it is interpolated across its glues or unified without a
 ghost fill, as the ghost fill of a set that copies already did, and a
 unify schedule for a set that copies onto a patch corner's line, as the
-ghost fill already did ([Ghost filling](#ghost-filling)). The repository keeps no changelog;
+ghost fill already did ([Ghost filling](#ghost-filling)). 0.3.6
+(2026-12-06) lets a field set declare its variables as components of
+Cartesian tensors, from which its parities and turns follow (M24),
+opt-in and so a patch release. The repository keeps no changelog;
 the release commit says what changed.
