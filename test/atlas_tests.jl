@@ -4,19 +4,19 @@
 #
 # The oracle of every derivative is the inverse map differentiated by
 # hand (`inverse_derivs` in `helpers/interpolate.jl`), never the
-# package's `J⁻¹` and `H`; the fields are polynomials in the logical
+# package's `J⁻¹` and `H`; the fields are polynomials in the chart
 # coordinates, so that the interpolation itself is exact and every
 # difference is the chain rule's.
 
 # An element set of order `P` over `interp_forest`'s three levels, filled
-# with `f` in logical coordinates.
+# with `f` in chart coordinates.
 function atlas_element_set(D, P, f; N=2 * (P + 1))
     fs = FieldSet(interp_forest(D; N=N), 2; G=1, centering=elementcentered(D), P=P)
     fill_by_coordinates!(f, fs)
     return fs
 end
 
-# Physical points: random logical ones in `[-1, 1]^D` mapped forward.
+# Physical points: random chart positions in `[-1, 1]^D` mapped forward.
 atlas_points(rng, atlas, D, n) =
     [TreeAMR.chart_map(atlas, ntuple(_ -> 2rand(rng) - 1, D), 1) for _ in 1:n]
 
@@ -60,7 +60,7 @@ atlas_points(rng, atlas, D, n) =
 end
 
 @testset "multi_indices lists the value, the gradient and the Hessian in order" begin
-    # The chain rule finds each logical derivative by its position in
+    # The chain rule finds each chart derivative by its position in
     # this list; a reordering would mix the Hessian's entries.
     @test multi_indices(Val(2), 0) == ((0, 0),)
     @test multi_indices(Val(2), 1) == ((0, 0), (1, 0), (0, 1))
@@ -75,7 +75,7 @@ end
 end
 
 @testset "The identity atlas changes nothing, across a reflecting wall too" begin
-    # The fold's signs apply to the logical derivatives before the chain
+    # The fold's signs apply to the chart derivatives before the chain
     # rule, and the chain rule through the identity multiplies by exact
     # ones and zeros, so the values must be the ones without an atlas bit
     # for bit — beyond the wall as well, where a sign applied twice or not
@@ -98,7 +98,7 @@ end
 
 @testset "On the annulus the atlas chooses each point's patch" begin
     # The atlas folds the angle and picks the patch; TreeAMR then locates
-    # the logical position there, as for the PatchPoint it amounts to. A
+    # the chart position there, as for the PatchPoint it amounts to. A
     # point in the hole is marked, not taken from the nearest patch.
     ring = patch_ring(4, (2, 1))
     fs = FieldSet(ring, 1; G=1, centering=elementcentered(2), P=1)
@@ -185,9 +185,9 @@ TreeAMR.chart_locate(::WrongPatchAtlas, x) = (x, 2)
     @test_throws "one brick, patch 1" locate(fs.forest, xs; atlas=WrongPatchAtlas())
     @test_throws "a PatchPoint names its patch already" locate(
         fs.forest, [PatchPoint((0.1, 0.2), 1)]; atlas=LocateOnlyAtlas())
-    # A physical second derivative mixes every logical one of its order,
+    # A physical second derivative mixes every chart derivative of its order,
     # which an element of order 1 does not have.
     e1 = atlas_element_set(2, 1, f)
-    @test_throws "mixes every logical one" interpolate(
+    @test_throws "mixes every chart derivative" interpolate(
         e1, xs, ElementPolynomial(); derivs=((1, 1),), atlas=IdentityAtlas{2}())
 end

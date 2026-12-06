@@ -36,7 +36,7 @@ positions
 
 ## The atlas
 
-An application's maps between physical space and its patches' logical
+An application's maps between physical space and its patches' chart
 coordinates, recognised by these methods alone.
 
 ```@docs

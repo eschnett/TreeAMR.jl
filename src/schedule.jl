@@ -362,9 +362,9 @@ end
 #
 # `mirror` is the mirror state per dimension of a transfer across a
 # reflecting or outflow face (M10): 0 for an ordinary dimension, 1 for
-# rows mirrored across a reflecting wall, 2 for the derived upper wall
-# row of a vertex-like dimension, 3 for rows clamped onto the nearest
-# owned row at an outflow face. It changes the stencils, and — through
+# rows mirrored across a reflecting wall, 2 for stage P's projection of a
+# wall plane onto its own mirror image (M22), 3 for rows clamped onto the
+# nearest owned row at an outflow face. It changes the stencils, and — through
 # the parity factor of states 1 and 2 — what the kernel does with their
 # result, so it is part of the key. Everything that is not a mirror
 # transfer has all zeros.
@@ -403,7 +403,7 @@ end
 # mirror label of the face the target is mirrored across (M21), where it
 # differs from the dimension itself, and 0 elsewhere: the parity the
 # kernel multiplies by is the variable's under that label, so two blocks
-# whose walls mirror one logical dimension under different labels do not
+# whose walls mirror one chart dimension under different labels do not
 # share a group (`labelled_mirror`). Zero on a brick, whose labels are its
 # dimensions, so that a brick's keys are what they were.
 struct GroupKey{D}
@@ -3240,14 +3240,17 @@ GhostSchedule(fs::FieldSet{T,D}, operators::Operators; atlas=nothing) where {T,D
     GhostSchedule(fs.forest, operators; G=fs.G, centering=fs.centering, P=fs.P,
                   glue=fs.glue, atlas=atlas, T=T,
                   backend=get_backend(fs.work),
-                  parity=stage_p_parities(fs))
+                  parity=stage_p_parities(fs), action=actionhash(fs))
 
 function GhostSchedule(forest::Forest{D,R}, operators::Operators;
                        G::Union{Integer,Tuple{Vararg{Integer}}},
                        centering=cellcentered(D), P::Integer=0,
                        glue::Symbol=:copy, atlas=nothing,
                        T::Type=R, backend::Backend=CPU(),
-                       parity::Vector{NTuple{D,Parity}}=NTuple{D,Parity}[]) where {D,R}
+                       parity::Vector{NTuple{D,Parity}}=NTuple{D,Parity}[],
+                       action::UInt=UInt(0)) where {D,R}
+    # `action` is the set's `actionhash` when built from one (M24), which the
+    # ranks compare with the layout; `0` for a schedule built from keywords.
     N = forest.N
     # The build is collective over a distributed forest (M7): the ranks
     # agree that their forests and layouts are the same, and a refusal
@@ -3287,7 +3290,7 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
                             operators.restriction, operators.bounded,
                             operators.vertex_prolongation, glue, operators.glue,
                             interpolates(forest, glue) ? hash(atlas) : UInt(0), T,
-                            nameof(typeof(backend)))
+                            nameof(typeof(backend)), action)
         return (gs, cs, ss, order), layout
     end
     ghosts::NTuple{D,Int}, centers::NTuple{D,Symbol}, stags::NTuple{D,Int}, order::Int =

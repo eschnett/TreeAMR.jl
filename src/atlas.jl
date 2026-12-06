@@ -1,5 +1,5 @@
 # The application's atlas (M19): the maps between physical space and the
-# logical coordinates of a forest's patches, through which `locate` takes
+# chart coordinates of a forest's patches, through which `locate` takes
 # physical positions and `interpolate` returns physical derivatives.
 #
 # TreeAMR carries no maps ("A multi-patch forest" in CODE.md); an atlas is
@@ -14,7 +14,7 @@
 """
     TreeAMR.chart_locate(atlas, x) -> (ξ, p) or nothing
 
-The logical position `ξ::NTuple{D}` in patch `p::Int` of the physical
+The chart position `ξ::NTuple{D}` in patch `p::Int` of the physical
 point `x::NTuple{D,T}`, or `nothing` when `x` lies in no patch — in an
 annulus's hole, beyond a ball's surface. The application defines it for
 its atlas; [`locate`](@ref) calls it for every point.
@@ -53,7 +53,7 @@ end
 """
     TreeAMR.chart_map(atlas, ξ, p) -> x
 
-The physical position of logical position `ξ` in patch `p`: the inverse
+The physical position of chart position `ξ` in patch `p`: the inverse
 of [`chart_locate`](@ref TreeAMR.chart_locate). Needed for an `exclude`
 region with an atlas, which is physical, and for [`positions`](@ref).
 """
@@ -214,15 +214,15 @@ end
     return i, j
 end
 
-# Physical derivative `m` of variable `iv` at point `j`, from the logical
-# derivatives of `multi_indices(Val(D), order)` in `logical`:
+# Physical derivative `m` of variable `iv` at point `j`, from the chart
+# derivatives of `multi_indices(Val(D), order)` in `chartderivs`:
 #
 #   ∂ᵢu    = Kᵃᵢ ∂ₐũ
 #   ∂ᵢ∂ⱼu  = Kᵃᵢ Kᵇⱼ ∂ₐ∂ᵦũ − (Kᵃₖ Hᵏ_bc Kᵇᵢ Kᶜⱼ) ∂ₐũ
-@inline function physical_derivative(logical, iv, j, m::NTuple{D,Int}, K, H) where {D}
-    T = eltype(logical)
+@inline function physical_derivative(chartderivs, iv, j, m::NTuple{D,Int}, K, H) where {D}
+    T = eltype(chartderivs)
     o = sum(m)
-    o == 0 && return logical[iv, 1, j]
+    o == 0 && return chartderivs[iv, 1, j]
     if o == 1
         i = 0
         for d in 1:D
@@ -230,14 +230,14 @@ end
         end
         s = zero(T)
         for a in 1:D
-            s += K[a][i] * logical[iv, 1 + a, j]
+            s += K[a][i] * chartderivs[iv, 1 + a, j]
         end
         return s
     end
     i, jj = second_dims(m)
     s = zero(T)
     for a in 1:D, b in 1:D
-        l2 = logical[iv, 1 + D + pairindex(min(a, b), max(a, b), D), j]
+        l2 = chartderivs[iv, 1 + D + pairindex(min(a, b), max(a, b), D), j]
         s += K[a][i] * K[b][jj] * l2
     end
     for a in 1:D
@@ -245,7 +245,7 @@ end
         for k in 1:D, b in 1:D, cc in 1:D
             c += K[a][k] * H[k][b][cc] * K[b][i] * K[cc][jj]
         end
-        s -= c * logical[iv, 1 + a, j]
+        s -= c * chartderivs[iv, 1 + a, j]
     end
     return s
 end
@@ -257,7 +257,7 @@ end
 
 # The requested physical derivatives of point `j`, or `fill` for a point
 # outside.
-@inline function chain_point!(values, logical, ξs, patches, inside, atlas, ::Val{MS},
+@inline function chain_point!(values, chartderivs, ξs, patches, inside, atlas, ::Val{MS},
                               ::Val{O}, fillvalue, j) where {MS,O}
     nv = size(values, 1)
     if !inside[j]
@@ -271,23 +271,23 @@ end
     K = chart_K(atlas, ξ, p, Val(O))
     H = chart_H(atlas, ξ, p, Val(O))
     for k in 1:length(MS), iv in 1:nv
-        values[iv, k, j] = physical_derivative(logical, iv, j, MS[k], K, H)
+        values[iv, k, j] = physical_derivative(chartderivs, iv, j, MS[k], K, H)
     end
     return nothing
 end
 
-@kernel function chain_kernel!(values, @Const(logical), @Const(ξs), @Const(patches),
+@kernel function chain_kernel!(values, @Const(chartderivs), @Const(ξs), @Const(patches),
                                @Const(inside), atlas, ::Val{MS}, ::Val{O},
                                fillvalue) where {MS,O}
     j = @index(Global, Linear)
-    chain_point!(values, logical, ξs, patches, inside, atlas, Val(MS), Val(O), fillvalue,
-                 j)
+    chain_point!(values, chartderivs, ξs, patches, inside, atlas, Val(MS), Val(O),
+                 fillvalue, j)
 end
 
-# The chain rule over a batch, on the backend of `values`: the logical
-# derivatives `logical` of `multi_indices(Val(D), order)` mapped to the
+# The chain rule over a batch, on the backend of `values`: the chart
+# derivatives `chartderivs` of `multi_indices(Val(D), order)` mapped to the
 # physical ones `ms` at each point's `ξ` in its patch.
-function launch_chain!(values, logical, pts::LocatedPoints, atlas, ms, fillvalue)
+function launch_chain!(values, chartderivs, pts::LocatedPoints, atlas, ms, fillvalue)
     npts = length(pts)
     npts == 0 && return values
     backend = get_backend(values)
@@ -299,10 +299,10 @@ function launch_chain!(values, logical, pts::LocatedPoints, atlas, ms, fillvalue
         turn = patch_turn(forest)
         plane = turn === nothing ? (0, 0) : turn[1]
         pointkernel(chain_folded_kernel!, backend, npts)(
-            values, logical, pts.y, folded_patches(forest, pts), pts.code, pts.inside,
+            values, chartderivs, pts.y, folded_patches(forest, pts), pts.code, pts.inside,
             atlas, plane, Val(ms), Val(O), fillvalue; ndrange=npts)
     else
-        pointkernel(chain_kernel!, backend, npts)(values, logical, pts.ξ, pts.patch,
+        pointkernel(chain_kernel!, backend, npts)(values, chartderivs, pts.ξ, pts.patch,
                                                   pts.inside, atlas, Val(ms), Val(O),
                                                   fillvalue; ndrange=npts)
     end
@@ -310,36 +310,11 @@ function launch_chain!(values, logical, pts::LocatedPoints, atlas, ms, fillvalue
     return values
 end
 
-# The physical symmetry of a fold (M21), as a signed permutation of the
-# axes: with `x = M x′` the point and the image it was folded to, `M` the
-# mirrors of the labels in `mask` then `turn` quarter turns in the plane
-# `(k1, k2)` (`e_k1 → e_k2`, `e_k2 → -e_k1`), `∂ᵢu(x) = sᵢ ∂′_{π(i)}` of
-# the turned variables at `x′`. Returns `(π, s)`.
-@inline function fold_axes(mask::Int, turn::Int, plane::NTuple{2,Int}, ::Val{D}) where {D}
-    k1, k2 = plane
-    # `M e_j = σ_j e_{τ(j)}`.
-    function column(j)
-        i, σ = j, (mask >> (j - 1)) & 1 == 1 ? -1 : 1
-        for _ in 1:turn
-            if i == k1
-                i = k2
-            elseif i == k2
-                i, σ = k1, -σ
-            end
-        end
-        return i, σ
-    end
-    cols = ntuple(column, Val(D))
-    π = ntuple(i -> something(findfirst(c -> c[1] == i, cols), i), Val(D))
-    s = ntuple(i -> cols[π[i]][2], Val(D))
-    return π, s
-end
-
 # The requested physical derivatives of point `j` of a symmetric forest
 # (M21): at its folded position `y` in the patch `patches[j]` it landed in,
 # each multi-index carried back by the fold's signed permutation.
-@inline function chain_folded_point!(values, logical, ys, patches, codes, inside, atlas,
-                                     plane, ::Val{MS}, ::Val{O}, fillvalue,
+@inline function chain_folded_point!(values, chartderivs, ys, patches, codes, inside,
+                                     atlas, plane, ::Val{MS}, ::Val{O}, fillvalue,
                                      j) where {MS,O}
     nv = size(values, 1)
     if !inside[j]
@@ -359,23 +334,27 @@ end
         ntuple(a -> ntuple(i -> T(a == i), Val(D)), Val(D))
     H = O >= 2 ? chart_H(atlas, y, q, Val(O)) :
         ntuple(_ -> ntuple(_ -> ntuple(_ -> zero(T), Val(D)), Val(D)), Val(D))
+    # The fold's map (M21, M24): the mirrors of the labels in the code's
+    # low bits, then its quarter turns in the plane of labels `plane`, with
+    # `x = M x′` the point and the image it was folded to. Each requested
+    # multi-index is carried as a symmetric tuple of indices:
+    # `∂_m u(x) = σ ∂′_{m′}` of the turned variables at `x′`.
     c = Int(codes[j])
-    π, s = fold_axes(c & ((1 << D) - 1), c >> D, plane, Val(D))
+    fmap = fold_map(c & ((1 << D) - 1), c >> D, plane)
     for k in 1:length(MS)
-        m = MS[k]
-        m′ = ntuple(e -> sum(ntuple(i -> π[i] == e ? m[i] : 0, Val(D))), Val(D))
-        σ = prod(ntuple(i -> isodd(m[i]) ? s[i] : 1, Val(D)))
+        m′, σ = multiindex_action(fmap, MS[k])
         for iv in 1:nv
-            values[iv, k, j] = σ * physical_derivative(logical, iv, j, m′, K, H)
+            values[iv, k, j] = σ * physical_derivative(chartderivs, iv, j, m′, K, H)
         end
     end
     return nothing
 end
 
-@kernel function chain_folded_kernel!(values, @Const(logical), @Const(ys), @Const(patches),
-                                      @Const(codes), @Const(inside), atlas, plane,
-                                      ::Val{MS}, ::Val{O}, fillvalue) where {MS,O}
+@kernel function chain_folded_kernel!(values, @Const(chartderivs), @Const(ys),
+                                      @Const(patches), @Const(codes), @Const(inside),
+                                      atlas, plane, ::Val{MS}, ::Val{O},
+                                      fillvalue) where {MS,O}
     j = @index(Global, Linear)
-    chain_folded_point!(values, logical, ys, patches, codes, inside, atlas, plane,
+    chain_folded_point!(values, chartderivs, ys, patches, codes, inside, atlas, plane,
                         Val(MS), Val(O), fillvalue, j)
 end

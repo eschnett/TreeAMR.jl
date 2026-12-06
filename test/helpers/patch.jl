@@ -337,7 +337,7 @@ const PATCH_LAYOUTS = [
 
 const PATCH_CENTERINGS_2D = patch_centerings(Val(2))
 # A brick of `(4, 2, …)` roots cut in two at `x = 2`, both halves on the same
-# logical box `[0, 2] × [0, 2] × …`, glued with the identity, and `place` the
+# chart box `[0, 2] × [0, 2] × …`, glued with the identity, and `place` the
 # map from a patch's root units to the brick's: the second patch is the
 # brick's upper half, two roots on.
 function same_box(::Val{D}) where {D}

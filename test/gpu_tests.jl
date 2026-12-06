@@ -658,7 +658,7 @@ end
         (bname, backend, types) in BACKENDS, T in types, D in (1, 2)
     # `WithPatch` (M17) is a third and fourth kernel for each coordinate
     # callback, reading the block's patch from an uploaded `Int32` array.
-    # Over two patches on one logical box, a callback that ignores the
+    # Over two patches on one chart box, a callback that ignores the
     # patch must fill bit for bit what the form without it does, and one
     # that uses it must see 1 and 2 where the two patches are, per variable
     # and all at once alike, initial data and boundary values.
@@ -1165,7 +1165,7 @@ end
     end
 end
 
-# A polynomial of degree five in each logical coordinate, different in
+# A polynomial of degree five in each chart coordinate, different in
 # each patch, in the element type of the position.
 gpu_glue_poly(ξ::NTuple{2}, p) =
     (u = ξ ./ 2; one(u[1]) / 2 + p * u[1]^5 + 2u[1]^3 * u[2]^4 - (p + 1) * u[2]^5 +

@@ -68,6 +68,7 @@ of them. Each milestone's steps are listed in its record under
   - [M21 — Symmetries on patches](#m21--symmetries-on-patches)
   - [M22 — Closed blocks](#m22--closed-blocks)
   - [M23 — Lagrange on sets interpolated across a glue](#m23--lagrange-on-sets-interpolated-across-a-glue)
+  - [M24 — Variables as tensor components](#m24--variables-as-tensor-components)
 - [Downstream checks](#downstream-checks)
 - [Development environment and CI](#development-environment-and-ci)
 - [Releases](#releases)
@@ -182,15 +183,19 @@ Symmetric walls are TreeGRRMHD's AMR-8 (2026-10-15; Erik chose its "option 1", a
 
 The multi-patch forest was raised on 2026-11-02, when Erik asked what TreeAMR would have to gain for a scalar wave on a multi-patch domain with uniform meshes in TreeWaveOLDG. Its four shape decisions were his the same day:
 - several root bricks glued at their faces, because inside a patch the neighbor arithmetic then stays what it is. The alternatives were a flat list of roots with a per-face table, p4est's connectivity exactly, which makes every root-level query a lookup and empties `root_position` and `root_index` of meaning; and the outer faces of one brick glued to each other, the smallest change, which forces every patch to one size and an awkward packing;
-- the coordinates left logical, with the curvilinear map, its Jacobian and its norms the application's. A forest that carried the maps would make `coordinates`, `fill_by_coordinates!`, the norms and `interpolate` physical, which is convenient downstream, but puts geometry that is physics in the mesh layer, has to be device-transportable, and turns `interpolate` into a root-finding problem;
+- the coordinates left as chart coordinates, with the curvilinear map, its Jacobian and its norms the application's. A forest that carried the maps would make `coordinates`, `fill_by_coordinates!`, the norms and `interpolate` physical, which is convenient downstream, but puts geometry that is physics in the mesh layer, has to be device-transportable, and turns `interpolate` into a root-finding problem;
 - uniform meshes only in the first milestone, which leaves out the oriented prolongation, restriction and balance that refinement across a glued face would need;
 - the quarter- and half-turn seams left exactly as they are, a second mechanism beside the connectivity, with whether they collapse into it judged from the finished code.
 
 It was specified as an open question of CODE.md and planned as M17 the same day (71827cc), and built the same day from an implementation plan, step by step, by Claude agents; the record is the M17 entry under [Milestones](#milestones).
 
-One decision of the specification was reversed by the implementation plan, before any code: patch extents were to have been pairwise disjoint, so that a logical position still named one point. That was dropped because nothing consumes the uniqueness once `locate_point` refuses a forest of patches — every kernel that carries a position gets its geometry from per-block arrays, and `coordinates` takes a block index — because it would have forced a cubed sphere's six natural `[−1, 1]²` boxes apart, and because it would have encoded the patch into floats for a device kernel to range-test back out. `block_patches` carries the patch as an integer instead, and `WithPatch` hands it to the callbacks.
+One decision of the specification was reversed by the implementation plan, before any code: patch extents were to have been pairwise disjoint, so that a chart position still named one point. That was dropped because nothing consumes the uniqueness once `locate_point` refuses a forest of patches — every kernel that carries a position gets its geometry from per-block arrays, and `coordinates` takes a block index — because it would have forced a cubed sphere's six natural `[−1, 1]²` boxes apart, and because it would have encoded the patch into floats for a device kernel to range-test back out. `block_patches` carries the patch as an integer instead, and `WithPatch` hands it to the callbacks.
 
 The construction (M17 step 1) departed from the plan in three places. The plan refused `periodic` together with glue; the forest refuses any `true` in `periodic` on the patches form, glue or not, since a wrap is a patch glued to its own opposite face and the two ways of saying it would otherwise both be accepted for one forest. It refuses a map that does not carry a face's normal onto the normal of the face across with the sign that makes a step out of the one a step into the other, which the plan did not list and which a map must satisfy for the affine map to be a gluing at all. And the glue table is dense, one entry per patch face at an index computed from `(patch, dim, side)`, rather than one entry per listed gluing: a step then finds its face's entry by arithmetic, and the index is canonical whatever order the caller listed the glue in, where the plan had taken the caller's order, the same on every rank because the call is collective. So two forests glued alike are one forest, digest and checkpoint included, however their glue was listed. Its cost is a limit of 127 faces, 21 patches in 3D, since the index travels as an `Int8` in `Crossing` and `GroupKey`; a cubed sphere has 36. `root_index(forest, pos)` refuses a forest of several patches and gains `root_index(forest, p, pos)`, as planned; both behave as before on one patch.
+
+Declaring variables as tensor components (M24) came out of a review of TreeGRRMHD's AMR-16 on 2026-12-03, a family of edge or face sets that a glue's axis map permutes. The review said that such a family's sign rule, `sign(σ[e])`, is right for a vector but needs the orientation `det σ` for a flux formed by Stokes' theorem, and that a family must declare a parity per variable, since whether a magnetic field is even or odd at the equator was taken to be the physics of the configuration (a dipole against a quadrupole). Erik rejected the second point the same day: at a mirror `B^i` changes one way, as an axial vector or a two-form, and a configuration the mirror does not carry onto itself cannot use the mirror; nor does "quadrupole" name anything a field set stores, each field being a tensor some of whose components are stored. He proposed instead that every field have a tensor type, with a rank and index symmetries; that only some components be stored, the rest zero or given by a symmetry; that, with the components declared in Cartesian coordinates, a variable's behaviour across mirrors, quarter and half turns and glues follow; and that an axial vector be written as the antisymmetric tensor it is dual to, so that it transforms properly; as `B_{jk} = ε_{jki} B^i`, so that `B^x` is stored as `B_yz` itself, without the factor of 2 that `B^i = ε^i_{jk} B^{jk}` would put between them. That also answered the first point: `B_jk = (dA)_jk` needs no orientation, and only `ε`, which is never stored, carries one. The discussion added that the staggered quantities AMR-16 is for are taken in a patch's chart axes, not the Cartesian ones, so a field also has a basis; that a component's centering follows from its field; that the tensor's indices run past `D` and include time; and that, since every map TreeAMR applies exactly is a signed permutation, up and down indices and density weights play no part.
+
+Erik decided on 2026-12-04: TreeAMR owns the tensor types, which can be moved to a package of their own later; they become the internal representation, compatibly, with no break; the work is a milestone of its own (M24) before AMR-16; and `interpolate!`'s derivative fold, which turns a derivative's multi-index by hand, is part of it. Reviewing the write-up, he made the milestone one step, a single pull request and release, rather than six, or two releases with the fold second; kept `CODE.md`'s section to the design, the refusals, the compatibility and the fold's details going to the plan; and renamed a patch's "logical" coordinates, axes, positions and boxes to **chart** ones throughout the documents, docstrings, messages, tests and internal identifiers (`logical_derivs` became `needed_chart_derivs`), the atlas's interface (`chart_map`, `chart_locate`, `chart_jacobian`, `chart_aligned`) already speaking of charts. "Local", which he suggested, already means rank-local here, and "topological" names the gluing rather than the coordinate directions a basis is made of. M20's prototype under `bench/coupling/` keeps its own `logical` function. The identifiers `TensorField` and `components` were checked against `Base` and every downstream's sources on 2026-12-04, and collide with nothing. The same day he decided the three questions the write-up had left open: a field's basis defaults to the Cartesian one rather than being a required keyword; a set's action enters the hash the ranks compare at a schedule's build, which the per-variable keywords never did, so that a set declared differently on two ranks is refused rather than filled with different signs; and declaring a component zero, which his first outline listed, is rejected, since a map relates two components exactly and so cannot carry a stored component onto one that is zero everywhere unless the stored one is zero too. What the internal form is was settled in the design rather than by converting the keyword declarations into components: the action of a map on a set's variables, computed from the components when a set has them and from the keywords otherwise, because a consistent keyword declaration need not be any tensor's components and converting it would gain nothing. A map composed with an internal symmetry — ideal MHD's `B → −B`, which would let a field configuration that a mirror reverses use the mirror — was named as the one kind of exception, and left out until a case needs it. The design is "Variables and their symmetries" in [CODE.md](CODE.md#variables-and-their-symmetries).
 
 ### Precision
 
@@ -4598,7 +4603,7 @@ M12 was decided with Erik, after M7 and before M9b.
      and its four kernels beside the plain ones; the boundary plan's
      `patches`; the refusals of `Relative(WithPatch(f))`, of a
      misnested `AllVariables(WithPatch(f))`, and of point location
-     through `PointGeometry`. Two patches on one logical box, filled
+     through `PointGeometry`. Two patches on one chart box, filled
      through `WithPatch` so that they hold different data at one
      position, equal the brick through the layout in `D = 1, 2, 3` (to
      1e-13 for element sets, whose Gauss–Lobatto positions round
@@ -4793,7 +4798,7 @@ M12 was decided with Erik, after M7 and before M9b.
     `PointGeometry`, which now builds any patch's geometry, to
     `plain_geometry`, its message naming `PatchPoint` and the atlas
     instead of the maps that would lift it. The four-patch annulus at
-    300 dyadic logical points, an element set at level 1 with the
+    300 dyadic chart points, an element set at level 1 with the
     brick's data copied in, equals the brick of eight roots bit for bit,
     value and first and mixed derivatives; a point on a glued face goes
     to the last leaf of the patch it names.
@@ -4847,11 +4852,12 @@ M12 was decided with Erik, after M7 and before M9b.
 
   - *Where the patch systems live (2026-11-22).* Erik asked whether the
     multi-patch systems, then in TreeWaveOLDG, should become part of
-    TreeAMR or a package of their own, with TreeWave, TreeGeneralizedHarmonic
-    and TreeGRRMHD to use them. A package of their own, TreeMultiPatch,
-    was proposed: TreeAMR's coordinates stay logical, the maps need
-    ForwardDiff, StaticArrays and MultiFloats, and a new layout should not
-    cost a TreeAMR release and the TreeIOHDF5 release that follows it.
+    TreeAMR or a package of their own, with TreeWave,
+    TreeGeneralizedHarmonic and TreeGRRMHD to use them. A package of
+    their own, TreeMultiPatch, was proposed: TreeAMR's coordinates stay
+    chart coordinates, the maps need ForwardDiff, StaticArrays and
+    MultiFloats, and a new layout should not cost a TreeAMR release and
+    the TreeIOHDF5 release that follows it.
   - *The coupling across a glue (2026-11-23).* Copying ghosts, which
     TreeAMR does, is consistent only where the maps join smoothly. On a
     cubed sphere `∂x/∂ξ` jumps at every glue, so a finite-difference
@@ -4913,24 +4919,24 @@ M12 was decided with Erik, after M7 and before M9b.
   - *Overlap points, and the prototype (2026-11-23).* Erik raised that
     ghost stencils restricted to the owned points of the patch across
     must be lop-sided or of lower order, and proposed a few overlap
-    points, owned by both patches past each glue, which would also
-    give the two corner lines owners. Step 3b's prototype, scripts on
-    plain arrays outside both suites (`bench/coupling/`, `torus.jl` and
-    the `torus_*.jl` that drive it), measured the couplings before any
+    points, owned by both patches past each glue, which would also give
+    the two corner lines owners. Step 3b's prototype, scripts on plain
+    arrays outside both suites (`bench/coupling/`, `torus.jl` and the
+    `torus_*.jl` that drive it), measured the couplings before any
     TreeAMR change. *Setup:* a 2D torus of two patches, periodic along
-    `ζ`, glued at both normal faces, with `n` cells of logical spacing
-    `1/n` on each axis. Patch 1 is affine, `x = −1 + ξ`. Patch 2 is
-    `x = 0.8η + 0.4η²`, `y = ζ + 0.3η(1 − η)`, so the spacing jumps from
-    1 to 0.8 at one glue and to 1.6 at the other, and the grid lines meet
-    at an angle. The scheme is TreeGeneralizedHarmonic's: vertex-centered,
+    `ζ`, glued at both normal faces, with `n` cells of chart spacing
+    `1/n` on each axis. Patch 1 is affine, `x = −1 + ξ`. Patch 2 is `x =
+    0.8η + 0.4η²`, `y = ζ + 0.3η(1 − η)`, so the spacing jumps from 1 to
+    0.8 at one glue and to 1.6 at the other, and the grid lines meet at
+    an angle. The scheme is TreeGeneralizedHarmonic's: vertex-centered,
     second-order form, `Δu = g^{ab}∂_a∂_b u + (Δξ^b)∂_b u` with
     fourth-order centered stencils, mixed derivatives as products of
     first ones, sixth-order Kreiss–Oliger dissipation `(ε/h)`, RK4 at
-    CFL 0.25 on the largest logical speed, `G = 3`, and 6-point Lagrange
-    ghosts per dimension unless noted. Checks: the Laplacian of exact
-    data converges at 4 on the kinked torus, the interpolated ghosts at
-    6, and on a torus without a kink every coupling gives the same
-    errors to the printed digits.
+    CFL 0.25 on the largest speed in chart coordinates, `G = 3`, and
+    6-point Lagrange ghosts per dimension unless noted. Checks: the
+    Laplacian of exact data converges at 4 on the kinked torus, the
+    interpolated ghosts at 6, and on a torus without a kink every
+    coupling gives the same errors to the printed digits.
 
     *Convergence*, a plane wave `(2, 1)` to `t = 2`, `ε = 0`, L2 error at
     `n = 16, 32, 64, 128`:
@@ -5011,7 +5017,7 @@ M12 was decided with Erik, after M7 and before M9b.
     with three patches at every corner and no outer boundary. The
     Laplace–Beltrami operator, in each patch
     `r²[(1+A²)u_AA + 2AB u_AB + (1+B²)u_BB + 2A u_A + 2B u_B]`, with the
-    same stencils, dissipation (`ε` over the logical spacing, as
+    same stencils, dissipation (`ε` over the chart spacing, as
     TreeGeneralizedHarmonic scales it) and time stepping. The shells'
     orientations are those of one owner per edge, all three rings
     turning the same way: an enumeration finds 8, two per diagonal of
@@ -5271,7 +5277,7 @@ M12 was decided with Erik, after M7 and before M9b.
     constant gives the domain's volume" on the seven-patch ball became
     "a fold counts each physical point once and sums a function of the
     position over exactly the distinct points", which the tests check:
-    TreeAMR's fold sees logical positions, and a physical volume needs
+    TreeAMR's fold sees chart positions, and a physical volume needs
     the atlas's Jacobian and weights that split each shared face point
     between its patches — a quadrature, the scheme's, so the volume moved
     to step 5, the energy on the ball. "`--trace-compile-timing` no worse
@@ -5357,7 +5363,7 @@ M12 was decided with Erik, after M7 and before M9b.
       the second-order scheme needs less dissipation than the
       prototype's fourth-order one did;
     - the energy and the volume come from each patch's trapezoidal rule
-      in its logical coordinates, a shared face point split between its
+      in its chart coordinates, a shared face point split between its
       patches: the volume converges at 2.00 (−6.0e−3 to −9.4e−5 relative
       over `N = 8 … 64`);
     - a solution and its image under point inversion evolve into each
@@ -5412,7 +5418,7 @@ M12 was decided with Erik, after M7 and before M9b.
   the centre of a seven- or thirteen-patch ball computed in a half, a
   quarter or an eighth of it. What stood in the way: the face kinds
   were per `(dim, side)` for every patch at once, and a glued face could
-  not be reflecting, so a mirror plane that is a different logical face
+  not be reflecting, so a mirror plane that is a different chart face
   on each patch could not be said; a forest of patches refused
   `rotating` and `halfturn`; a set that copies was refused at a patch
   corner, the corner at a turn's axis included; a set interpolated
@@ -5498,14 +5504,14 @@ M12 was decided with Erik, after M7 and before M9b.
       fold masks to every set.
 
     Two choices in the design were weighed and not put to Erik as
-    questions. Folding an interpolated ghost logically, through the
-    forest's own faces from a `chart_locate` result past a symmetry face,
-    was chosen over a new atlas method returning the symmetry that folds
-    a point, which would have had TreeAMR trust the atlas's encoding of
-    labels and turns. And folding at all was needed because a stencil
-    evaluated at the unfolded point would reach `G + k/2` past the plane,
-    beyond the stored ghosts, where at the folded point it reaches
-    `k/2 ≤ G + c`.
+    questions. Folding an interpolated ghost in chart coordinates,
+    through the forest's own faces from a `chart_locate` result past a
+    symmetry face, was chosen over a new atlas method returning the
+    symmetry that folds a point, which would have had TreeAMR trust the
+    atlas's encoding of labels and turns. And folding at all was needed
+    because a stencil evaluated at the unfolded point would reach `G +
+    k/2` past the plane, beyond the stored ghosts, where at the folded
+    point it reaches `k/2 ≤ G + c`.
   - *Step 2, a patch's own faces (2026-11-25).* `Patches` gained `kinds`
     and `labels` per patch face, the forest-wide keywords folded in; a
     patch takes `mirror` and `outflow` fields; parity is per mirror label
@@ -5513,7 +5519,7 @@ M12 was decided with Erik, after M7 and before M9b.
     keys are unchanged. The oracle departs from the plan's wording, the
     full forest on symmetric data: a brick with reflecting and outflow
     faces, laid out as two patches with swapped axes (2D) and cycled ones
-    (3D), so that a mirror plane is a different logical face on each
+    (3D), so that a mirror plane is a different chart face on each
     patch and the comparison is bit for bit where it can be, M10's tests
     holding the brick against the full domain. Measured: the fill in
     every centering, the element one included, equal to the brick bit
@@ -5567,61 +5573,63 @@ M12 was decided with Erik, after M7 and before M9b.
     threads with both MPI jobs; the docs build.
   - *Step 4, the fold of interpolated ghosts (2026-11-25; `interpolate!`
     to follow).* A region beyond a kinked glue may also lie beyond a
-    mirror face or a turned glue of the same patch, and is located rather
-    than mirrored or copied across the kink; the atlas may return a
-    point past a symmetry face, and TreeAMR folds it logically through
-    the forest's faces (`fold_patch_point`), each ghost carrying the
-    folded symmetry's `rotvars` column and sign through the plan to the
-    kernels and the sender. A stencil beside a symmetry plane has its
-    window run on into the mirrored or turned ghosts, which phase 1
-    fills, so that it is centred as the full domain's is: with the window
-    clamped to the patch, as M20 left it, the reduced strip differed
-    from the full one by 1e-7, the interpolation's own error, rather than
-    rounding. The half turn's slab where the reversed axis' faces are
-    glued, deferred from step 3, follows the ownership there: at the
-    bottom block the lower boundary stays, the top block's appendix plane
-    being its image (a third shift state, the upper boundary moved
-    alone). Mirrored transfers now carry the appendix flag, which M20
-    never needed, having refused walls beside a kinked glue: without it
-    the mirror ghosts under a block's appendix plane were left unwritten.
-    The oracle is a new layout, the kinked strip, three patches whose
-    maps kink, symmetric under a mirror and a half turn, reduced and
-    full: every stored point within 1e-12, vertex- and cell-centered;
-    bit for bit over simulated ranks; on Metal against the CPU. The full
-    suite passed, 169,408 tests, and the docs build.
-  - *Step 4, the fold in `interpolate!` (2026-11-25).* On a forest with a
-    symmetry of its own patches a located point past its patch's box is
-    folded through a per-patch table in the location kernel, evaluated in
-    the patch it lands in with the symmetry's variable column and sign,
-    and its physical derivatives taken by the chain rule there and carried
-    back by the symmetry as a signed permutation of the physical axes,
-    rather than flipped logically: a logical transform across a turned
-    glue between two patches would have needed the derivatives'
-    multi-indices permuted per point, where the brick seam's are a
-    constant of the forest. A `PatchPoint` without an atlas keeps its
-    value and has its derivatives at a folded point refused, there being
-    no physical frame to carry them back in; a forest whose mirrors are
-    all forest-wide keeps the old path. Found on the way: point
-    interpolation on a forest of patches takes element sets only (M19
-    refused ghost-reading bases there, when ghosts across a glue were
-    copies), so the tests interpolate element sets; a set interpolated
-    across a glue (M20) has ghosts a Lagrange stencil could read, and
-    whether to admit it there is left open. On the device two things
-    needed care: the folded branch compiled on a brick, and the fold's
-    loop reassigned a position its closures captured, which a device
-    cannot box; and the chain rule's order-2 branch compiles for every
-    run-time multi-index, so a lower order passes a zero Hessian.
-    Measured: the kinked strip with its mirror forest-wide, patch by
-    patch and its half turn, values and second derivatives within 1e-10
-    of the full strip; a quarter turn and a half turn against the full
-    plane with symmetric data, within 1e-10; with the derivative
-    transform the identity, three of those fail; over simulated ranks bit
-    for bit (645 assertions); on Metal, 2,718; the full suite 169,476 at
-    eight threads with both MPI jobs; the docs build.
+    mirror face or a turned glue of the same patch, and is located
+    rather than mirrored or copied across the kink; the atlas may return
+    a point past a symmetry face, and TreeAMR folds it in chart
+    coordinates through the forest's faces (`fold_patch_point`), each
+    ghost carrying the folded symmetry's `rotvars` column and sign
+    through the plan to the kernels and the sender. A stencil beside a
+    symmetry plane has its window run on into the mirrored or turned
+    ghosts, which phase 1 fills, so that it is centred as the full
+    domain's is: with the window clamped to the patch, as M20 left it,
+    the reduced strip differed from the full one by 1e-7, the
+    interpolation's own error, rather than rounding. The half turn's
+    slab where the reversed axis' faces are glued, deferred from step 3,
+    follows the ownership there: at the bottom block the lower boundary
+    stays, the top block's appendix plane being its image (a third shift
+    state, the upper boundary moved alone). Mirrored transfers now carry
+    the appendix flag, which M20 never needed, having refused walls
+    beside a kinked glue: without it the mirror ghosts under a block's
+    appendix plane were left unwritten. The oracle is a new layout, the
+    kinked strip, three patches whose maps kink, symmetric under a
+    mirror and a half turn, reduced and full: every stored point within
+    1e-12, vertex- and cell-centered; bit for bit over simulated ranks;
+    on Metal against the CPU. The full suite passed, 169,408 tests, and
+    the docs build.
+  - *Step 4, the fold in `interpolate!` (2026-11-25).* On a forest with
+    a symmetry of its own patches a located point past its patch's box
+    is folded through a per-patch table in the location kernel,
+    evaluated in the patch it lands in with the symmetry's variable
+    column and sign, and its physical derivatives taken by the chain
+    rule there and carried back by the symmetry as a signed permutation
+    of the physical axes, rather than flipped in chart coordinates: a
+    transform in chart coordinates across a turned glue between two
+    patches would have needed the derivatives' multi-indices permuted
+    per point, where the brick seam's are a constant of the forest. A
+    `PatchPoint` without an atlas keeps its value and has its
+    derivatives at a folded point refused, there being no physical frame
+    to carry them back in; a forest whose mirrors are all forest-wide
+    keeps the old path. Found on the way: point interpolation on a
+    forest of patches takes element sets only (M19 refused ghost-reading
+    bases there, when ghosts across a glue were copies), so the tests
+    interpolate element sets; a set interpolated across a glue (M20) has
+    ghosts a Lagrange stencil could read, and whether to admit it there
+    is left open. On the device two things needed care: the folded
+    branch compiled on a brick, and the fold's loop reassigned a
+    position its closures captured, which a device cannot box; and the
+    chain rule's order-2 branch compiles for every run-time multi-index,
+    so a lower order passes a zero Hessian. Measured: the kinked strip
+    with its mirror forest-wide, patch by patch and its half turn,
+    values and second derivatives within 1e-10 of the full strip; a
+    quarter turn and a half turn against the full plane with symmetric
+    data, within 1e-10; with the derivative transform the identity,
+    three of those fail; over simulated ranks bit for bit (645
+    assertions); on Metal, 2,718; the full suite 169,476 at eight
+    threads with both MPI jobs; the docs build.
   - *The atlas contract widened (Erik's decision, 2026-11-25).* Starting
     step 5 showed that a reduced ball's points in the wedge of a removed
-    shell lie past no kept patch's cut within reach of its map, so the
-    logical fold of step 1's design cannot reach them, and step 5's
+    shell lie past no kept patch's cut within reach of its map, so step
+    1's design's fold in chart coordinates cannot reach them, and step 5's
     "folds every point of the full ball" could not hold. Offered: keep
     the design and leave such points outside, or let `chart_locate`
     return the image's position with the symmetry that carries it back —
@@ -7404,6 +7412,70 @@ M12 was decided with Erik, after M7 and before M9b.
     test's points were moved off the nodes, and CODE.md says so.
   - *Not done:* the release (proposed as 0.3.2), TreeIOHDF5's
     `[compat]` list, and TreeGeneralizedHarmonic's use.
+
+### M24 — Variables as tensor components
+
+- **M24 — Variables as tensor components.** *(Proposed and implemented
+  on 2026-12-04, on eschnett/TreeAMR.jl#66, as one step; how the design
+  came about and Erik's decisions are under
+  [Domain and boundaries](#domain-and-boundaries).)* The record:
+
+  - *The internal form, refined while planning.* The design said every
+    table would be built from the action of each map on a set's
+    variables. Reading the table builders showed they compose the
+    columns from the generators' actions — the mirror of each axis or
+    label, the quarter turn, the half turn — and that stage P's
+    projection of a wall plane, `(1 + σ)/2` per mirrored dimension,
+    needs each mirror's sign by itself, which the action of a composed
+    map does not give. So components compile into `parity`, `rotation`
+    and `halfturn`, exactly as a keyword declaration gives them, and the
+    builders and kernels did not change; `variable_action`, for any
+    signed permutation, derives the generators' and is kept for a glue's
+    transition (AMR-16). CODE.md says so.
+  - *What changed.* `src/tensors.jl` (`SignedPerm`, `TensorField` and its
+    components, `act`, `variable_action`, `multiindex_action`,
+    `fold_map`, `derived_declarations`); `FieldSet`'s `components` and
+    field of that name; `RotationPair`'s check of its partner's
+    components; `actionhash` in the layout hashes of `GhostSchedule`,
+    `UnifySchedule`, `regrid!` and both `interpolate` paths; and
+    `interpolate!`'s derivative signs on a brick and the chain rule's
+    permutation on patches, each now one action of the fold's map,
+    `fold_axes` gone. Two comments that still described mirror state 2
+    as M10's derived upper wall row now say stage P.
+  - *An asymmetric set under a quarter turn* derives its rotation as
+    `±v`, variable `v` of its partner, since its own components do not
+    say which set the partner is; `RotationPair` then requires the
+    partner's variable `v` to be the image. A partner in another order
+    is refused rather than reordered, since the derived map is stored
+    when the set is built.
+  - *What a component-declared set stores that a keyword set often does
+    not.* Its parity is derived for every axis, also on a forest without
+    a mirror, where keyword sets usually give none, so its factor table
+    differs from such a set's in columns no transfer reads; the tests
+    compare against keyword declarations that give the parities too.
+  - *The tests* (`test/tensor_tests.jl`, 1224 in 24 s on the laptop).
+    The old brick signs and the old patch permutation, written out in
+    the test, agree with `multiindex_action ∘ fold_map` for every mirror
+    pattern, turn and multi-index up to order three in `D = 1, 2, 3`.
+    Six declarations in the downstreams' shapes — TreeHydro's state and
+    its fluxes `F^{ed}`, TreeGeneralizedHarmonic's `h_ab` and `Φ_iab`,
+    TreeGRRMHD's `A_i` and `B_jk` — on seven symmetric forests have the
+    tables of the keywords written as the downstreams write theirs, bit
+    for bit. The planned "reduced ball" for the derivatives became the
+    brick's mirrors and turns and one patch glued to itself by a turn,
+    which run the same code at a fraction of the cost. The fifteen files
+    the change touches pass unchanged (50799 tests, 13 min).
+  - *What it costs to compile.* The serial `test/mpi_workload.jl`, with
+    `--trace-compile-timing` in three alternating rounds on the laptop
+    (Apple M3 Pro, Julia 1.13): 82.6, 82.8 and 83.0 s with 1737 roots
+    against `main`, 86.9, 84.1 and 81.8 s with 1746 against M24, within
+    the laptop's noise. The nine new roots are on the host — the
+    `string` of the layouts the ranks now compare with the action in
+    them, and `SignedPerm`'s constructor — and no kernel compiles
+    anything new. The workload prints the same, but for the tag of the
+    chart-point line, `logical` before the rename of
+    [Domain and boundaries](#domain-and-boundaries). The docs build,
+    doctests included, passes.
 
 ## Downstream checks
 

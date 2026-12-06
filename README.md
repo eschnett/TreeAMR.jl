@@ -40,7 +40,9 @@ and forests of patches, through an application's atlas, came with
 across a glue, for finite differences on a cubed sphere, came with
 0.2.12, and TreeWave's wave runs on them on the seven-patch ball. M23 lets
 `Lagrange` interpolate such a set at physical points on a forest of
-patches. M7 is measured on a
+patches. M24, implemented and not yet released, lets a field set name
+its variables as components of Cartesian tensors (`TensorField`), from
+which what every mirror and turn does to them follows. M7 is measured on a
 cluster: weak scaling to four nodes, the distributed run on CUDA GPUs
 with and without a CUDA-aware MPI, and checkpoints. A first checkpoint,
 one shared file written through MPI-IO, lost data between nodes on the
@@ -68,7 +70,7 @@ coupling that keeps a summation-by-parts scheme's discrete energy an
 exact invariant.
 M17 glues several bricks of roots, patches, at their faces, their axes
 permuted and reversed as each glue says, for an annulus or a cubed
-sphere on uniform meshes; the coordinates stay logical, patch by patch,
+sphere on uniform meshes; the coordinates are chart coordinates, patch by patch,
 and the application's map places each patch's points. It is
 accepted by TreeWaveOLDG, whose scalar wave converges at order `P` on a
 four-patch annulus, and was released in 0.2.8.

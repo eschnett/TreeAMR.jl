@@ -116,7 +116,8 @@ function UnifySchedule(fs::FieldSet{T,D}) where {T,D}
                           interpolated=interpolated)
         interpolated || check_patch_corners(forest.conn, N, ghosts, stags, 0;
                                             regions=false)
-        return nothing, layouthash(ghosts, fs.centering, T, nameof(typeof(backend)))
+        return nothing, layouthash(ghosts, fs.centering, T, nameof(typeof(backend)),
+                                   actionhash(fs))
     end
     # This rank's blocks, in global leaf indices, as in `GhostSchedule`.
     owned = blockrange(forest)

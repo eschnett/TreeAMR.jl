@@ -33,6 +33,7 @@ milestones were planned in, and the list below is in execution order.
   - [M21 — Symmetries on patches](#m21--symmetries-on-patches)
   - [M22 — Closed blocks](#m22--closed-blocks)
   - [M23 — Lagrange on sets interpolated across a glue](#m23--lagrange-on-sets-interpolated-across-a-glue)
+  - [M24 — Variables as tensor components](#m24--variables-as-tensor-components)
 
 ## Milestones
 
@@ -189,7 +190,7 @@ says it is done:
      `P + 1` for the value and `P + 1 − maxₐ mₐ` for a derivative;
    - filling the ghosts with NaN leaves every result unchanged.
 4. **`PatchPoint` on a forest of patches.** *(Implemented 2026-11-09.)*
-   *Done when* logical points
+   *Done when* chart points
    on a four-patch annulus agree bit for bit with the brick of four times
    the roots, a point on a glued face is located in the patch it names,
    and `Lagrange` is refused there.
@@ -258,22 +259,24 @@ TreeMultiPatch owns the patch systems, which TreeWaveOLDG's
   interpolated ghost's position is the target's map there;
 - the atlas methods, the inverse map included;
 - `affine_patch` and `affine_map`, whether `√g` factorizes along a
-  dimension, and the largest logical speed of light for a time step.
+  dimension, and the largest speed of light in chart coordinates for a
+  time step.
 
 The scheme stays in the application: TreeWaveOLDG's flux coefficients,
 truncation tables, Cartesian gradient set and its rule that only affine
 patches refine, and every application's exact solutions and boundary
 hooks.
 
-Why a package and not TreeAMR: TreeAMR's coordinates stay logical ("A
-multi-patch forest" in [CODE.md](CODE.md#domain-and-boundaries)); the
-maps want ForwardDiff, StaticArrays and MultiFloats, none of which
-TreeAMR needs; and a new layout should not cost a TreeAMR release and
-the TreeIOHDF5 release that follows every one. TreeMultiPatch uses
-TreeAMR's exports only and takes an ordinary `[compat]` range, not exact
-versions as a companion does: needing an internal would mean the thing
-belongs in TreeAMR, exported. TreeAMR's tests keep their own glue lists
-and atlases in `test/helpers/` and do not depend on it.
+Why a package and not TreeAMR: TreeAMR's coordinates stay chart
+coordinates ("A multi-patch forest" in
+[CODE.md](CODE.md#domain-and-boundaries)); the maps want ForwardDiff,
+StaticArrays and MultiFloats, none of which TreeAMR needs; and a new
+layout should not cost a TreeAMR release and the TreeIOHDF5 release that
+follows every one. TreeMultiPatch uses TreeAMR's exports only and takes
+an ordinary `[compat]` range, not exact versions as a companion does:
+needing an internal would mean the thing belongs in TreeAMR, exported.
+TreeAMR's tests keep their own glue lists and atlases in `test/helpers/`
+and do not depend on it.
 
 **Interpolated ghosts.** The TreeAMR side is designed under
 "Finite differences across a glue" in
@@ -636,3 +639,119 @@ finder in the thirteen-patch ball's cube; the release remains. The
 design is under "Interpolation on element sets and patches" in
 [CODE.md](CODE.md#interpolation-on-element-sets-and-patches); the record
 is in [HISTORY.md](HISTORY.md#m23--lagrange-on-sets-interpolated-across-a-glue).
+
+### M24 — Variables as tensor components
+
+*(Proposed 2026-12-04, with Erik's decisions of that day, and
+implemented the same day on eschnett/TreeAMR.jl#66; the design is
+"Variables and their symmetries" in
+[CODE.md](CODE.md#variables-and-their-symmetries), how it came about
+under "Domain and boundaries" in
+[HISTORY.md](HISTORY.md#domain-and-boundaries), the record under M24 in
+[HISTORY.md](HISTORY.md#m24--variables-as-tensor-components). What
+remains is the last three done-when items: the gate, the downstream and
+companion suites, and the releases.)*
+A field set may declare its variables as components of Cartesian
+tensors, and TreeAMR derives from them what every mirror and turn does
+to each variable, where today the set declares it variable by variable
+(`parity`, `rotation`, `halfturn`). The action of a map on a set's
+variables becomes the one internal form that every table of the fill
+and `interpolate!`'s fold are built from, for both kinds of declaration.
+It is not breaking: the keywords stay, a set declared either way fills
+bit for bit as it does today, and it is a 0.3.x release.
+
+**Decided** (Erik): TreeAMR owns the tensor types, to be moved to a
+package of their own later if that is needed; they become the internal
+representation, compatibly; a field's behaviour under a map follows
+from its type and is never declared per field, an axial vector being
+stored as the antisymmetric tensor it is dual to; `interpolate!`'s
+derivative fold is part of the milestone; a patch's coordinates are
+called **chart** coordinates, not logical ones (renamed throughout on
+2026-12-04); the milestone is one step, one pull request and one
+release; and it is done before TreeGRRMHD's AMR-16, which builds on it. A
+field's basis defaults to the Cartesian one; a set's action enters what
+the ranks compare at a schedule's build; and no component is declared
+zero.
+The identifiers `TensorField` and the keyword `components` are fixed:
+neither is in `Base` or in any downstream.
+
+**What the step delivers:**
+
+- *Tensor types and the action*, in a file of their own
+  (`src/tensors.jl`): `TensorField`, its components with their index
+  tuples, the canonical order under the index symmetries, and the action
+  of a signed permutation.
+- *`FieldSet(…; components)`*, refusing, each time saying why: a
+  component out of range or of the wrong rank; one an antisymmetry makes
+  zero (`B_xx`); a set not closed under the forest's maps, naming the
+  component, the map and the image; and a set given both forms whose
+  keywords disagree with its components, naming the variable and the
+  map. Over a forest with a mirror or a turn a set needs one of the two,
+  as today. The basis defaults to the Cartesian one.
+- *The action among what the ranks compare* at a schedule's build, for
+  both kinds of declaration, so that a set declared differently on two
+  ranks is refused on all of them rather than filled with different
+  signs.
+- *Every table built from the action*, for the keyword form too:
+  `factors`, `rotvars`, stage P's projections, stage A's turned members,
+  and a `RotationPair`'s tables, whose checks (`Q_a Q_b Q_a Q_b = I`, the
+  parities across the pair) become closure over the pair's variables.
+- *Compatibility*: the fields `parity`, `rotation` and `halfturn` of a
+  set declared by components hold what an equivalent keyword declaration
+  would. TreeHydro, TreeGeneralizedHarmonic and TreeGRRMHD rebuild sets
+  on another backend from them, TreeGeneralizedHarmonic's initial data
+  reads `parity`, and TreeIOHDF5 writes it, so a checkpoint of such a
+  set reloads with identical tables; saving the components is a later
+  feature of its format. `FieldSet` gains the field `components`, a
+  change of the [companion interface](CODE.md#companion-interface).
+- *`interpolate!`'s fold through the action.* Today the value at a
+  folded point is read through `rotvars` and `factors`, and a derivative
+  is turned by hand: on a brick an odd number of quarter turns exchanges
+  the multi-index's entries along `d1` and `d2` (`swapped`) with each
+  turn's signs written out, and on a forest of patches the multi-index
+  is permuted and signed by the fold's map after the chain rule
+  (*The fold* under
+  [Symmetries on patches](CODE.md#symmetries-on-patches)). A derivative
+  of a component is a component of higher rank, `∂_α T_I` with `α`'s
+  indices appended to `I` and symmetric among themselves, so one action
+  gives the variable, the multi-index and the sign, and both become
+  reads of it; on a brick the chart axes are the Cartesian ones scaled
+  by one isotropic spacing. A point read from a partner set stays
+  refused.
+- *The documents*: `CODE.md`'s section made current, its
+  **(proposed)** removed, and its terms applied where older text names a
+  map, an action or a member otherwise; the docstrings, the API page of
+  the storage layer, and a note for downstreams on adopting
+  `components`, which is optional.
+
+*Done when:*
+
+- in `D = 1, 2, 3` the action reproduces the documented maps,
+  `rotation = (1, −3, 2, 4)` and `halfturn = (1, −2, −3, 4)` for
+  `(ρ, vx, vy, vz)`, the parity rules of
+  [Domain and boundaries](CODE.md#domain-and-boundaries) (`T_xy` odd
+  across walls normal to `x` and to `y`), the canonical images `g_zx →
+  +g_xz` and `B_zy → −B_yz`, and leaves indices `0` and past `D` alone;
+- the whole suite passes unchanged;
+- for every shape of declaration the downstreams use — scalars, `S_i`,
+  `g_ij`, TreeHydro's fluxes `F^{de}`, `Φ_{iab}`, `A_i`, `B_jk` — on a
+  brick's mirrors, quarter turn and half turn and on the patches' mirror
+  labels and turned entries, the tables derived from components are
+  bit for bit the keyword form's, and so are a fill and `unify!`; a
+  `RotationPair` of `B_yz` and `B_zx` on a quadrant, in 2D and 3D, too;
+- `interpolate!`'s derivatives up to second order of a vector and of a
+  symmetric tensor, at points folded by every mirror and turn of a brick
+  and through a turned glue of a forest of patches, agree with the exact
+  or the full domain's to rounding, and
+  `--trace-compile-timing` of `test/mpi_workload.jl` is compared against
+  `main`, since the fold kernel's arguments change;
+- the docs build, the local run and the gate pass, and the downstream
+  suites run as cluster jobs, TreeWave and TreeHydro, since the
+  exchange's tables are rebuilt;
+- TreeAMR 0.3.x is released, and TreeIOHDF5 with the new version in its
+  `[compat]`.
+
+Not in M24: the chart basis, a field's components across sets beyond a
+`RotationPair`, and anything a glue does to components (AMR-16 and
+AMR-17); variable names in `show` and in checkpoints; porting the
+downstreams to `components`.
