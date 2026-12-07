@@ -20,6 +20,8 @@ patches for a set interpolated across its glues, is implemented
 M24, variables declared as tensor components, is released in 0.3.6,
 ahead of TreeGRRMHD's AMR-16
 ([Variables and their symmetries](#variables-and-their-symmetries)).
+M25, chart components across sets and glues, which is AMR-16, is
+proposed (*Chart components and groups* in the same section).
 Next is visualization export
 (M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
 decided what and when, the alternatives tried, measurements that later
@@ -1995,9 +1997,10 @@ stay as they are.
 - A **tensor type** is a rank and its index symmetries, groups of
   indices under which it is symmetric or antisymmetric.
 - The **basis** is the **Cartesian** one, the physical axes every patch
-  shares, or a patch's **chart** basis, along its chart axes, which
-  AMR-16 needs for an edge's circulation and a face's flux. Only the
-  Cartesian one is accepted until then.
+  shares, or a patch's **chart** basis, along its chart axes, which an
+  edge's circulation and a face's flux need (*Chart components and
+  groups*, below, **(proposed)**). Only the Cartesian one is accepted
+  until then.
 - A **component** is a field and an index tuple, each index `0 … 3`,
   `0` being time.
 - A **variable** is a stored component, slot `v` of a field set. A field
@@ -2038,10 +2041,10 @@ not have.
 declared: `B_{jk} = ε_{jki} B^i`, and `B^x` is declared as `B_yz`. The
 stored number does not change, since the Cartesian frame is fixed and
 right-handed, and `ε`, which carries the orientation, is never stored;
-`B_jk = (dA)_jk` needs no orientation either, so AMR-16's face fluxes
-transform by `P` across a glue that reverses one. **A field does not
-choose its behaviour under a map**: a configuration that a map does not
-carry onto itself cannot use that map, and a map composed with an
+`B_jk = (dA)_jk` needs no orientation either, so a face flux in the
+chart basis transforms by `P` across a glue that reverses one. **A field
+does not choose its behaviour under a map**: a configuration that a map
+does not carry onto itself cannot use that map, and a map composed with an
 internal symmetry, such as ideal MHD's `B → −B`, is not provided.
 
 **The internal form is the action of the forest's generators.** A set's
@@ -2057,7 +2060,7 @@ into the three generator actions, exactly the values a keyword
 declaration gives, and the tables, their layouts and the kernels are the
 keywords' path unchanged; a set declared both ways is checked to agree.
 The action of any signed permutation on components, which derives the
-generators' and which a glue's transition will need (AMR-16), is one
+generators' and which a glue's transition will need (M25), is one
 function, `variable_action`; a consistent keyword declaration need not
 be any tensor's components, so a set declared by keywords alone has only
 its generators'. `interpolate!`'s derivatives at a folded point are the
@@ -2077,7 +2080,7 @@ B = TensorField(:B, 2; antisymmetric = (1, 2))      # B^x stored as B_yz
 U = FieldSet(forest, 5; G, components = [ρ[], S[1], S[2], S[3], B[2, 3]])
 ```
 
-The basis belongs to the field, as the keyword `basis`, so that AMR-16
+The basis belongs to the field, as the keyword `basis`, so that M25
 adds `:chart` without changing the call. It defaults to `:cartesian`,
 the package's standing contract for components (Erik's decision).
 
@@ -2089,6 +2092,90 @@ two ranks would exchange messages that match and fill ghosts with
 different signs, without an error. The number is `actionhash`, over the
 three generator actions, and `GhostSchedule`, `UnifySchedule`, `regrid!`
 and `interpolate` fold it into what they compare.
+
+*Chart components and groups* **(proposed**, M25, TreeGRRMHD's AMR-16;
+the plan is in [PLAN.md](PLAN.md#m25--chart-components-across-sets-and-glues),
+the decisions under "Domain and boundaries" in
+[HISTORY.md](HISTORY.md#domain-and-boundaries)**)**. A number that is
+an integral over a mesh element — the circulation of a one-form along
+an edge, a flux through a face, each per unit chart length or area —
+belongs to the element, and on a forest of patches it is a component in
+the patch's chart basis: TreeGRRMHD's `A_d` and `EMF_d` are the chart
+components of one-forms, `F_d` a flux whose face index is a chart index,
+one component a set, since each has a centering of its own along its
+index. A glue between two shells of a ball exchanges a radial chart axis
+with a tangential one, so the image of `A_1` here is `±A_2` there, a
+variable of another set, and on the glued face an edge or a face is one
+element of both patches, one number up to that sign. A Cartesian
+component, interpolated across a kinked glue, cannot stand in for it.
+
+- *The chart basis.* A field's `basis` is `:cartesian`, `:chart`, or a
+  tuple naming one per index: a conserved vector's flux through a chart
+  face is `TensorField(:FS, 2; basis = (:cartesian, :chart))`. An index
+  symmetry across two bases is refused. Every map acts on the two kinds
+  of index separately. A glue entry permutes the chart indices by its
+  signed permutation and leaves the Cartesian ones alone; a turned entry
+  permutes the chart indices by its chart permutation and turns the
+  Cartesian ones by its turn; a reflecting face of a patch reverses the
+  chart dimension it is normal to and mirrors the Cartesian indices by
+  its label ([Symmetries on patches](#symmetries-on-patches)). On a
+  brick the chart axes are the Cartesian ones, and a chart set is the
+  Cartesian set. A flux through a chart face is a vector index, defined
+  by the direction it counts, and the curl's flux the antisymmetric
+  pair `𝔅_{bc}`, so neither needs a rule of its own; index variance and
+  density weights enter only with a Jacobian that is not a signed
+  permutation, which is AMR-17's interpolation beyond a kinked glue and
+  not this.
+- *A group* (`SetGroup(sets)`) is a collection of sets of one forest,
+  one element type and backend, that every map of the forest carries
+  onto itself, variable onto variable, with each image set's layout the
+  map's image of the source set's. It may hold several fields:
+  TreeGRRMHD's face set along `a` holds `Fρ_a` and `FS_{ia}`. The
+  components determine the group, so the explicit group is a statement
+  checked against them, refused naming the component, the map and the
+  image, and it builds its schedules together, one a set. A
+  `RotationPair` stays as it is, and a `SetGroup` of its two sets fills
+  bit for bit as the pair. An edge or a face set that is in no group,
+  across a glue that exchanges its axes, is refused as since 0.3.5
+  (`check_glue_layout`), the message naming the group as the way.
+- *Tables by map pair.* A set's fill tables are built per generator
+  today, a variable's sign looked up by a mirror state per dimension and
+  a number of quarter turns, which suffices because a Cartesian
+  component's image does not depend on the patch. A chart component's
+  does: the mirror at `z = 0` reverses chart axis 3 of a ball's cube and
+  whichever chart axis runs along `z` in each shell it cuts. So a
+  transfer carries a map pair, the signed permutation of chart indices
+  and the one of Cartesian indices, and a set's tables hold a column per
+  distinct map pair on its forest, with its projection state, which
+  keeps what stage P needs, each mirror's sign by itself. The map pair
+  follows from what the `GroupKey` holds already: the mirrored
+  dimensions and their labels, the orientation and the glue's axis map.
+  A Cartesian set's columns are the generator tables of today.
+- *At a kinked entry* a chart set takes `glue = :interpolate`, as a
+  Cartesian set does there, and owns every point on the glued face. An
+  element there, a patch corner's line included, is averaged over its
+  copies in stage A, `x₁ + Σ (x_m − x₁)/M` in member order, each copy
+  read from its own set through the rule, beside a symmetry as M21's
+  classes of exact copies, so that copies that agree stay as they are;
+  the primary mask marks one copy. A chart component is not a scalar
+  across the kink, so its ghosts beyond a kinked entry are not written
+  until AMR-17, and nothing may read them: the application writes them,
+  or the set has none (`G = 0`). Under `glue = :copy` and across a
+  turned entry the ghosts are copies through the rule. `regrid!`'s
+  guard holds for a group: no refinement boundary at a kinked entry.
+- *A chart set's declaration fields.* No keyword declaration can say
+  what a patch-dependent mirror does, so a set with a chart index is
+  declared by `components` only, and its `parity`, `rotation` and
+  `halfturn` hold `nothing`: a downstream that rebuilds a set from them
+  is refused rather than given a wrong table. A Cartesian set's hold
+  what they hold since M24. TreeIOHDF5 saves the components of every set
+  declared by them ([Companion interface](#companion-interface)).
+- *Ranks.* A group's sets and each field's basis enter `actionhash`.
+- *Refused*: `interpolate` of a chart-basis set on a forest of patches,
+  whose values would be in no one patch's basis; and `basis = :chart`
+  itself until the release that delivers the rest, since TreeGRRMHD's
+  prerequisite probe takes its acceptance to mean that AMR-16 has
+  landed.
 
 *The code*: `src/tensors.jl` — `SignedPerm` with `mirror_map`,
 `quarter_turn`, `half_turn` and `fold_map`, `TensorField` and its
@@ -2884,8 +2971,10 @@ is the plain copy it always is. What is new:
   stage A would leave unaveraged (`glue_copies` drops the image). Such a
   set, an edge or a face set across a glue that exchanges its axes,
   holds a component along a logical axis, which the glue carries onto
-  another set; it is refused, copied or interpolated. A family of sets
-  the map permutes is **(proposed)** downstream (TreeGRRMHD's AMR-16).
+  another set; it is refused, copied or interpolated. A group of sets
+  that the maps carry onto each other is **(proposed)**, M25 (*Chart
+  components and groups* under
+  [Variables and their symmetries](#variables-and-their-symmetries)).
   `UnifySchedule` makes the same check, since its stage 0 copies across
   a glue and its stage A averages, and a flux with no ghosts builds no
   `GhostSchedule`. It refuses a patch corner's line as well, for a set
@@ -4979,7 +5068,13 @@ column is taken from its blocks' labels, which the `GroupKey` gains
 (`labels`, the label of each mirrored dimension, 0 elsewhere), so that
 blocks on two patches whose walls mirror the same chart dimensions
 under different labels do not share a group; a brick's keys are
-unchanged.
+unchanged. A component in a patch's chart basis is
+mirrored by the chart dimension the face is normal to, not by its
+label, and turned by a turned entry's chart permutation, so its parity
+differs from patch to patch and no keyword can declare it (*Chart
+components and groups* under
+[Variables and their symmetries](#variables-and-their-symmetries),
+**(proposed)**, M25).
 
 Everything else of a reflecting face is per face already and carries
 over to a patch face: the mirrored transfers through `δ′`, the wall
@@ -7912,6 +8007,14 @@ The names TreeIOHDF5 uses, all imported by name (`using TreeAMR: …`):
   with faces of its own (M21) carries `mirror` and `outflow` fields,
   every patch then, which TreeIOHDF5 must save under a new feature or
   refuse;
+- the components (M24), proposed for M25 to save: a `FieldSet`'s
+  `components`, and a `TensorField`'s name, rank, index groups and
+  basis. TreeIOHDF5 is to save them for every set declared by them, and
+  to list a feature only for a file holding a set with a chart index,
+  whose `parity`, `rotation` and `halfturn` are `nothing`, so that an
+  older reader refuses that file and still loads the others (*Chart
+  components and groups* under
+  [Variables and their symmetries](#variables-and-their-symmetries));
 - the partition and the threads: `equalsplit`, `equalsplit_part`,
   `threaded_foreach` (`threading.jl`);
 - the device: `tohost`, `samebackend` (`device.jl`);
