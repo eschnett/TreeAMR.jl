@@ -434,7 +434,7 @@ end
         @test mismatches == 0
         @test seen[:glued] > 0 && seen[:inside] > 0
         @test !occursin("turned", sprint(show, schedule))
-        @test fs.rotvars == reshape(Int32[1, 2], :, 1)
+        @test identity_tables(fs)
     end
 end
 

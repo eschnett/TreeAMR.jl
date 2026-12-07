@@ -313,9 +313,8 @@ end
     # so nothing written before M12 changes.
     plain = Forest((2, 2); N=8)
     @test FieldSet(plain, 1; G=1).rotation === nothing
-    @test FieldSet(plain, 1; G=1).rotvars === nothing
-    @test FieldSet(plain, 2; G=1, rotation=(2, 1)).rotvars === nothing
-    @test FieldSet(plain, 2; G=1, rotation=(2, 1)).factors === nothing
+    @test FieldSet(plain, 1; G=1).tables === nothing
+    @test FieldSet(plain, 2; G=1, rotation=(2, 1)).tables === nothing
     @test_throws "not a signed permutation" FieldSet(plain, 2; G=1, rotation=(2, 2))
     # An asymmetric set's map is its partner's business, so a lone one is
     # not judged by its fourth power.
@@ -323,33 +322,36 @@ end
 end
 
 @testset "The rotation tables compose the quarter turns and keep the parity columns" begin
-    # The kernel reads variable `rotvars[v, r+1]` and multiplies by the
-    # factor at column `mirror + 3^D·r`: a wrong composition puts the
-    # wrong component or sign two or three turns away, and a moved
-    # `r = 0` column would change every mirrored transfer of M10.
+    # The kernel reads variable `vars[v, c]` and multiplies by the factor at
+    # column `c` of the map it applies (M25): a wrong composition puts the
+    # wrong component or sign two or three turns away, and a wrong mirror
+    # column would change every mirrored transfer of M10.
     forest = Forest((2, 2, 1); N=8, rotating=(1, 2),
                     reflecting=((false, false), (false, false), (true, false)))
     parity = [(NoParity, NoParity, EvenParity), (NoParity, NoParity, EvenParity),
               (NoParity, NoParity, EvenParity), (NoParity, NoParity, OddParity)]
     fs = FieldSet(forest, 4; G=1, rotation=(1, -3, 2, 4), parity=parity)
-    @test size(fs.factors) == (4, 4 * 27)
-    @test fs.rotvars == Int32[1 1 1 1; 2 3 2 3; 3 2 3 2; 4 4 4 4]
-    nomirror(r) = fs.factors[:, 1 + 27r]
+    # The catalogue: the four turns, with and without the mirror of z, and
+    # the projection on the wall plane beside the four that are mirrors.
+    @test size(fs.tables.factors) == (4, 12)
+    @test reduce(hcat, varcolumn(fs, 0, r) for r in 0:3) ==
+          Int32[1 1 1 1; 2 3 2 3; 3 2 3 2; 4 4 4 4]
+    nomirror(r) = factorcolumn(fs, 0, r)
     @test nomirror(0) == [1, 1, 1, 1]
     @test nomirror(1) == [1, -1, 1, 1]           # vx′ = −vy, vy′ = vx
     @test nomirror(2) == [1, -1, -1, 1]          # a half turn negates the plane
     @test nomirror(3) == [1, 1, -1, 1]
-    # The mirror columns, block r = 0, are M10's table; a mirrored and
+    # The mirror columns without a turn are M10's table; a mirrored and
     # turned column multiplies the two.
-    flat = Forest((2, 2, 1); N=8,
-                  reflecting=((false, false), (false, false), (true, false)))
-    @test fs.factors[:, 1:27] == FieldSet(flat, 4; G=1, parity=parity).factors
-    zmirror = TreeAMR.mirrorcolumn((0, 0, 1))
-    @test fs.factors[:, zmirror + 27] == [1, -1, 1, -1]
+    flat = FieldSet(Forest((2, 2, 1); N=8,
+                           reflecting=((false, false), (false, false), (true, false))),
+                    4; G=1, parity=parity)
+    @test factorcolumn(fs, 0b100, 0) == factorcolumn(flat, 0b100, 0) == [1, 1, 1, -1]
+    @test factorcolumn(fs, 0b100, 1) == [1, -1, 1, -1]
     # A rotating forest without a reflecting face still has the table,
     # for the signs; a forest with neither has none.
     @test FieldSet(Forest((2, 2); N=8, rotating=(1, 2)), 1; G=1,
-                   rotation=(1,)).factors == ones(1, 36)
+                   rotation=(1,)).tables.factors == ones(1, 4)
 end
 
 @testset "A RotationPair is refused unless its two sets turn into each other" begin
@@ -362,9 +364,11 @@ end
                            rotation=(1,), kw...)
     pair = RotationPair(Bx(), By())
     @test pair isa RotationPair
-    @test pair.arotvars == Int32[1 1 1 1]
-    @test pair.afactors[1, 1 .+ 9 .* (0:3)] == [1, -1, -1, 1]
-    @test pair.bfactors[1, 1 .+ 9 .* (0:3)] == [1, 1, -1, -1]
+    @test [varcolumn(pair.atables, forest, 0, r)[1] for r in 0:3] == [1, 1, 1, 1]
+    @test [membercolumn(pair.atables, forest, 0, r) for r in 0:3] == [1, 2, 1, 2]
+    @test [membercolumn(pair.btables, forest, 0, r) for r in 0:3] == [2, 1, 2, 1]
+    @test [factorcolumn(pair.atables, forest, 0, r)[1] for r in 0:3] == [1, -1, -1, 1]
+    @test [factorcolumn(pair.btables, forest, 0, r)[1] for r in 0:3] == [1, 1, -1, -1]
 
     other = Forest((2, 2); N=8, rotating=(1, 2))
     @test_throws "over one forest" RotationPair(Bx(), FieldSet(other, 1; G=(2, 1),
@@ -553,7 +557,8 @@ end
     # schedule serves it (check_operators wants G ≥ 1 along a
     # cell-centered dimension), and it is regridded without one.
     flux = FieldSet(forest, 1; G=0, centering=facecentered(2, 1), rotation=(-1,))
-    @test flux.rotvars == Int32[1 1 1 1]
+    @test [varcolumn(flux, 0, r)[1] for r in 0:3] == [1, 1, 1, 1]
+    @test [membercolumn(flux, 0, r) for r in 0:3] == [1, 0, 0, 0]
 end
 
 # --- M12 step 4: regrid, initial data and the interface schedule -------------

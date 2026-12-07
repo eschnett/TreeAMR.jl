@@ -69,6 +69,7 @@ of them. Each milestone's steps are listed in its record under
   - [M22 — Closed blocks](#m22--closed-blocks)
   - [M23 — Lagrange on sets interpolated across a glue](#m23--lagrange-on-sets-interpolated-across-a-glue)
   - [M24 — Variables as tensor components](#m24--variables-as-tensor-components)
+  - [M25 — Chart components across sets and glues](#m25--chart-components-across-sets-and-glues)
 - [Downstream checks](#downstream-checks)
 - [Development environment and CI](#development-environment-and-ci)
 - [Releases](#releases)
@@ -7499,6 +7500,74 @@ M12 was decided with Erik, after M7 and before M9b.
     sets beyond a `RotationPair`, and anything a glue does to components
     (TreeGRRMHD's AMR-16 and AMR-17); variable names in `show` and in
     checkpoints; porting the downstreams to `components`.
+
+### M25 — Chart components across sets and glues
+
+- **M25 — Chart components across sets and glues.** *(Proposed on
+  2026-12-07, on eschnett/TreeAMR.jl#67; how the design came about and
+  Erik's decisions are under [Domain and boundaries](#domain-and-boundaries).
+  Built as one pull request in steps, from a plan of the pull request
+  that Erik reviewed before any code.)* The record:
+
+  - *The plan, revised for one table layout.* The plan first kept
+    today's tables for Cartesian sets and put a chart set's tables in
+    the schedule that fills it. Asked which design was cleaner, ignoring
+    the code, Erik chose one layout for every set: the forest's
+    catalogue of map pairs, tables owned by the set or the pair (later
+    the group) that they describe, and schedules storing only a
+    catalogue index. Its first step is a refactor of today's sets, bit
+    for bit, before any chart set exists; the rest builds on it.
+  - *Step 1, one table layout.* `src/maps.jl` (`MapPair`,
+    `map_catalogue`, `MapTables`, `cartesian_column`); `keyword_tables`
+    and `set_turns` in place of `parityfactors` and `seamtables`;
+    `FieldSet`'s `factors` and `rotvars` became `tables`, a
+    `RotationPair`'s four tables two `MapTables` with members numbered
+    across the pair; `TransferGroup.factorcol` became `mapcol`, formed
+    by `key_mappair`, so that the five copies of `mirror column + 3^D·r`
+    (the schedule, `UnifySchedule`, the kept pass, the glue's fold,
+    `interpolate!`'s fold) and the variable column `orientation + 1` are
+    gone; the source of a turned transfer is the member its column names
+    in a tuple of arrays, not `isodd(orientation) ? altsrc : src`; stage
+    A's and the axis's members carry a column (`mc`, `Int32`) for the
+    `Int8` turn; the glue's fold is one column; `interpolate!`'s fold
+    looks its column up by mirrors and turns (`fold_tables`). A pack
+    carries its column and runs unscaled, its unpack applies the factor,
+    as before.
+  - *Two rules found while building it.* A transfer multiplies by its
+    column's factor only where the map changes the Cartesian axes or
+    projects (`scaled`), as the old `factorcol` was nonzero only for a
+    mirror or a turn: a glue's turn of the chart axes alone copies, and
+    multiplying by one there would have turned `−0` into `+0`. And a
+    Cartesian map is decomposed as turns after mirrors with no mirror in
+    the turn's plane: three quarter turns are also one turn after the
+    plane's two mirrors, which the first version took, and a vector on a
+    quadrant diverged across the seam (rate −38) until it was excluded.
+  - *What the catalogue holds.* One entry without symmetries, 64 for
+    mirrors in three dimensions, 12 for a quarter turn with a mirror, 8
+    for a half turn with one, 48 on the seven-patch ball, all of whose
+    Cartesian parts are the identity. An asymmetric set alone across a
+    seam has columns that name no member of its own, which the launch
+    refuses; the fill refuses such a set earlier, and one test that
+    launched every group of one directly now skips those groups.
+  - *Tests.* The assertions on table sizes and columns
+    (`rotate_tests`, `halfturn_tests`, `seam_tests`, `reflect_tests`,
+    `patch_tests`, `tensor_tests`, the seam and exchange helpers) name a
+    map through `test/helpers/tables.jl` rather than a column number;
+    `tensor_tests` gained the catalogue's own test. At the gate tier on
+    the laptop the seam, half-turn, mirror and symmetry files passed
+    (3699 tests) and seventeen fill-related files (130683, and the two
+    that errored, in the test above, once it skipped those groups), and
+    the local run passed (the quick tier in 288 s), and so did the docs
+    build, doctests included, and Metal's `gpu_tests` on the device only
+    (1037 tests in Float32, 378 s, as before).
+  - *What it costs to compile.* The serial `test/mpi_workload.jl` under
+    `--trace-compile-timing`, three alternating rounds on the laptop:
+    85.6, 86.5 and 94.0 s with 1751 roots against the branch, 90.4,
+    100.0 and 83.6 s with 1748 against `main`, within the laptop's
+    noise. The new roots are on the host — the column functions with the
+    catalogue in their closures, `turn_and_mirrors`' tuples — and no
+    kernel compiles anything new. The workload's output is `main`'s,
+    every line, the sums included.
 
 ## Downstream checks
 

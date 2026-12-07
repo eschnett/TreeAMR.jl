@@ -405,24 +405,15 @@ mutable struct FieldSet{T,D,R,A<:AbstractArray{T}}
     # `parity`, `rotation` and `halfturn` were derived; `nothing` for a set
     # declared by those alone.
     const components::Union{Nothing,Vector{TensorComponent}}
-    # The per-variable factor each mirrored or rotated transfer
-    # multiplies by, `factors[v, col]`, on the storage's backend: the
-    # `3^D` mirror states of a transfer group (see `parityfactors`), and
-    # over a rotating forest those `3^D` columns once per orientation
-    # `r = 0…3`, column `mirror column + 3^D·r`, each times the sign of
-    # the turned variable (see `seamtables`). `nothing` over a forest
-    # with neither reflecting faces nor a seam. It lives here rather than
-    # in the schedule because parity belongs to the variables, while a
-    # schedule belongs to a layout and serves every field set of it.
-    const factors::Union{Nothing,AbstractMatrix{T}}
-    # The variable a rotated transfer reads for each target variable,
-    # `rotvars[v, r + 1]` (M12; see `seamtables`), as `Int32` on the
-    # storage's backend; `nothing` over a forest without a seam. Over a
-    # half-turn forest only `r = 2` is read (M14). Over a forest of patches
-    # (M17) it is the one column of the identity: a glued face turns where
-    # a ghost is read from but not the variables, so a turned transfer
-    # across it reads `col = 1` through the same kernel path as a seam's.
-    const rotvars::Union{Nothing,AbstractMatrix{Int32}}
+    # What every map of the forest does to the variables (M25; see
+    # `MapTables`): one column per entry of the forest's catalogue, the
+    # variable each target variable reads, the set it reads it from, and
+    # the factor — a mirror's parity, a turn's sign, stage P's `(1 + σ)/2`.
+    # `nothing` over a forest that applies no map but the identity. It
+    # lives here rather than in the schedule because what a map does
+    # belongs to the variables, while a schedule belongs to a layout and
+    # serves every field set of it: the schedule names the column.
+    const tables::Union{Nothing,MapTables}
     # Replaced wholesale by regridding, which compacts the block slots
     # into a freshly sized array. Mutable so that references an
     # application already holds stay valid across a regrid.
@@ -474,48 +465,16 @@ function FieldSet{T}(forest::Forest{D,R}, nvars::Integer;
     rotations = rotations_of(rotation, forest, Int(nvars), ghosts, staggers(centers),
                              parities)
     halfturns = halfturns_of(halfturn, forest, Int(nvars), parities)
-    factors, rotvars = if ishalfturn(forest)
-        # Every set turns into itself under a half turn, and only
-        # orientation 2 occurs (see `seamtables`).
-        f, v = seamtables(T, parities, nothing, Int(nvars), Val(D); half=halfturns)
-        todevice(backend, f), todevice(backend, v)
-    elseif hasrotating(forest)
-        # A symmetric set turns into itself, so every orientation applies
-        # its own map; an asymmetric one turns into its partner, whose
-        # map it does not know (see `seamtables`).
-        steps = symmetric_layout(forest, ghosts, staggers(centers)) ?
-                (rotations, rotations, rotations) : nothing
-        f, v = seamtables(T, parities, steps, Int(nvars), Val(D))
-        todevice(backend, f), todevice(backend, v)
-    elseif patch_turn(forest) !== nothing
-        # A forest of patches with a turn (M21): a turned glue entry applies
-        # the set's map, as a brick seam does. Every set that fills across
-        # one turns into itself (`check_glue_layout`), so every orientation
-        # applies its own map; a half turn only orientation 2.
-        if patch_turn(forest)[2]
-            f, v = seamtables(T, parities, nothing, Int(nvars), Val(D); half=halfturns)
-        else
-            f, v = seamtables(T, parities, (rotations, rotations, rotations), Int(nvars),
-                              Val(D))
-        end
-        todevice(backend, f), todevice(backend, v)
-    elseif ispatched(forest)
-        # A glued face carries each variable onto itself (M17).
-        f = hasreflecting(forest) ? todevice(backend, parityfactors(T, parities, Val(D))) :
-            nothing
-        f, todevice(backend, reshape(collect(Int32(1):Int32(nvars)), Int(nvars), 1))
-    elseif hasreflecting(forest)
-        todevice(backend, parityfactors(T, parities, Val(D))), nothing
-    else
-        nothing, nothing
-    end
+    turns = set_turns(forest, Int(nvars), ghosts, staggers(centers), rotations,
+                      halfturns)
+    tables = keyword_tables(T, forest, parities, Int(nvars), turns, backend)
     work = allocate(backend, T, (stored..., Int(nvars), length(blockrange(forest))))
     # Through the kernel rather than `fill!`, for the first-touch reason
     # in `zerofill!` below.
     zerofill!(work, backend)
     return FieldSet{T,D,R,typeof(work)}(forest, Int(nvars), ghosts, centers, order,
                                         glue, parities, rotations, halfturns, cs,
-                                        factors, rotvars, work, nothing, nothing)
+                                        tables, work, nothing, nothing)
 end
 FieldSet(forest::Forest{D,R}, nvars::Integer; kwargs...) where {D,R} =
     FieldSet{R}(forest, nvars; kwargs...)
@@ -609,43 +568,16 @@ function parities_of(parity, forest::Forest{D}, nvars::Int) where {D}
     return Vector{NTuple{D,Parity}}(parities)
 end
 
-# The per-variable factor table of the mirrored transfers: column `col`
-# is the mirror state `s` of a transfer group, `col = 1 + Σ_d s_d 3^(d-1)`
-# with `s_d` = 0 (not mirrored along `d`), 1 (mirrored rows) or 2 (stage
-# P's projection of a wall plane onto its mirror image, M22), and the
-# entry is the product over `d` of `1`, the sign `σ` of the variable's
-# parity, or `(1 + σ)/2` respectively — see "Ghost filling" in CODE.md.
-# Every entry is -1, 0 or 1, so the multiplication in the kernel is exact.
-function parityfactors(::Type{T}, parities::Vector{NTuple{D,Parity}},
-                       ::Val{D}) where {T,D}
-    nstates = 3^D
-    factors = Matrix{T}(undef, length(parities), nstates)
-    for (v, p) in enumerate(parities), col in 1:nstates
-        f = 1
-        for d in 1:D
-            state = ((col - 1) ÷ 3^(d - 1)) % 3
-            σ = p[d] === OddParity ? -1 : 1        # NoParity is never mirrored
-            f *= state == 0 ? 1 : state == 1 ? σ : (1 + σ) ÷ 2
-        end
-        factors[v, col] = T(f)
-    end
-    return factors
-end
-
-# The factor-table column of a mirror state (see `parityfactors`).
-mirrorcolumn(state::NTuple{D,<:Integer}) where {D} =
-    1 + sum(Int(state[d]) * 3^(d - 1) for d in 1:D)
-
 # --- Rotating seams (M12) ----------------------------------------------------
 #
 # A ghost region beyond a rotating seam lies in the image `R^r` of real
 # data, and since `u(R^r q) = Q^r u(q)` its values are the composed
 # signed map `Q^r` applied to the data at `R^{-r} p` (CODE.md, "Rotating
 # seams"). A signed map splits into a permutation, which the transfer
-# kernel applies on the source load through `rotvars`, and a sign, which
-# it applies on the target through the factor table, where it applies a
-# parity: the same two places, so a rotated transfer that is also
-# mirrored multiplies one factor.
+# kernel applies on the source load through the tables' variables, and a
+# sign, which it applies on the target through their factors, where it
+# applies a parity: the same two places, so a rotated transfer that is
+# also mirrored multiplies one factor (M25: one column of `MapTables`).
 
 # Whether a layout turns into itself under the quarter turn: equal ghost
 # widths and equal staggers along the seam's two dimensions. Such a set
@@ -788,49 +720,75 @@ function check_rotation_parity(forest::Forest{D}, target, source, q::Vector{Int}
     return nothing
 end
 
-# The factor and variable tables of the rotated transfers that fill one
-# set's ghosts. `steps` holds the signed maps of the first three quarter
-# turns, the set's own three times for a symmetric layout and alternating
-# with its partner's for a pair; then `rotvars[v, r + 1]` is the variable
-# `Q^r` reads for target `v`, and the factor at column `mirror column +
-# 3^D·r` is the target variable's parity factor for that mirror state
-# (see `parityfactors`; 1 without reflecting faces) times the sign of
-# `Q^r`. `r = 0` is the identity, so the first `3^D` columns are the
-# parity table as it was. Each entry is formed in integers and converted
-# once, so a zero is `+0` whatever the sign.
-#
-# An asymmetric set alone, `steps = nothing`, cannot turn into itself:
-# its seam ghosts come from its partner, through the tables
-# `RotationPair` builds. Its own tables hold the `r = 0` columns only,
-# with zero factors and the identity map for `r ≥ 1`, which no fill
-# reads — a schedule that has such transfers is refused for it alone.
-#
-# A half-turn set (M14) passes its map as `half`: orientation 2 is the
-# half turn itself, `Q` rather than `Q²`, and orientations 1 and 3, which
-# a half-turn seam never has, are left as an asymmetric set's are.
-function seamtables(::Type{T}, parities, steps, nvars::Int, ::Val{D};
-                    half=nothing) where {T,D}
-    nstates = 3^D
-    factors = Matrix{T}(undef, nvars, 4 * nstates)
-    rotvars = Matrix{Int32}(undef, nvars, 4)
-    for r in 0:3
-        σ, s = r == 0 ? (collect(1:nvars), ones(Int, nvars)) :
-               half !== nothing && r == 2 ? composed_rotation((half,), nvars) :
-               steps === nothing ? (collect(1:nvars), zeros(Int, nvars)) :
-               composed_rotation(steps[1:r], nvars)
-        rotvars[:, r + 1] .= σ
-        for v in 1:nvars, col in 1:nstates
+# What the turns of the forest do to one set's variables, as a keyword
+# declaration says it: `turns(r)` is `(σ, s, member)` for `r` quarter turns
+# — target variable `v` reads variable `σ[v]` of member `member` times
+# `s[v]` — or `nothing` where the set does not turn into itself. A
+# symmetric set applies its own map `r` times; an asymmetric one turns
+# into its partner, whose map it does not know, so only the identity is
+# its own (`RotationPair` builds the pair's); a half-turn set (M14) has the
+# half turn as its orientation 2.
+function set_turns(forest::Forest, nvars::Int, G::NTuple{D,Int}, c::NTuple{D,Int},
+                   rotations, halfturns) where {D}
+    own(r) = r == 0 ? (collect(1:nvars), ones(Int, nvars), 1) : nothing
+    pt = patch_turn(forest)
+    if ishalfturn(forest) || (pt !== nothing && pt[2])
+        return r -> r == 2 ? (composed_rotation((halfturns,), nvars)..., 1) : own(r)
+    elseif hasrotating(forest) || pt !== nothing
+        # Every set that fills across a turned glue turns into itself
+        # (`check_glue_layout`); a brick's set does where its layout is
+        # symmetric in the seam's plane.
+        pt !== nothing || symmetric_layout(forest, G, c) || return own
+        steps = (rotations, rotations, rotations)
+        return r -> r == 0 ? own(0) : (composed_rotation(steps[1:r], nvars)..., 1)
+    end
+    return own
+end
+
+# The tables of a keyword declaration over the forest's catalogue (M25):
+# for each entry, its Cartesian part as `r` quarter turns after the mirrors
+# of some labels (`turn_and_mirrors`), and its projected labels; the
+# factor is the target variable's parity factor for those mirror states —
+# `σ` mirrored, `(1 + σ)/2` projected, 1 otherwise — times the sign of the
+# turn, and the variable and the member are the turn's (`turns`). A
+# component declaration reaches here as the keywords it derives (M24).
+# Each entry is formed in integers and converted once, so a zero is `+0`
+# whatever the sign. `nothing` where the catalogue is the identity alone.
+function keyword_tables(::Type{T}, forest::Forest{D}, parities, nvars::Int, turns,
+                        backend::Backend) where {T,D}
+    cat = map_catalogue(forest)
+    ncol = length(cat)
+    ncol == 1 && return nothing
+    factors = Matrix{T}(undef, nvars, ncol)
+    vars = Matrix{Int32}(undef, nvars, ncol)
+    member = Vector{Int8}(undef, ncol)
+    scaled = Vector{Bool}(undef, ncol)
+    for (col, m) in enumerate(cat.maps)
+        r, mask = turn_and_mirrors(forest, m.cart)
+        proj = Int(m.projcart)
+        scaled[col] = r != 0 || mask != 0 || proj != 0
+        t = turns(r)
+        if t === nothing
+            member[col] = 0
+            vars[:, col] .= Int32.(1:nvars)
+            factors[:, col] .= zero(T)
+            continue
+        end
+        σ, s, mem = t
+        member[col] = Int8(mem)
+        for v in 1:nvars
             f = 1
-            for d in 1:D
+            for k in 1:D
                 parities === nothing && break
-                state = ((col - 1) ÷ 3^(d - 1)) % 3
-                σd = parities[v][d] === OddParity ? -1 : 1
-                f *= state == 0 ? 1 : state == 1 ? σd : (1 + σd) ÷ 2
+                σk = parities[v][k] === OddParity ? -1 : 1      # NoParity is never mirrored
+                f *= (mask >> (k - 1)) & 1 == 1 ? σk :
+                     (proj >> (k - 1)) & 1 == 1 ? (1 + σk) ÷ 2 : 1
             end
-            factors[v, col + nstates * r] = T(f * s[v])
+            factors[v, col] = T(f * s[v])
+            vars[v, col] = Int32(σ[v])
         end
     end
-    return factors, rotvars
+    return MapTables(todevice(backend, factors), todevice(backend, vars), member, scaled)
 end
 
 """
@@ -874,15 +832,13 @@ across the seam at all and needs no partner.
     pair = RotationPair(a, b)
     fill_ghosts!(pair, (GhostSchedule(a, ops), GhostSchedule(b, ops)))
 """
-struct RotationPair{FA<:FieldSet,FB<:FieldSet,MF<:AbstractMatrix,MV<:AbstractMatrix{Int32}}
+struct RotationPair{FA<:FieldSet,FB<:FieldSet,MT<:MapTables}
     a::FA
     b::FB
-    # The tables of `a`'s targets and of `b`'s, as `FieldSet`'s `factors`
-    # and `rotvars` are for a symmetric set (see `seamtables`).
-    afactors::MF
-    bfactors::MF
-    arotvars::MV
-    brotvars::MV
+    # The tables of `a`'s targets and of `b`'s (see `MapTables`), whose
+    # members are numbered across the pair: 1 is `a`, 2 is `b`.
+    atables::MT
+    btables::MT
 end
 
 function RotationPair(a::FieldSet{T,D}, b::FieldSet{S,E}) where {T,D,S,E}
@@ -950,11 +906,14 @@ function RotationPair(a::FieldSet{T,D}, b::FieldSet{S,E}) where {T,D,S,E}
         "twice must return to itself with its sign"))
     check_rotation_parity(forest, a.parity, b.parity, qa, "the rotation of the first set")
     check_rotation_parity(forest, b.parity, a.parity, qb, "the rotation of the second set")
-    af, av = seamtables(T, a.parity, (qa, qb, qa), a.nvars, Val(D))
-    bf, bv = seamtables(T, b.parity, (qb, qa, qb), b.nvars, Val(D))
-    af, bf = todevice(backend, af), todevice(backend, bf)
-    av, bv = todevice(backend, av), todevice(backend, bv)
-    return RotationPair{typeof(a),typeof(b),typeof(af),typeof(av)}(a, b, af, bf, av, bv)
+    # `r` quarter turns read the partner for an odd `r` and the set itself
+    # for an even one, through the maps composed alternately.
+    turns(steps, self, other) =
+        r -> r == 0 ? (collect(1:a.nvars), ones(Int, a.nvars), self) :
+             (composed_rotation(steps[1:r], a.nvars)..., isodd(r) ? other : self)
+    at = keyword_tables(T, forest, a.parity, a.nvars, turns((qa, qb, qa), 1, 2), backend)
+    bt = keyword_tables(T, forest, b.parity, b.nvars, turns((qb, qa, qb), 2, 1), backend)
+    return RotationPair{typeof(a),typeof(b),typeof(at)}(a, b, at, bt)
 end
 
 # The uniform shorthand, and the per-dimension invariant. `N ≥ 2G[d]` is

@@ -63,9 +63,9 @@ end
 # there, with host mirrors where the communicator stages (`buffers`). One
 # concrete type whether empty or not, so that a schedule's type does not
 # say whether it interpolates. `fold` and `sendfold` (M21) give per ghost
-# the symmetry a fold carried its point by: the factor column and the
-# variable table's column the value is read through, `(0, 1)` for a ghost
-# not folded; `folded` whether any is.
+# the symmetry a fold carried its point by: the catalogue column (M25) the
+# value is read through, 0 for a ghost not folded; `folded` whether any
+# is.
 struct GluePlan{T,D}
     k::Int
     target::Vector{Int32}
@@ -85,8 +85,8 @@ struct GluePlan{T,D}
     recvpeers::Vector{Int}
     recvcounts::Vector{Int}
     reads::Vector{Int}
-    fold::Vector{NTuple{2,Int32}}
-    sendfold::Vector{NTuple{2,Int32}}
+    fold::Vector{Int32}
+    sendfold::Vector{Int32}
     folded::Bool
     localruns::GlueRuns
     sendruns::GlueRuns
@@ -282,7 +282,7 @@ end
 # One interpolated ghost as the target block's rank locates it: the
 # target's global leaf, stored index and patch, the source's global leaf
 # and the position in the source's patch, and the symmetry a fold carried
-# the point by (M21; `fold_columns`), `(0, 1)` for none. Plain bits, so
+# the point by (M21; `fold_column`), 0 for none. Plain bits, so
 # that over a distributed forest the build's one `alltoallv` hands it to
 # the source's owner, who builds the stencil from it exactly as the
 # target's rank did, and applies the symmetry: the sender computes.
@@ -292,7 +292,7 @@ struct GlueGhost{D,R}
     from::Int32
     source::Int
     ξ::NTuple{D,R}
-    fold::NTuple{2,Int32}
+    fold::Int32
 end
 
 # The glue plan of one schedule: every interpolated region `(b, δ,
@@ -362,10 +362,10 @@ function glue_plan(::Type{T}, forest::Forest{D,R}, regions, G::NTuple{D,Int},
                          Int32[g.target - offset for g in asked],
                          NTuple{D,Int32}[g.index for g in asked],
                          nonzero(counts), filter(>(0), counts), reads,
-                         NTuple{2,Int32}[ghosts[i].fold for i in mine],
-                         NTuple{2,Int32}[g.fold for g in received],
-                         any(g -> g.fold[1] != 0, ghosts) ||
-                             any(g -> g.fold[1] != 0, received),
+                         Int32[ghosts[i].fold for i in mine],
+                         Int32[g.fold for g in received],
+                         any(g -> g.fold != 0, ghosts) ||
+                             any(g -> g.fold != 0, received),
                          GlueRuns(), GlueRuns(), GlueRuns(), nothing, GlueBuffers())
     if backend isa CPU
         nb = length(owned)
@@ -445,7 +445,7 @@ function locate_glue_ghosts(forest::Forest{D,R}, regions, G::NTuple{D,Int},
                 "every block within reach of the glue at one level"))
             push!(out, GlueGhost{D,R}(b, ntuple(d -> Int32(idx[d]), D), Int32(p), s,
                                       ntuple(d -> R(ξ′[d]), D),
-                                      fold_columns(mirrors, turn)))
+                                      fold_column(forest, mirrors, turn)))
         end
     end
     return out
@@ -510,13 +510,13 @@ function fold_patch_point(forest::Forest{D,R}, ξ::NTuple{D,R}, q::Int) where {D
     return nothing
 end
 
-# A symmetry's columns in a field set's tables: the factor column of the
-# labels mirrored and the turn, `mirror column + 3^D·turn`, and the variable
-# table's column, `turn + 1`; `(0, 1)` for none.
-function fold_columns(mirrors::NTuple{D,Bool}, turn::Int) where {D}
-    !any(mirrors) && turn == 0 && return (Int32(0), Int32(1))
-    state = ntuple(k -> mirrors[k] ? 1 : 0, D)
-    return (Int32(mirrorcolumn(state) + 3^D * turn), Int32(turn + 1))
+# A symmetry's column in a field set's tables (M25): the catalogue's column
+# of the turn after the mirrors of the labels, for a Cartesian set, which
+# is the only kind interpolated across a glue; 0 for none.
+function fold_column(forest::Forest{D}, mirrors::NTuple{D,Bool}, turn::Int) where {D}
+    !any(mirrors) && turn == 0 && return Int32(0)
+    mask = sum(ntuple(k -> mirrors[k] ? 1 << (k - 1) : 0, D))
+    return Int32(cartesian_column(forest, mask, turn))
 end
 
 # The stencils of the located ghosts `ghosts`: per ghost the stored index
@@ -687,17 +687,17 @@ end
 end
 
 # A ghost's value through the symmetry its fold collected (M21): the
-# stencil's for source variable `rotvars[v, rc]`, times the factor at
-# column `col`, where `fold[j] = (col, rc)` is not `(0, 1)`. `F` says
+# stencil's for source variable `vars[v, col]`, times the factor at column
+# `col = fold[j]`, where that is not 0. `F` says
 # whether the plan has a folded ghost at all, so that a plan without one
 # compiles the plain path only, the tables then unread.
-@inline function folded_value(work, s, f, w, weights, j, v, fold, factors, rotvars,
+@inline function folded_value(work, s, f, w, weights, j, v, fold, factors, vars,
                               ::Val{F}, ::Val{D}, ::Val{K}) where {F,D,K}
     if F
-        col, rc = fold[j]
+        col = Int(fold[j])
         col != 0 &&
-            return factors[v, Int(col)] *
-                   glue_value(work, s, f, w, weights, j, Int(rotvars[v, Int(rc)]), Val(D),
+            return factors[v, col] *
+                   glue_value(work, s, f, w, weights, j, Int(vars[v, col]), Val(D),
                               Val(K))
     end
     return glue_value(work, s, f, w, weights, j, v, Val(D), Val(K))
@@ -711,7 +711,7 @@ end
 @kernel function glue_owner_kernel!(work, @Const(order), @Const(start), @Const(target),
                                     @Const(index), @Const(source), @Const(firsts),
                                     @Const(widths), @Const(weights), @Const(fold),
-                                    @Const(factors), @Const(rotvars), nvars, ::Val{F},
+                                    @Const(factors), @Const(vars), nvars, ::Val{F},
                                     ::Val{D}, ::Val{K}) where {F,D,K}
     i, b = @index(Global, NTuple)
     @inbounds begin
@@ -722,7 +722,7 @@ end
             for v in 1:nvars
                 work[idx..., v, Int(target[j])] =
                     folded_value(work, Int(source[j]), firsts[j], widths[j], weights, j, v,
-                                 fold, factors, rotvars, Val(F), Val(D), Val(K))
+                                 fold, factors, vars, Val(F), Val(D), Val(K))
             end
         end
     end
@@ -730,7 +730,7 @@ end
 @kernel function glue_owner_pack_kernel!(buf, @Const(work), @Const(order), @Const(start),
                                          @Const(source), @Const(firsts), @Const(widths),
                                          @Const(weights), @Const(fold), @Const(factors),
-                                         @Const(rotvars), nvars, ::Val{F},
+                                         @Const(vars), nvars, ::Val{F},
                                          ::Val{D}, ::Val{K}) where {F,D,K}
     i, b = @index(Global, NTuple)
     @inbounds begin
@@ -740,7 +740,7 @@ end
             for v in 1:nvars
                 buf[(j - 1) * nvars + v] =
                     folded_value(work, Int(source[j]), firsts[j], widths[j], weights, j, v,
-                                 fold, factors, rotvars, Val(F), Val(D), Val(K))
+                                 fold, factors, vars, Val(F), Val(D), Val(K))
             end
         end
     end
@@ -766,12 +766,12 @@ end
 # variable, each writing its own slot.
 @kernel function glue_kernel!(work, @Const(target), @Const(index), @Const(source),
                               @Const(firsts), @Const(widths), @Const(weights),
-                              @Const(fold), @Const(factors), @Const(rotvars), ::Val{F},
+                              @Const(fold), @Const(factors), @Const(vars), ::Val{F},
                               ::Val{D}, ::Val{K}) where {F,D,K}
     j, v = @index(Global, NTuple)
     @inbounds begin
         acc = folded_value(work, Int(source[j]), firsts[j], widths[j], weights, j, v, fold,
-                           factors, rotvars, Val(F), Val(D), Val(K))
+                           factors, vars, Val(F), Val(D), Val(K))
         work[ntuple(d -> Int(index[j][d]), Val(D))..., v, Int(target[j])] = acc
     end
 end
@@ -780,12 +780,12 @@ end
 # variables of a point together.
 @kernel function glue_pack_kernel!(buf, @Const(work), @Const(source), @Const(firsts),
                                    @Const(widths), @Const(weights), @Const(fold),
-                                   @Const(factors), @Const(rotvars), nvars, ::Val{F},
+                                   @Const(factors), @Const(vars), nvars, ::Val{F},
                                    ::Val{D}, ::Val{K}) where {F,D,K}
     j, v = @index(Global, NTuple)
     @inbounds buf[(j - 1) * nvars + v] =
         folded_value(work, Int(source[j]), firsts[j], widths[j], weights, j, v, fold,
-                     factors, rotvars, Val(F), Val(D), Val(K))
+                     factors, vars, Val(F), Val(D), Val(K))
 end
 
 # A received ghost, copied into place.
@@ -822,20 +822,21 @@ function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{T,D}, tables, backend,
     # A folded ghost (M21) reads the set's tables; without one the plan's
     # weights stand in for them, unread.
     F = plan.folded
-    factors, rotvars = F ? (fs.factors, fs.rotvars) : (tables.weights, tables.weights)
+    factors, vars = F ? (fs.tables.factors, fs.tables.vars) :
+                    (tables.weights, tables.weights)
     if !isempty(plan.sendpeers)
         if backend isa CPU
             runs = plan.sendruns
             launch_by_owner!(glue_owner_pack_kernel!, backend, bufs.send, fs.work,
                              runs.order, runs.start, plan.sendsource, plan.sendfirst,
                              plan.sendwidth, plan.sendweights, plan.sendfold, factors,
-                             rotvars, nv, Val(F), Val(D), Val(plan.k);
+                             vars, nv, Val(F), Val(D), Val(plan.k);
                              ndrange=(runs.longest, nb))
         else
             glue_pack_kernel!(backend)(bufs.send, fs.work, tables.sendsource,
                                        tables.sendfirst, tables.sendwidth,
                                        tables.sendweights, tables.sendfold, factors,
-                                       rotvars, nv, Val(F), Val(D), Val(plan.k);
+                                       vars, nv, Val(F), Val(D), Val(plan.k);
                                        ndrange=(length(plan.sendsource), nv))
         end
         synchronize(backend)
@@ -849,12 +850,12 @@ function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{T,D}, tables, backend,
             runs = plan.localruns
             launch_by_owner!(glue_owner_kernel!, backend, fs.work, runs.order, runs.start,
                              plan.target, plan.index, plan.source, plan.first, plan.width,
-                             plan.weights, plan.fold, factors, rotvars, nv, Val(F), Val(D),
+                             plan.weights, plan.fold, factors, vars, nv, Val(F), Val(D),
                              Val(plan.k); ndrange=(runs.longest, nb))
         else
             glue_kernel!(backend)(fs.work, tables.target, tables.index, tables.source,
                                   tables.first, tables.width, tables.weights, tables.fold,
-                                  factors, rotvars, Val(F), Val(D), Val(plan.k);
+                                  factors, vars, Val(F), Val(D), Val(plan.k);
                                   ndrange=(length(plan.target), nv))
         end
     end
@@ -1114,7 +1115,7 @@ function glue_means(forest::Forest{D}, G::NTuple{D,Int}, c::NTuple{D,Int},
         host.statepoints[i] = ntuple(d -> Int32(idx[d] - G[d]), D)
         host.mcount[i] = Int32(length(members))
         for (m, (_, _, mj, midx, mt)) in enumerate(members)
-            host.mr[m, i] = Int8(mt)
+            host.mc[m, i] = Int32(cartesian_column(forest, 0, mt))
             if leafowner(forest, mj) == me
                 host.mblock[m, i] = Int32(mj - offset)
                 host.mpoint[m, i] = map(Int32, midx)
@@ -1171,14 +1172,14 @@ function run_glue_means!(A::AbstractArray{T}, fs::FieldSet, g::GlueMeans, backen
         push!(recvs, irecv(comm, view(bufs.wirerecv, r), peer, GLUE_MEAN_TAG))
     end
     sends = Any[]
-    # A member is read as stored (orientation 0), so the set's sign and
-    # variable tables are not read, unless it lies across a turned entry
-    # (M21), when its turn's tables are; a set over a forest without a
-    # turn has none, and the means buffer stands in for them. What is sent
-    # is packed as stored, the receiver turning it.
+    # A member is read as stored (the identity's column), so the set's
+    # tables are not read, unless it lies across a turned entry (M21), when
+    # its turn's column is; over a forest without a turn the means buffer
+    # stands in for them. What is sent is packed as stored, the receiver
+    # turning it.
     dummy = bufs.means
     turned = patch_turn(fs.forest) !== nothing
-    factors, rotvars = turned ? (fs.factors, fs.rotvars) : (dummy, dummy)
+    factors, vars = turned ? (fs.tables.factors, fs.tables.vars) : (dummy, dummy)
     if !isempty(g.sendpeers)
         gather_means!(bufs.send, A, bufs.recv, g.sends, nv, dummy, dummy, backend;
                       state=state)
@@ -1192,7 +1193,7 @@ function run_glue_means!(A::AbstractArray{T}, fs::FieldSet, g::GlueMeans, backen
         waitall(comm, recvs)
         bufs.wirerecv === vec(bufs.recv) || copyto!(vec(bufs.recv), bufs.wirerecv)
     end
-    gather_means!(bufs.means, A, bufs.recv, g.targets, nv, factors, rotvars, backend;
+    gather_means!(bufs.means, A, bufs.recv, g.targets, nv, factors, vars, backend;
                   state=state)
     write_means!(A, bufs.means, g.targets, nv, backend; state=state)
     synchronize(backend)

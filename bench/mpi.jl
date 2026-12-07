@@ -357,7 +357,8 @@ function run_mesh(mesh)
     locals!() = begin
         for st in schedule.stages
             TreeAMR.run_phase!(fs.work, fs.work, st.locals, fs.nvars, BACKEND;
-                               factors=fs.factors)
+                               (hasproperty(fs, :tables) ? (tables=fs.tables,) :
+                                (factors=fs.factors,))...)
         end
         sync()
     end

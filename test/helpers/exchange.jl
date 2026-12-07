@@ -39,14 +39,14 @@ exchange_ghosts(C, family) =
 stencil_values(s) = (s.targetfirst, Vector(s.srcstart), Matrix(s.weights))
 
 # Every transfer of a serial schedule, filed by the stage it runs in:
-# `(tag, kind, factorcol, orientation, stencils, target, source)`, the
+# `(tag, kind, mapcol, orientation, stencils, target, source)`, the
 # orientation that of a rotating seam (M12), 0 elsewhere.
 function serial_transfers(sched)
     out = Set{Any}()
     for st in sched.stages, g in st.locals
         sv = map(stencil_values, g.stencils)
         for t in 1:ntransfers(g)
-            push!(out, (st.tag, g.kind, g.factorcol, Int(g.orientation), sv,
+            push!(out, (st.tag, g.kind, g.mapcol, Int(g.orientation), sv,
                         Int(g.targetblocks[t]), Int(g.sourceblocks[t])))
         end
     end
@@ -58,8 +58,8 @@ end
 # transfer is matched to its received half by `(tag, key, target,
 # source)`, and the pair is the serial transfer: the pack supplies the
 # kind, the orientation, the source windows and the weights, the unpack
-# the target box and the factor column — the parity, and the sign of a
-# rotated transfer. `bad` counts every inconsistency between a
+# the target box and the catalogue column (M25), whose factor it applies
+# — the parity, and the sign of a rotated transfer. `bad` counts every inconsistency between a
 # group and the layout entry of its slot.
 function distributed_transfers(scheds)
     locals = Any[]
@@ -73,7 +73,7 @@ function distributed_transfers(scheds)
             for g in st.locals
                 sv = map(stencil_values, g.stencils)
                 for t in 1:ntransfers(g)
-                    push!(locals, (st.tag, g.kind, g.factorcol, Int(g.orientation), sv,
+                    push!(locals, (st.tag, g.kind, g.mapcol, Int(g.orientation), sv,
                                    Int(g.targetblocks[t]) + offset,
                                    Int(g.sourceblocks[t]) + offset))
                 end
@@ -82,7 +82,7 @@ function distributed_transfers(scheds)
             remote === nothing && continue
             for g in remote.packs
                 bad += count(s -> s.targetfirst != 1, g.stencils)
-                bad += g.factorcol != 0             # packs are unscaled
+                bad += g.mapcol < 1                 # a column, run unscaled
                 bad += !issorted(g.sourceblocks)    # run by owner of the source
                 for t in 1:ntransfers(g)
                     e = remote.sendlayout[g.targetblocks[t]]
@@ -108,7 +108,7 @@ function distributed_transfers(scheds)
                     bad += e.npoints != prod(boxsize(g))
                     key = (st.tag, e.key, e.target, e.source)
                     bad += haskey(recvs, key)
-                    recvs[key] = (g.factorcol, map(s -> s.targetfirst, g.stencils))
+                    recvs[key] = (g.mapcol, map(s -> s.targetfirst, g.stencils))
                 end
             end
             # Every slot is packed once and unpacked once, so every element
@@ -301,7 +301,7 @@ function lockstep_ghost_fill(serial::Forest{D}, P, C, family, ::Type{T};
     nnegzero = count(x -> iszero(x) && signbit(x), reference)
     nmirror = sum(scheds) do sched
         sum(st -> st.remote === nothing ? 0 :
-                  sum(g -> g.factorcol == 0 ? 0 : ntransfers(g), st.remote.unpacks;
+                  sum(g -> scales(sched.forest, g) ? ntransfers(g) : 0, st.remote.unpacks;
                       init=0), sched.stages; init=0)
     end
     return same, nnegzero, nmirror, bad
@@ -447,40 +447,41 @@ end
 # The pair's stages in lockstep, merged as `fill_ghosts!(pair, …)` merges
 # them: per tag, `a`'s stage on every rank — pack, deliver, local groups
 # and unpack — then `b`'s, the hooks of both after phase 1. Each member
-# packs from its partner for an odd turn and reads its own pair tables.
+# packs from its partner for an odd turn and reads its own pair tables,
+# whose members are numbered across the pair, `a` then `b`.
 function lockstep_pair!(pairs, schedsa, schedsb, backend; hooks)
     P = length(pairs)
-    member(r, m) = m == 1 ?
-                   (pairs[r].a, pairs[r].b, pairs[r].afactors, pairs[r].arotvars, schedsa[r]) :
-                   (pairs[r].b, pairs[r].a, pairs[r].bfactors, pairs[r].brotvars, schedsb[r])
+    srcsof(r) = (pairs[r].a.work, pairs[r].b.work)
+    member(r, m) = m == 1 ? (pairs[r].a, srcsof(r), pairs[r].atables, schedsa[r]) :
+                   (pairs[r].b, srcsof(r), pairs[r].btables, schedsb[r])
     stageat(sched, tag) = (i = findfirst(st -> st.tag == tag, sched.stages);
                            i === nothing ? nothing : sched.stages[i])
     tags = sort!(unique!([st.tag for s in [schedsa; schedsb] for st in s.stages]))
     # Stage P (M22) of each member, local, before every stage.
     for r in 1:P, m in 1:2
-        fs, alt, factors, rotvars, sched = member(r, m)
+        fs, srcs, tables, sched = member(r, m)
         isempty(sched.selfimage) ||
             run_phase!(fs.work, fs.work, sched.selfimage, fs.nvars, backend;
-                       factors=factors, rotvars=rotvars)
+                       tables=tables)
     end
     bad = 0
     for (k, tag) in enumerate(tags), m in 1:2
         for r in 1:P
-            fs, alt, _, rotvars, sched = member(r, m)
+            fs, srcs, tables, sched = member(r, m)
             st = stageat(sched, tag)
             (st === nothing || st.remote === nothing) && continue
             pack_stage!(fs.work, st.remote, stagebuffers(st.remote, fs.nvars, backend),
-                        fs.nvars, backend; altsrc=alt.work, rotvars=rotvars)
+                        fs.nvars, backend; tables=tables, srcs=srcs)
         end
         for r in 1:P
-            fs, _, _, _, sched = member(r, m)
+            fs, _, _, sched = member(r, m)
             st = stageat(sched, tag)
             (st === nothing || st.remote === nothing) && continue
             nv = fs.nvars
             sendbuf = stagebuffers(st.remote, nv, backend)[1]
             for (peer, range) in zip(st.remote.sendpeers,
                                      segment_ranges(st.remote.sendcounts, nv))
-                other = stageat(member(peer + 1, m)[5], tag).remote
+                other = stageat(member(peer + 1, m)[4], tag).remote
                 i = findfirst(==(r - 1), other.recvpeers)
                 into = segment_ranges(other.recvcounts, nv)[i]
                 bad += length(into) != length(range)
@@ -489,15 +490,15 @@ function lockstep_pair!(pairs, schedsa, schedsb, backend; hooks)
             end
         end
         for r in 1:P
-            fs, alt, factors, rotvars, sched = member(r, m)
+            fs, srcs, tables, sched = member(r, m)
             st = stageat(sched, tag)
             st === nothing && continue
-            run_phase!(fs.work, fs.work, st.locals, fs.nvars, backend; factors=factors,
-                       altsrc=alt.work, rotvars=rotvars)
+            run_phase!(fs.work, fs.work, st.locals, fs.nvars, backend; tables=tables,
+                       srcs=srcs)
             st.remote === nothing ||
                 unpack_stage!(fs.work, st.remote,
                               stagebuffers(st.remote, fs.nvars, backend), fs.nvars,
-                              factors, backend)
+                              tables, backend)
             synchronize(backend)
         end
         if k == 1 && m == 2

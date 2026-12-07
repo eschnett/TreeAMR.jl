@@ -949,8 +949,9 @@ end
 #
 # Across a rotating seam (M12) the point is turned back by `r` quarter
 # turns (`fold_point`), and the value of target variable `v` is variable
-# `rotvars[v, r + 1]` there, times the sign at column `mirror + 3^D·r` of
-# `factors` — the two tables the rotated transfers read. A derivative
+# `rotvars[v, c]` there, times the factor at column `c` — the set's tables
+# (M25), which the rotated transfers read, `c` the catalogue's column of
+# the fold's mirrors and turns (`fold_tables`). A derivative
 # along `d1` or `d2` turns with the point: an odd `r` exchanges the two
 # (the contraction runs with `swapped`, the requested multi-indices with
 # `d1` and `d2` exchanged, a constant like `derivs`), and each picks up
@@ -1017,12 +1018,7 @@ end
         end
         multiindex_action(fmap, derivs[k])[2] < 0 ? -s : s
     end
-    col, stride = 1, 1
-    for d in 1:D
-        fold[d] && (col += stride)
-        stride *= 3
-    end
-    col += stride * r
+    col = point_fold_column(factors, mask, r, Val(D))
 
     # The multi-indices the map carries the requested ones onto: an odd
     # number of quarter turns exchanges the plane's two axes, which the
@@ -1064,7 +1060,7 @@ end
     corner = 1 + sum(ntuple(d -> (first[d] - 1) * st[d], Val(D))) + (b - 1) * st[D + 2]
     for iv in eachindex(vars)
         v = Int(vars[iv])
-        vcorner = corner + (rotvar(rotvars, v, r) - 1) * st[D + 1]
+        vcorner = corner + (rotvar(rotvars, v, col) - 1) * st[D + 1]
         acc = ntuple(_ -> zero(T), Val(K))
         for jr in 1:length(rows)
             r1 = ntuple(_ -> zero(T), Val(M + 1))
@@ -1087,9 +1083,11 @@ end
     return nothing
 end
 
-# The variable a target variable `v` reads `r` quarter turns away (M12).
-@inline rotvar(::Nothing, v, r) = v
-@inline rotvar(rotvars, v, r) = r == 0 ? v : Int(@inbounds rotvars[v, r + 1])
+# The variable a target variable `v` reads at the fold of column `col`
+# (M12, M25): itself at the identity's column, and over a forest without
+# a turn, where a fold only mirrors.
+@inline rotvar(::Nothing, v, col) = v
+@inline rotvar(rotvars, v, col) = col == 1 ? v : Int(@inbounds rotvars[v, col])
 
 # The two accumulations of the contraction, as functions of their
 # accumulators rather than closures over them, for the boxing reason in
@@ -1130,13 +1128,38 @@ end
 @inline row_offset(J::NTuple{E,Int}, st) where {E} =
     sum(ntuple(d -> (J[d] - 1) * st[d + 1], Val(E)); init=0)
 
-# The parity sign of variable `v` in mirror state `col` — the table the
-# mirrored transfers multiply by, whose single-fold entries are the
-# products of the variable's signs, and (M12) whose columns past `3^D`
-# carry the sign of each quarter turn too. A forest without reflecting
-# faces or a seam has no table and no folds.
+# The factor of variable `v` at the fold of column `col` — the set's
+# factor table (M25), whose column for a fold of mirrors is the product of
+# the variable's signs and (M12) for a turn carries its sign too. A forest
+# without reflecting faces or a seam has no table and no folds.
 @inline paritysign(::Nothing, v, col, ::Type{T}) where {T} = one(T)
-@inline paritysign(factors, v, col, ::Type{T}) where {T} = factors[v, col]
+@inline paritysign(fold, v, col, ::Type{T}) where {T} = fold.factors[v, col]
+
+# The catalogue column of a fold of the labels in `mask` and `r` quarter
+# turns, from the table `fold_tables` builds; 1, the identity, without one.
+@inline point_fold_column(::Nothing, mask, r, ::Val{D}) where {D} = 1
+@inline point_fold_column(fold, mask, r, ::Val{D}) where {D} =
+    Int(@inbounds fold.cols[mask + (1 << D) * r + 1])
+
+# A set's factor table with the catalogue column of every fold a point
+# can take (M25), by its mirrored labels' bits `mask` and its quarter
+# turns `r`, at `mask + 2^D·r + 1`: a fold names its mirrors and turns,
+# and the set's tables are indexed by the forest's catalogue. A fold the
+# forest cannot make has the identity's column, and is never asked for.
+# `nothing` for a set without tables.
+function fold_tables(fs::FieldSet{T,D}) where {T,D}
+    fs.tables === nothing && return nothing
+    forest = fs.forest
+    labels = mirrored_labels(forest)
+    Q, H = forest_turns(forest)
+    turns = H !== nothing ? (0, 2) : Q !== nothing ? (0, 1, 2, 3) : (0,)
+    cols = ones(Int32, 4 * 2^D)
+    for r in turns, mask in 0:(2^D - 1)
+        all(k -> (mask >> (k - 1)) & 1 == 0 || labels[k], 1:D) || continue
+        cols[mask + 2^D * r + 1] = Int32(cartesian_column(forest, mask, r))
+    end
+    return (factors=fs.tables.factors, cols=todevice(get_backend(fs.work), cols))
+end
 
 @kernel function interpolate_kernel!(values, excluded, blocks, @Const(xs),
                                      @Const(leaves), @Const(lows), @Const(bases),
@@ -1557,7 +1580,7 @@ function launch_interpolation!(values, excluded, fs::FieldSet{T,D}, u, xs, g, ba
     rotvars = seam_rotvars(fs)
     swapped = rotvars === nothing ? nothing : swapped_derivs(fs.forest, ms)
     kernel!(values, excluded, blocks, xs, leaves, lows, bases, spacings, src,
-            fs.factors, rotvars, vs, region, basis, g, Val(ms), Val(swapped), Val(M),
+            fold_tables(fs), rotvars, vs, region, basis, g, Val(ms), Val(swapped), Val(M),
             Val(G), Val(staggers(fs)), Val(S), boffset; ndrange=npts)
     synchronize(backend)
     return blocks
@@ -1579,7 +1602,7 @@ stencil_source(fs::FieldSet{T,D}, u) where {T,D} =
 # the seam's plane, whose value there is its partner's, so that such a
 # point is refused.
 seam_rotvars(fs::FieldSet) =
-    seam_turns(fs) || patch_turn(fs.forest) !== nothing ? fs.rotvars : nothing
+    seam_turns(fs) || patch_turn(fs.forest) !== nothing ? fs.tables.vars : nothing
 
 # Whether a point beyond the seam can be answered from `fs` itself.
 seam_turns(fs::FieldSet) = hasrotating(fs.forest) && symmetric_layout(fs)
@@ -2109,7 +2132,8 @@ function launch_evaluation!(values, excluded, fs::FieldSet{T,D}, u, pts::Located
     patches = g.patched ? folded_patches(forest, pts) : pts.patch
     pointkernel(evaluate_kernel!, backend, npts)(
         values, excluded, status, pts.leaf, pts.y, pts.code, pts.inside, patches,
-        pts.atlas, lows, bases, spacings, src, fs.factors, rotvars, vs, region, basis, g,
+        pts.atlas, lows, bases, spacings, src, fold_tables(fs), rotvars, vs, region, basis,
+        g,
         Val(ms), Val(swapped), Val(M), Val(G), Val(staggers(fs)), Val(S), boffset,
         fillvalue; ndrange=npts)
     synchronize(backend)

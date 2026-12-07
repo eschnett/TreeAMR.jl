@@ -117,8 +117,9 @@ function seam_copies(fs, half)
         compared += 1
         same = true
         for v in 1:fs.nvars
-            σ = r == 0 ? v : Int(fs.rotvars[v, r + 1])
-            f = fs.factors[v, 1 + 3^D * r]
+            c = turncolumn(fs.forest, 0, r)
+            σ = r == 0 ? v : Int(fs.tables.vars[v, c])
+            f = fs.tables.factors[v, c]
             want = r == 0 ? fs.work[oidx..., v, ob] : f * fs.work[oidx..., σ, ob] + 0.0
             got = fs.work[idx..., v, b]
             reinterpret(UInt64, got) == reinterpret(UInt64, want) && continue

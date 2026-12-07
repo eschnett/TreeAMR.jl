@@ -153,22 +153,22 @@ function UnifySchedule(fs::FieldSet{T,D}) where {T,D}
     build(key) = ntuple(d -> unify_stencil(T, N, ghosts[d], stags[d], key, d, 2, UNBOUNDED),
                         D)
     # Stage P's groups take the parity projection's column, and a transfer
-    # across a rotating seam the turn's sign column (M12); every other is a
-    # plain copy or restriction.
-    factorcol(key) = any(==(Int8(2)), key.mirror) || key.orientation != 0 ?
-                     mirrorcolumn(labelled_mirror(key)) + 3^D * Int(key.orientation) : 0
+    # across a rotating seam the turn's (M12), each the catalogue's column
+    # of its map pair (M25); every other is a plain copy or restriction.
+    catalogue = map_catalogue(forest)
+    mapcolof(key) = mapindex(catalogue, key_mappair(forest, key))
     axesof(key) = group_axes(forest, key)
     bounded(key) = UNBOUNDED
     stageof(key) = UNIFY_TAG
     GRP = grouptype(backend, T, Val(D))
-    unify, _, _ = local_groups(GRP, T, Val(D), backend, pairs, build, factorcol, axesof,
+    unify, _, _ = local_groups(GRP, T, Val(D), backend, pairs, build, mapcolof, axesof,
                                bounded, stageof)
     ST = stagetype(backend, T, Val(D))
     stages = build_stages(ST, T, backend, [UNIFY_TAG], tag -> unify, bystage(stageof, sent),
-                          bystage(stageof, received), build, factorcol, forest;
+                          bystage(stageof, received), build, mapcolof, forest;
                           required=[UNIFY_TAG], axesof=axesof, bounded=bounded)
     stateunify = state_unify_stages(ST, GRP, T, backend, forest, owned, ghosts, pairs, sent,
-                                    received, build, factorcol, axesof, bounded, stageof)
+                                    received, build, mapcolof, axesof, bounded, stageof)
     # Stage P (M22): a reflecting wall plane projected onto each variable's
     # parity, at the primaries, before stage 0; a flux normal to the wall
     # is odd there, and becomes zero.
@@ -178,8 +178,8 @@ function UnifySchedule(fs::FieldSet{T,D}) where {T,D}
         selfimage_sources!(ppairs, forest, stags, offset + b, b, parities;
                            acrossglue=across)
     end
-    selfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, factorcol, axesof)
-    stateselfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, factorcol,
+    selfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, mapcolof, axesof)
+    stateselfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, mapcolof,
                                       axesof; ghosts=ghosts)
     # And on a rotating seam's axis (M22 rule 3).
     axis = hasrotating(forest) ?

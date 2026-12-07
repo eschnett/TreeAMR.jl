@@ -361,7 +361,11 @@ function group_runner(fs, schedule, forest, g)
             largs(sends) = (fs, schedule.stages, g, locals, forest, BACKEND, sends)
             applicable(f, largs(nothing)...) && return "", sends -> f(largs(sends)...)
         end
-        args(sends) = (fs.work, fs.work, fs.nvars, fs.factors, schedule.stages, g, forest,
+        # A set's tables are one `tables` since M25; a baseline's are two.
+        args(sends) = hasproperty(fs, :tables) ?
+                      (fs.work, fs.work, fs.nvars, fs.tables, schedule.stages, g, forest,
+                       BACKEND, sends, (fs.work,)) :
+                      (fs.work, fs.work, fs.nvars, fs.factors, schedule.stages, g, forest,
                        BACKEND, sends, fs.work, fs.rotvars)
         applicable(f, args(nothing)...) && return "", sends -> f(args(sends)...)
     end
@@ -372,6 +376,9 @@ function group_runner(fs, schedule, forest, g)
         sends
     end
 end
+# The table keywords of the launch functions: one `tables` since M25, a
+# factor table before it, so that a baseline checkout runs this too.
+table_keywords(fs) = hasproperty(fs, :tables) ? (tables=fs.tables,) : (factors=fs.factors,)
 
 function main()
     say("ranks=$NRANKS threads=$(Threads.nthreads()) N=$N nvars=$NVARS G=$G order=6 " *
@@ -521,7 +528,7 @@ function main()
     locals!(sts) = () -> begin
         for st in sts
             TreeAMR.run_phase!(fs.work, fs.work, st.locals, fs.nvars, BACKEND;
-                               factors=fs.factors)
+                               table_keywords(fs)...)
         end
         sync()
     end

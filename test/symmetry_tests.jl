@@ -337,10 +337,11 @@ end
     G, c = ntuple(_ -> 1, D), ntuple(_ -> 1, D)
     a = TreeAMR.axis_points(brick, G, c, TreeAMR.CPU())
     b = TreeAMR.patch_axis_points(patched, G, c, TreeAMR.CPU())
-    entries(m) = sort!([(m.blocks[i], m.points[i], Tuple(m.mr[:, i]))
-                        for i in eachindex(m.blocks)])
+    entries(m, forest) = sort!([(m.blocks[i], m.points[i],
+                                 Tuple(member_turn(forest, c) for c in m.mc[:, i]))
+                                for i in eachindex(m.blocks)])
     @test a !== nothing && b !== nothing
-    @test entries(a) == entries(b)
+    @test entries(a, brick) == entries(b, patched)
     @test length(a.blocks) > 0
 end
 

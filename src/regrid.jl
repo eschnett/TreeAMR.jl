@@ -774,12 +774,12 @@ function regrid_stage(::Type{T}, N::Int, G::NTuple{D,Int}, c::NTuple{D,Int},
                              split_regrid(pairs, oldrange, newrange)
     GRP = grouptype(backend, T, Val(D))
     locals = GRP[todevice(backend, TransferGroup{T,D}(key.kind, stencils(key), targets,
-                                                      sources, 0, 0, identity_axes(Val(D)),
+                                                      sources, 1, 0, identity_axes(Val(D)),
                                                       bounded(key)))
                  for (key, (targets, sources)) in local_]
     ST = stagetype(backend, T, Val(D))
     remote = serial ? nothing :
-             remote_stage(remotetype(ST), T, backend, sent, received, stencils, key -> 0;
+             remote_stage(remotetype(ST), T, backend, sent, received, stencils, key -> 1;
                           targetowner=newowner, sourceowner=oldowner,
                           targetrange=newrange, sourcerange=oldrange, bounded=bounded)
     return ST(REGRID_TAG, locals, remote)
@@ -915,21 +915,22 @@ function regrid_kept_stage(::Type{T}, view::Forest{D}, G::NTuple{D,Int},
     stencils(key) = get!(() -> ntuple(d -> copy_stencil(T, N, G[d], c[d], key.direction[d];
                                                         span=key.span[d]), D),
                          built, key)
-    # Across a rotating seam, the turn's sign column and axis map (M12).
-    factorcol(key) = key.orientation == 0 ? 0 :
-                     mirrorcolumn(ntuple(_ -> 0, D)) + 3^D * Int(key.orientation)
+    # Across a rotating seam, the turn's column and axis map (M12), the
+    # catalogue's column of its map pair (M25).
+    catalogue = map_catalogue(view)
+    mapcolof(key) = mapindex(catalogue, key_mappair(view, key))
     serial = newrange == 1:nnew
     local_, sent, received = serial ? (pairs, nothing, nothing) :
                              split_regrid(pairs, newrange, newrange)
     GRP = grouptype(backend, T, Val(D))
     locals = GRP[todevice(backend, TransferGroup{T,D}(:copy, stencils(key), targets,
-                                                      sources, factorcol(key),
+                                                      sources, mapcolof(key),
                                                       key.orientation,
                                                       group_axes(view, key), UNBOUNDED))
                  for (key, (targets, sources)) in local_]
     ST = stagetype(backend, T, Val(D))
     remote = serial ? nothing :
-             remote_stage(remotetype(ST), T, backend, sent, received, stencils, factorcol;
+             remote_stage(remotetype(ST), T, backend, sent, received, stencils, mapcolof;
                           targetowner=newowner, sourceowner=newowner,
                           targetrange=newrange, sourcerange=newrange,
                           axesof=key -> group_axes(view, key), bounded=key -> UNBOUNDED)
@@ -1372,7 +1373,7 @@ function regrid!(forest::Forest{D}, pairs;
             # repartitioning: a kept block whose owner changes is a copy
             # between ranks.
             sends = run_stages!(fresh, fs.work, fs.nvars, nothing, [stage], 1:1,
-                                stage.locals, forest, backend, nothing, fs.work, nothing)
+                                stage.locals, forest, backend, nothing, (fs.work,))
             sends === nothing || waitall(comm, sends)
             # The stage lives for this call, so its buffers go back to the
             # forest's pool now that nothing is in flight, for the next
@@ -1395,8 +1396,8 @@ function regrid!(forest::Forest{D}, pairs;
         for p in sets
             x = p.first
             x isa RotationPair || continue
-            tables[x.a] = (x.afactors, x.arotvars, x.b)
-            tables[x.b] = (x.bfactors, x.brotvars, x.a)
+            tables[x.a] = (x.atables, (x.a.work, x.b.work))
+            tables[x.b] = (x.btables, (x.a.work, x.b.work))
         end
         for fs in keptsets
             c = staggers(fs)
@@ -1411,10 +1412,9 @@ function regrid!(forest::Forest{D}, pairs;
             end
             second = regrid_kept_stage(eltype(fs.work), view, fs.G, c, backend, pairs;
                                        newrange=newrange, nnew=nnew, newowner=newowner)
-            factors, rotvars, partner = get(tables, fs, (fs.factors, fs.rotvars, fs))
-            sends = run_stages!(fs.work, fs.work, fs.nvars, factors, [second], 1:1,
-                                second.locals, forest, backend, nothing, partner.work,
-                                rotvars)
+            settables, srcs = get(tables, fs, (fs.tables, (fs.work,)))
+            sends = run_stages!(fs.work, fs.work, fs.nvars, settables, [second], 1:1,
+                                second.locals, forest, backend, nothing, srcs)
             sends === nothing || waitall(comm, sends)
             second.remote === nothing || release_stage!(forest, second.remote)
         end

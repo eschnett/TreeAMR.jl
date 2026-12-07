@@ -263,7 +263,7 @@ const HALF_OPS4 = Operators(prolongation=4, restriction=4)
     # given is checked for its shape and otherwise ignored.
     plain = Forest((2, 2); N=8)
     @test FieldSet(plain, 1; G=1).halfturn === nothing
-    @test FieldSet(plain, 2; G=1, halfturn=(-2, 1)).rotvars === nothing
+    @test FieldSet(plain, 2; G=1, halfturn=(-2, 1)).tables === nothing
     @test_throws "not a signed permutation" FieldSet(plain, 2; G=1, halfturn=(2, 2))
     quad = Forest((2, 2); N=8, rotating=(1, 2))
     @test FieldSet(quad, 1; G=1, rotation=(1,), halfturn=(-1,)).halfturn == [-1]
@@ -276,29 +276,30 @@ const HALF_OPS4 = Operators(prolongation=4, restriction=4)
 end
 
 @testset "The half-turn tables hold the map at orientation 2 and keep the parity columns" begin
-    # The kernel reads variable `rotvars[v, 3]` and multiplies by the
-    # factor at column `mirror + 3^D·2`: that is the half turn itself, not
-    # the square of anything, and the `r = 0` columns stay M10's.
+    # The kernel reads variable `vars[v, c]` and multiplies by the factor at
+    # column `c` of the half turn (M25): that is the half turn itself, not
+    # the square of anything, and the mirror columns stay M10's.
     forest = Forest((1, 2, 1); N=8, halfturn=(1, 2),
                     reflecting=((false, false), (false, false), (true, false)))
     parity = [(NoParity, NoParity, EvenParity), (NoParity, NoParity, EvenParity),
               (NoParity, NoParity, EvenParity), (NoParity, NoParity, OddParity)]
     fs = FieldSet(forest, 4; G=1, halfturn=(1, -2, -3, 4), parity=parity)
-    @test size(fs.factors) == (4, 4 * 27)
-    @test fs.rotvars[:, 3] == Int32[1, 2, 3, 4]
-    @test fs.factors[:, 1 + 27 * 2] == [1, -1, -1, 1]
-    @test fs.factors[:, 1:27] == FieldSet(Forest((1, 2, 1); N=8,
-                                                 reflecting=((false, false),
-                                                             (false, false),
-                                                             (true, false))),
-                                          4; G=1, parity=parity).factors
-    # A mirrored and turned column multiplies the two: mirrored in z
-    # (state 1 along the third dimension, column 1 + 9), the odd vz flips.
-    @test fs.factors[:, 1 + 9 + 27 * 2] == [1, -1, -1, -1]
+    # The catalogue: the half turn and the mirror of z, their product and
+    # the identity, and the projection beside each, all mirrors.
+    @test size(fs.tables.factors) == (4, 8)
+    @test varcolumn(fs, 0, 2) == Int32[1, 2, 3, 4]
+    @test factorcolumn(fs, 0, 2) == [1, -1, -1, 1]
+    flat = FieldSet(Forest((1, 2, 1); N=8,
+                           reflecting=((false, false), (false, false), (true, false))),
+                    4; G=1, parity=parity)
+    @test factorcolumn(fs, 0b100, 0) == factorcolumn(flat, 0b100, 0) == [1, 1, 1, -1]
+    # A mirrored and turned column multiplies the two: mirrored in z, the
+    # odd vz flips.
+    @test factorcolumn(fs, 0b100, 2) == [1, -1, -1, -1]
     # A permuting map lands in the variable column.
     pair = FieldSet(Forest((1, 2); N=8, halfturn=(1, 2)), 2; G=1, halfturn=(-2, -1))
-    @test pair.rotvars[:, 3] == Int32[2, 1]
-    @test pair.factors[:, 1 + 9 * 2] == [-1, -1]
+    @test varcolumn(pair, 0, 2) == Int32[2, 1]
+    @test factorcolumn(pair, 0, 2) == [-1, -1]
     # Every layout turns into itself.
     @test TreeAMR.symmetric_layout(FieldSet(forest, 4; G=(1, 2, 1),
                                             centering=facecentered(3, 1),

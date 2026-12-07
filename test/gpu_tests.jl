@@ -901,7 +901,7 @@ end
     launch(dest, group; flat) = begin
         fill!(dest, 0)
         TreeAMR.run_group!(dest, data, group, fs.nvars, TreeAMR.CPU(); flat=flat,
-                           factors=fs.factors, rotvars=fs.rotvars)
+                           tables=fs.tables)
         copy(reinterpret(UInt64, vec(dest)))
     end
     nsingle = nmirror = 0
@@ -917,7 +917,7 @@ end
         dest = similar(data, size(data)[1:(D + 1)]...,
                        max(maximum(g.targetblocks), size(data, D + 2)))
         nsingle += any(s -> any(!iszero, s.single), g.stencils)
-        nmirror += g.factorcol != 0
+        nmirror += scales(forest, g)
         full = launch(dest, full_sum(g); flat=false)
         @test launch(dest, g; flat=false) == full
         @test launch(dest, g; flat=true) == full

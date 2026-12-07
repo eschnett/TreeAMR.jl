@@ -179,6 +179,54 @@ function old_patch_fold(m, mask, turn, (k1, k2))
     return m′, prod(ntuple(i -> isodd(m[i]) ? s[i] : 1, D))
 end
 
+@testset "A forest's catalogue holds every map it applies, the identity first" begin
+    # The tables are indexed by the catalogue (M25): an entry missing would
+    # refuse a schedule the forest builds, one listed twice or in another
+    # order on another rank would give a transfer another column, and a
+    # glue's turn of the chart axes taken for a Cartesian one would scale
+    # a copy, turning a zero's sign.
+    plain = Forest((2, 2); N=8)
+    mirrors = Forest((2, 2, 2); N=8, reflecting=((true, false), (true, false),
+                                                   (true, false)))
+    quarter = Forest((2, 2, 1); N=8, rotating=(1, 2),
+                     reflecting=((false, false), (false, false), (true, false)))
+    half = Forest((1, 2, 1); N=8, halfturn=(1, 2),
+                  reflecting=((false, false), (false, false), (true, false)))
+    ball = ball_forest(seven_ball(2, 1); N=4)
+    # The mirrors' eight products, each with the projections of the walls
+    # it leaves alone; four turns by two mirrors of z and their projections;
+    # the half turn likewise; the 48 signed permutations of the ball's
+    # chart axes, every Cartesian part the identity.
+    for (forest, n) in ((plain, 1), (mirrors, 64), (quarter, 12), (half, 8), (ball, 48))
+        cat = TreeAMR.map_catalogue(forest)
+        @test length(cat) == n
+        @test TreeAMR.isidentity(cat.maps[1])
+        @test issorted(cat.maps; by=TreeAMR.maporder) && allunique(cat.maps)
+        @test all(i -> cat.index[cat.maps[i]] == i, eachindex(cat.maps))
+        # Closed under composition, projections aside.
+        plainmaps = filter(m -> m.projchart == 0 && m.projcart == 0, cat.maps)
+        @test all(Iterators.product(plainmaps, plainmaps)) do (a, b)
+            haskey(cat.index, TreeAMR.MapPair(a.chart ∘ b.chart, a.cart ∘ b.cart))
+        end
+        # Built once per forest.
+        @test TreeAMR.map_catalogue(forest) === cat
+    end
+    @test all(m -> TreeAMR.isidentity(m.cart), TreeAMR.map_catalogue(ball).maps)
+    # A Cartesian set on the ball copies across every glue: its tables
+    # carry each variable onto itself, unscaled.
+    @test identity_tables(FieldSet(ball, 2; G=1))
+    # Every transfer of a schedule names an entry, and the identity's
+    # transfers name the first.
+    fs = FieldSet(quarter, 4; G=1, rotation=(1, -3, 2, 4),
+                  parity=[(NoParity, NoParity, EvenParity), (NoParity, NoParity, EvenParity),
+                          (NoParity, NoParity, EvenParity), (NoParity, NoParity, OddParity)])
+    schedule = GhostSchedule(fs, Operators(prolongation=2, restriction=2))
+    groups = collect(Iterators.flatten((schedule.unify, schedule.phase1,
+                                        schedule.phase2...)))
+    @test all(g -> 1 <= g.mapcol <= length(TreeAMR.map_catalogue(quarter)), groups)
+    @test all(g -> g.turned || g.mapcol == 1 || scales(quarter, g), groups)
+end
+
 @testset "The fold's map carries a multi-index as the hand-written folds did: D=$D" for
         D in 1:3
     # Guards the derivatives at a folded point (`interpolate!`): the brick's
@@ -241,14 +289,13 @@ end
         fc = FieldSet(forest, n; G=1, components=cs)
         fk = FieldSet(forest, n; G=1, kw...)
         same = isequal(fc.parity, fk.parity) && isequal(fc.rotation, fk.rotation) &&
-               isequal(fc.halfturn, fk.halfturn) && isequal(fc.factors, fk.factors) &&
-               isequal(fc.rotvars, fk.rotvars)
+               isequal(fc.halfturn, fk.halfturn) && same_tables(fc.tables, fk.tables)
         same || @info "differs" name what fc.parity fk.parity fc.rotation fk.rotation
         @test same
         @test actionhash(fc) == actionhash(fk)
         # Both forms given, agreeing, keep the keywords.
         fb = FieldSet(forest, n; G=1, components=cs, kw...)
-        @test isequal(fb.factors, fk.factors) && fb.components == cs
+        @test same_tables(fb.tables, fk.tables) && fb.components == cs
     end
 end
 
@@ -290,8 +337,7 @@ end
     ak = FieldSet(q, 1; layout(1)..., rotation=(1,), parity=[hand_parity((2, 3), D)])
     bk = FieldSet(q, 1; layout(2)..., rotation=(-1,), parity=[hand_parity((1, 3), D)])
     pc, pk = RotationPair(a, b), RotationPair(ak, bk)
-    @test isequal(pc.afactors, pk.afactors) && isequal(pc.bfactors, pk.bfactors)
-    @test isequal(pc.arotvars, pk.arotvars) && isequal(pc.brotvars, pk.brotvars)
+    @test same_tables(pc.atables, pk.atables) && same_tables(pc.btables, pk.btables)
     wrong = FieldSet(q, 1; layout(2)..., components=[B[1, 2]])
     @test_throws "must be B[1, 3]" RotationPair(a, wrong)
 end
