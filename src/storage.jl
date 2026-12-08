@@ -455,19 +455,34 @@ function FieldSet{T}(forest::Forest{D,R}, nvars::Integer;
     check_glue_order(glue, order)
     # Components (M24) derive the keyword declarations, which the rest
     # validates and builds the tables from as though they had been given.
+    # A set with a chart index (M25) has no keyword declaration — its
+    # parity under a mirror differs from patch to patch — and its tables
+    # come from the components themselves.
     cs = components_of(components, Int(nvars))
-    if cs !== nothing
-        parity, rotation, halfturn = declarations_from(cs, forest, Int(nvars), ghosts,
-                                                       staggers(centers), parity,
-                                                       rotation, halfturn)
+    if cs !== nothing && any(ischart, cs)
+        (parity === nothing && rotation === nothing && halfturn === nothing) ||
+            throw(ArgumentError(
+                "this set has a component in a patch's chart basis, " *
+                "$(cs[findfirst(ischart, cs)]), so it is declared by its components " *
+                "alone: a mirror reverses the chart axis its face is normal to, which " *
+                "differs from patch to patch, so no `parity`, `rotation` or `halfturn`, " *
+                "one map for every patch, can say what the forest's maps do to it"))
+        parities = rotations = halfturns = nothing
+        tables = component_tables(T, forest, [cs], 1, backend)
+    else
+        if cs !== nothing
+            parity, rotation, halfturn = declarations_from(cs, forest, Int(nvars),
+                                                           ghosts, staggers(centers),
+                                                           parity, rotation, halfturn)
+        end
+        parities = parities_of(parity, forest, Int(nvars))
+        rotations = rotations_of(rotation, forest, Int(nvars), ghosts, staggers(centers),
+                                 parities)
+        halfturns = halfturns_of(halfturn, forest, Int(nvars), parities)
+        turns = set_turns(forest, Int(nvars), ghosts, staggers(centers), rotations,
+                          halfturns)
+        tables = keyword_tables(T, forest, parities, Int(nvars), turns, backend)
     end
-    parities = parities_of(parity, forest, Int(nvars))
-    rotations = rotations_of(rotation, forest, Int(nvars), ghosts, staggers(centers),
-                             parities)
-    halfturns = halfturns_of(halfturn, forest, Int(nvars), parities)
-    turns = set_turns(forest, Int(nvars), ghosts, staggers(centers), rotations,
-                      halfturns)
-    tables = keyword_tables(T, forest, parities, Int(nvars), turns, backend)
     work = allocate(backend, T, (stored..., Int(nvars), length(blockrange(forest))))
     # Through the kernel rather than `fill!`, for the first-touch reason
     # in `zerofill!` below.
@@ -486,8 +501,15 @@ staggers(fs::FieldSet) = staggers(fs.centering)
 # set declared differently on two ranks would exchange messages that match
 # and fill its ghosts with different signs, without an error. The keyword
 # declarations, given or derived from components, are host values, and
-# print alike in every process.
-actionhash(fs::FieldSet) = layouthash(fs.parity, fs.rotation, fs.halfturn)
+# print alike in every process. A set with a chart index (M25) has none,
+# and its components, with the basis of each index, say it instead.
+actionhash(fs::FieldSet) =
+    ischartset(fs) ? layouthash(nothing, nothing, nothing,
+                                [(c.field, c.indices) for c in fs.components]) :
+    layouthash(fs.parity, fs.rotation, fs.halfturn)
+
+# Whether a set has a component in a patch's chart basis (M25).
+ischartset(fs::FieldSet) = fs.components !== nothing && any(ischart, fs.components)
 
 # The keyword declarations of a set declared by `components` (M24): those
 # given are checked against the components and kept, the others derived.
@@ -745,6 +767,58 @@ function set_turns(forest::Forest, nvars::Int, G::NTuple{D,Int}, c::NTuple{D,Int
     return own
 end
 
+# The tables of a set declared by components over the forest's catalogue
+# (M25), the set being member `owner` of `members`, the components of the
+# sets of its pair or group, or of itself alone: for each entry, the
+# component each variable reads and its sign (`act`), found among the
+# members, times the projection's `(1 + σ)/2` for each projected wall,
+# `σ` the variable's sign under that wall's mirror (its dimension for
+# chart indices, its label for Cartesian ones). A column whose images do
+# not all lie in one member has member 0, zero factors and the identity
+# map, as an asymmetric set's turn does alone: a schedule that applies it
+# is refused for the set. A transfer multiplies by the factor where the
+# map changes the axes the set's indices are taken along, the chart ones
+# included for a set with a chart index. On a brick, where the chart axes
+# are the Cartesian ones, the tables are the keyword declaration's.
+function component_tables(::Type{T}, forest::Forest, members::Vector{Vector{TensorComponent}},
+                          owner::Int, backend::Backend) where {T}
+    cat = map_catalogue(forest)
+    ncol = length(cat)
+    ncol == 1 && return nothing
+    cs = members[owner]
+    nvars = length(cs)
+    where_ = Dict(c => (m, v) for (m, mc) in enumerate(members) for (v, c) in enumerate(mc))
+    haschart = any(ischart, cs)
+    factors = Matrix{T}(undef, nvars, ncol)
+    vars = Matrix{Int32}(undef, nvars, ncol)
+    member = Vector{Int8}(undef, ncol)
+    scaled = Vector{Bool}(undef, ncol)
+    for (col, m) in enumerate(cat.maps)
+        scaled[col] = isprojected(m) || !isidentity(m.cart) ||
+                      (haschart && !isidentity(m.chart))
+        images = [act(MapPair(m.chart, m.cart), c) for c in cs]
+        holders = unique(first(get(where_, c′, (0, 0))) for (c′, _) in images)
+        if length(holders) != 1 || holders[1] == 0
+            member[col] = 0
+            vars[:, col] .= Int32.(1:nvars)
+            factors[:, col] .= zero(T)
+            continue
+        end
+        member[col] = Int8(holders[1])
+        for (v, (c′, s)) in enumerate(images)
+            f = s
+            for d in 1:3
+                m.proj[d] == 0 && continue
+                σ = act(MapPair(mirror_map(d), mirror_map(m.proj[d])), cs[v])[2]
+                f *= (1 + σ) ÷ 2
+            end
+            factors[v, col] = T(f)
+            vars[v, col] = Int32(where_[c′][2])
+        end
+    end
+    return MapTables(todevice(backend, factors), todevice(backend, vars), member, scaled)
+end
+
 # The tables of a keyword declaration over the forest's catalogue (M25):
 # for each entry, its Cartesian part as `r` quarter turns after the mirrors
 # of some labels (`turn_and_mirrors`), and its projected labels; the
@@ -765,7 +839,7 @@ function keyword_tables(::Type{T}, forest::Forest{D}, parities, nvars::Int, turn
     scaled = Vector{Bool}(undef, ncol)
     for (col, m) in enumerate(cat.maps)
         r, mask = turn_and_mirrors(forest, m.cart)
-        proj = Int(m.projcart)
+        proj = projected_labels(m)
         scaled[col] = r != 0 || mask != 0 || proj != 0
         t = turns(r)
         if t === nothing
@@ -896,6 +970,17 @@ function RotationPair(a::FieldSet{T,D}, b::FieldSet{S,E}) where {T,D,S,E}
                     "hold each other's images, variable for variable"))
             end
         end
+    end
+    # Sets with a chart index (M25) have no keyword maps to compose: their
+    # tables come from their components, the pair as their members.
+    if ischartset(a) || ischartset(b)
+        (a.components !== nothing && b.components !== nothing) || throw(ArgumentError(
+            "a RotationPair of a set with a chart index takes a partner declared by " *
+            "components too: the pair's tables come from the components of both"))
+        members = [a.components, b.components]
+        at = component_tables(T, forest, members, 1, backend)
+        bt = component_tables(T, forest, members, 2, backend)
+        return RotationPair{typeof(a),typeof(b),typeof(at)}(a, b, at, bt)
     end
     qa, qb = a.rotation, b.rotation
     σ, s = composed_rotation((qa, qb, qa, qb), a.nvars)

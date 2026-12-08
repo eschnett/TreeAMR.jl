@@ -12,20 +12,28 @@
 # ("Variables and their symmetries" in CODE.md).
 
 # A map pair: the signed permutation of the chart axes, of the Cartesian
-# axes, and the projection on the wall planes of stage P, by chart
-# dimension and by mirror label (bit `k − 1` for axis `k`). On a brick the
-# chart axes are the Cartesian ones, and the two parts are equal. `isbits`.
+# axes, and the projection on the wall planes of stage P: `proj[d]` is the
+# mirror label of the wall plane normal to chart dimension `d` that is
+# projected, 0 for none, so that each wall's dimension goes with its own
+# label (a variable's parity under the wall is the product of its chart
+# indices' under the dimension and its Cartesian indices' under the
+# label). On a brick the chart axes are the Cartesian ones, the two parts
+# are equal, and a wall's label is its dimension. `isbits`.
 struct MapPair
     chart::SignedPerm
     cart::SignedPerm
-    projchart::UInt8
-    projcart::UInt8
+    proj::NTuple{3,Int8}
 end
-MapPair(chart::SignedPerm, cart::SignedPerm) = MapPair(chart, cart, 0x00, 0x00)
+MapPair(chart::SignedPerm, cart::SignedPerm) = MapPair(chart, cart, (Int8(0), Int8(0), Int8(0)))
+
+act(m::MapPair, c::TensorComponent) = act_by(b -> b === :chart ? m.chart : m.cart, c)
 
 isidentity(P::SignedPerm) = P == identity_map()
-isidentity(m::MapPair) =
-    isidentity(m.chart) && isidentity(m.cart) && m.projchart == 0 && m.projcart == 0
+isprojected(m::MapPair) = any(!iszero, m.proj)
+isidentity(m::MapPair) = isidentity(m.chart) && isidentity(m.cart) && !isprojected(m)
+
+# The labels a map pair projects, as bits.
+projected_labels(m::MapPair) = sum(ntuple(d -> m.proj[d] == 0 ? 0 : 1 << (m.proj[d] - 1), 3))
 
 # A product of mirrors only: no axis moves.
 isdiagonal(P::SignedPerm) = P.perm == (Int8(1), Int8(2), Int8(3))
@@ -51,7 +59,7 @@ gather_map(perm::NTuple{D,<:Integer}, flip::NTuple{D,Bool}) where {D} =
 
 # The order of the catalogue: the identity first, then by the parts.
 maporder(m::MapPair) = (!isidentity(m), m.chart.perm, m.chart.sign, m.cart.perm,
-                        m.cart.sign, m.projchart, m.projcart)
+                        m.cart.sign, m.proj)
 
 # The Cartesian map of `r` quarter turns of the forest's turn — a brick's
 # seam, or a forest of patches' turn in the plane of its mirror labels
@@ -127,8 +135,8 @@ end
 
 Every map pair the forest can apply (M25): the chart maps its glue entries
 and reflecting faces generate, by the Cartesian maps its turns and
-mirrors generate, and for each pair of mirror products the same with the
-wall planes of one patch projected. On a brick the chart axes are the
+mirrors generate, and for each pair of mirror products the same with
+some of one patch's wall planes that it does not mirror projected. On a brick the chart axes are the
 Cartesian ones, so the two parts are equal. A superset of what the
 transfers use, complete by construction: a transfer that crosses several
 entries at a corner, or a mirror and a glue at once, applies a product of
@@ -191,16 +199,23 @@ function build_catalogue(forest::Forest{D}) where {D}
     end
     maps = MapPair[MapPair(a, b) for (a, b) in pairs]
     # Stage P's projections: one patch's wall planes, a subset with one
-    # plane per dimension, beside every pair of mirror products.
-    projections = Set{Tuple{UInt8,UInt8}}()
+    # plane per dimension, beside every pair of mirror products that
+    # mirrors none of them, since a transfer either mirrors a wall or
+    # projects on it.
+    projections = Set{NTuple{3,Int8}}()
     for own in walls, bits in 1:(2^length(own) - 1)
         chosen = [own[i] for i in eachindex(own) if (bits >> (i - 1)) & 1 == 1]
         allunique(first.(chosen)) || continue
-        push!(projections, (UInt8(sum(1 << (d - 1) for (d, _) in chosen)),
-                            UInt8(sum(1 << (k - 1) for (_, k) in chosen))))
+        proj = zeros(Int8, 3)
+        for (d, k) in chosen
+            proj[d] = k
+        end
+        push!(projections, Tuple(proj))
     end
-    for (a, b) in pairs, (pc, pk) in projections
-        isdiagonal(a) && isdiagonal(b) && push!(maps, MapPair(a, b, pc, pk))
+    for (a, b) in pairs, p in projections
+        isdiagonal(a) && isdiagonal(b) || continue
+        any(d -> p[d] != 0 && (a.sign[d] < 0 || b.sign[p[d]] < 0), 1:3) && continue
+        push!(maps, MapPair(a, b, p))
     end
     unique!(sort!(maps; by=maporder))
     return MapCatalogue(maps, Dict(m => i for (i, m) in enumerate(maps)))

@@ -332,8 +332,9 @@ end
               (NoParity, NoParity, EvenParity), (NoParity, NoParity, OddParity)]
     fs = FieldSet(forest, 4; G=1, rotation=(1, -3, 2, 4), parity=parity)
     # The catalogue: the four turns, with and without the mirror of z, and
-    # the projection on the wall plane beside the four that are mirrors.
-    @test size(fs.tables.factors) == (4, 12)
+    # the projection on the wall plane beside the two products of mirrors
+    # that leave z alone.
+    @test size(fs.tables.factors) == (4, 10)
     @test reduce(hcat, varcolumn(fs, 0, r) for r in 0:3) ==
           Int32[1 1 1 1; 2 3 2 3; 3 2 3 2; 4 4 4 4]
     nomirror(r) = factorcolumn(fs, 0, r)

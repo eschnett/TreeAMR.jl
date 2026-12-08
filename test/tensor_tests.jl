@@ -194,17 +194,18 @@ end
                   reflecting=((false, false), (false, false), (true, false)))
     ball = ball_forest(seven_ball(2, 1); N=4)
     # The mirrors' eight products, each with the projections of the walls
-    # it leaves alone; four turns by two mirrors of z and their projections;
+    # it leaves alone, the 27 states of three walls; four turns by two
+    # mirrors of z, and the projection beside the two that leave z alone;
     # the half turn likewise; the 48 signed permutations of the ball's
     # chart axes, every Cartesian part the identity.
-    for (forest, n) in ((plain, 1), (mirrors, 64), (quarter, 12), (half, 8), (ball, 48))
+    for (forest, n) in ((plain, 1), (mirrors, 27), (quarter, 10), (half, 6), (ball, 48))
         cat = TreeAMR.map_catalogue(forest)
         @test length(cat) == n
         @test TreeAMR.isidentity(cat.maps[1])
         @test issorted(cat.maps; by=TreeAMR.maporder) && allunique(cat.maps)
         @test all(i -> cat.index[cat.maps[i]] == i, eachindex(cat.maps))
         # Closed under composition, projections aside.
-        plainmaps = filter(m -> m.projchart == 0 && m.projcart == 0, cat.maps)
+        plainmaps = filter(!TreeAMR.isprojected, cat.maps)
         @test all(Iterators.product(plainmaps, plainmaps)) do (a, b)
             haskey(cat.index, TreeAMR.MapPair(a.chart ∘ b.chart, a.cart ∘ b.cart))
         end
@@ -251,7 +252,6 @@ end
     # wrongly.
     S = TensorField(:S, 1)
     B = TensorField(:B, 2; antisymmetric=(1, 2))
-    @test_throws "basis = :chart is not accepted" TensorField(:S, 1; basis=:chart)
     @test_throws "positions 1:2" TensorField(:g, 2; symmetric=(1, 3))
     @test_throws "overlap" TensorField(:g, 3; symmetric=(1, 2), antisymmetric=(2, 3))
     @test_throws "names 1 indices" S[1, 2]
@@ -271,6 +271,141 @@ end
     # `NoParity` along an axis without a mirror says nothing, and agrees.
     @test FieldSet(m, 1; G=1, components=[S[1]],
                    parity=[(OddParity, NoParity)]).parity == [(OddParity, NoParity)]
+end
+
+# --- The chart basis (M25) ------------------------------------------------------
+
+@testset "A map pair turns a chart index by its chart part and a Cartesian one by the other" begin
+    # A chart component taken across a glue as a Cartesian one would keep
+    # `A_1` where the patch across holds `±A_2`; a flux's Cartesian index
+    # turned by the glue's chart map would mix the conserved vector's
+    # components; a mirror on a patch read by its label for a chart index
+    # would flip the wrong component.
+    A = TensorField(:A, 1; basis=:chart)
+    S = TensorField(:S, 1)
+    FS = TensorField(:FS, 2; basis=(:cartesian, :chart))
+    # A glue whose axis map takes chart axis 1 from axis 2 and axis 2 from
+    # axis 1 reversed, turning no Cartesian axis.
+    glue = TreeAMR.MapPair(TreeAMR.gather_map((2, 1, 3), (true, false, false)),
+                           identity_map())
+    @test act(glue, A[1]) == (A[2], 1)
+    @test act(glue, A[2]) == (A[1], -1)
+    @test act(glue, S[1]) == (S[1], 1)
+    @test act(glue, FS[3, 1]) == (FS[3, 2], 1)
+    @test act(glue, FS[3, 2]) == (FS[3, 1], -1)
+    # A patch's mirror face normal to chart dimension 2 with label 3.
+    wall = TreeAMR.MapPair(mirror_map(2), mirror_map(3))
+    @test act(wall, A[2]) == (A[2], -1) && act(wall, A[3]) == (A[3], 1)
+    @test act(wall, S[3]) == (S[3], -1) && act(wall, S[2]) == (S[2], 1)
+    @test act(wall, FS[3, 2]) == (FS[3, 2], 1)
+    @test act(wall, FS[1, 2]) == (FS[1, 2], -1)
+    @test act(wall, FS[3, 1]) == (FS[3, 1], -1)
+    # A turned entry: the chart axes by its axis map, the Cartesian ones by
+    # the quarter turn.
+    turned = TreeAMR.MapPair(TreeAMR.gather_map((2, 1, 3), (true, false, false)),
+                             quarter_turn(1, 2))
+    @test act(turned, FS[1, 1]) == (FS[2, 2], -1)
+    # On a brick the two parts are one map, and a chart component acts as
+    # the Cartesian one.
+    Q = quarter_turn(1, 2)
+    @test act(TreeAMR.MapPair(Q, Q), A[1])[2] == act(Q, S[1])[2]
+    @test act(TreeAMR.MapPair(Q, Q), A[1])[1].indices == act(Q, S[1])[1].indices
+end
+
+@testset "A chart basis is refused where it cannot be, with the reason" begin
+    # An index symmetry across two bases would not survive a map that turns
+    # one kind and not the other; a set with a chart index has no keyword
+    # declaration that could hold, so one given beside it is refused rather
+    # than trusted.
+    @test_throws "joins indices of two bases" TensorField(:X, 2; symmetric=(1, 2),
+                                                          basis=(:cartesian, :chart))
+    @test_throws "is not accepted" TensorField(:X, 1; basis=:logical)
+    @test_throws "names 1 indices" TensorField(:X, 2; basis=(:chart,))
+    A = TensorField(:A, 1; basis=:chart)
+    m = Forest((2, 2); N=4, reflecting=((true, false), (false, false)))
+    @test_throws "declared by its components alone" FieldSet(
+        m, 1; G=1, components=[A[1]], parity=[OddParity])
+    fs = FieldSet(m, 2; G=1, components=[A[1], A[2]])
+    @test fs.parity === nothing && fs.rotation === nothing && fs.halfturn === nothing
+    @test sprint(show, A) == "TensorField(:A, 1; basis = :chart)"
+    @test sprint(show, TensorField(:FS, 2; basis=(:cartesian, :chart))) ==
+          "TensorField(:FS, 2; basis = (:cartesian, :chart))"
+    # The ranks compare what the maps do: a chart set's components, with
+    # their bases, since it has no keywords.
+    S = TensorField(:S, 1)
+    @test actionhash(fs) != actionhash(FieldSet(m, 2; G=1, components=[S[1], S[2]]))
+end
+
+@testset "On a brick a chart set has the Cartesian set's tables and fills as it: $name" for
+        D in 1:3, (name, forest) in symmetric_forests(D)
+    # On a brick the chart axes are the Cartesian ones, so declaring a set's
+    # indices in either basis must change nothing: a difference would be a
+    # map the catalogue pairs wrongly, or a column built otherwise.
+    TreeAMR.ispatched(forest) && continue
+    A = TensorField(:A, 1; basis=:chart)
+    S = TensorField(:S, 1)
+    Fc = TensorField(:F, 2; basis=(:cartesian, :chart))
+    Fk = TensorField(:F, 2)
+    ca = [A[d] for d in 1:D]
+    ck = [S[d] for d in 1:D]
+    # `F_33`, an index past the plane of every turn, so that the set is
+    # closed under every map; in 3D a flux through the z face.
+    fa = FieldSet(forest, D + 1; G=1, components=[ca; Fc[3, 3]])
+    fk = FieldSet(forest, D + 1; G=1, components=[ck; Fk[3, 3]])
+    @test same_tables(fa.tables, fk.tables)
+    f(x, i) = i <= D ? sin(i * x[1] + x[end]) : x[1] * x[end] + 1
+    for fs in (fa, fk)
+        fill!(fs.work, NaN)
+        fill_by_coordinates!(f, fs)
+        sched = GhostSchedule(fs, PATCH_OPS)
+        fill_ghosts!(fs, sched; boundary=boundary_by_coordinates(f))
+        unify!(fs, sched)
+    end
+    @test isequal(fa.work, fk.work)
+end
+
+@testset "On a patch's mirror a chart set flips by its dimension and fills as the brick's" begin
+    # A patch whose reflecting face normal to chart dimension 2 has mirror
+    # label 1: a Cartesian vector flips its x component there, a chart
+    # one-form the component along the face's normal. So the chart set on
+    # the patch must fill as a Cartesian set does on the brick whose wall
+    # is normal to y, bit for bit.
+    patched = Forest([(roots=(2, 2), extents=((0.0, 2.0), (0.0, 2.0)),
+                       mirror=((0, 0), (1, 0)))]; N=4)
+    brick = Forest((2, 2); N=4, extents=((0.0, 2.0), (0.0, 2.0)),
+                   reflecting=((false, false), (true, false)))
+    A = TensorField(:A, 1; basis=:chart)
+    S = TensorField(:S, 1)
+    fa = FieldSet(patched, 2; G=1, components=[A[1], A[2]])
+    fs = FieldSet(patched, 2; G=1, components=[S[1], S[2]])
+    fb = FieldSet(brick, 2; G=1, components=[S[1], S[2]])
+    wall = TreeAMR.mapindex(TreeAMR.map_catalogue(patched),
+                            TreeAMR.MapPair(mirror_map(2), mirror_map(1)))
+    @test Array(fa.tables.factors)[:, wall] == [1, -1]
+    @test Array(fs.tables.factors)[:, wall] == [-1, 1]
+    f(x, i) = (sin(x[1] + 2x[2]), cos(x[1] - x[2]))[i]
+    for fs in (fa, fb)
+        fill!(fs.work, NaN)
+        fill_by_coordinates!(f, fs)
+        sched = GhostSchedule(fs, PATCH_OPS)
+        fill_ghosts!(fs, sched; boundary=boundary_by_coordinates(f))
+        unify!(fs, sched)
+    end
+    @test isequal(fa.work, fb.work)
+end
+
+@testset "A RotationPair of chart sets on a brick is the Cartesian pair" begin
+    # A pair's tables come from the components of both when they have a
+    # chart index: on a brick they must be the keyword pair's.
+    q = Forest((2, 2); N=4, rotating=(1, 2))
+    B = TensorField(:B, 2; antisymmetric=(1, 2), basis=:chart)
+    Bk = TensorField(:B, 2; antisymmetric=(1, 2))
+    layout(d) = (; G=ntuple(e -> e == d ? 1 : 2, 2), centering=facecentered(2, d))
+    pc = RotationPair(FieldSet(q, 1; layout(1)..., components=[B[2, 3]]),
+                      FieldSet(q, 1; layout(2)..., components=[B[1, 3]]))
+    pk = RotationPair(FieldSet(q, 1; layout(1)..., components=[Bk[2, 3]]),
+                      FieldSet(q, 1; layout(2)..., components=[Bk[1, 3]]))
+    @test same_tables(pc.atables, pk.atables) && same_tables(pc.btables, pk.btables)
 end
 
 # --- Equivalence with the keywords ---------------------------------------------

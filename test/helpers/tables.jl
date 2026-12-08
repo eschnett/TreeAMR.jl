@@ -34,7 +34,7 @@ same_tables(a, b) =
 # glue's turn of the chart axes alone does not.
 function scales(forest, g)
     m = TreeAMR.map_catalogue(forest).maps[g.mapcol]
-    return !(TreeAMR.isidentity(m.cart) && m.projcart == 0)
+    return !(TreeAMR.isidentity(m.cart) && !TreeAMR.isprojected(m))
 end
 
 # The quarter turns of a stage-A or axis member's column.

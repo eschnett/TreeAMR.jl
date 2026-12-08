@@ -285,8 +285,8 @@ end
               (NoParity, NoParity, EvenParity), (NoParity, NoParity, OddParity)]
     fs = FieldSet(forest, 4; G=1, halfturn=(1, -2, -3, 4), parity=parity)
     # The catalogue: the half turn and the mirror of z, their product and
-    # the identity, and the projection beside each, all mirrors.
-    @test size(fs.tables.factors) == (4, 8)
+    # the identity, and the projection beside the two that leave z alone.
+    @test size(fs.tables.factors) == (4, 6)
     @test varcolumn(fs, 0, 2) == Int32[1, 2, 3, 4]
     @test factorcolumn(fs, 0, 2) == [1, -1, -1, 1]
     flat = FieldSet(Forest((1, 2, 1); N=8,

@@ -108,8 +108,17 @@ dual to, `B_{jk} = ε_{jki} B^i`, so that `B^x` is `B[2, 3]`: the stored
 number is the same, and `ε`, which carries the orientation, is never
 stored.
 
-`basis` is `:cartesian`, the physical axes every patch shares; a patch's
-chart basis is not yet accepted.
+`basis` says what each index is taken along (M25): `:cartesian`, the
+physical axes every patch shares, `:chart`, a patch's chart axes, or a
+tuple naming one per index, for a field with indices of both kinds — a
+conserved vector's flux through a chart face is `TensorField(:FS, 2;
+basis = (:cartesian, :chart))`. Every map acts on the two kinds
+separately: a glue turns the chart axes and not the Cartesian ones, and
+a mirror at a patch's reflecting face reverses the chart dimension it is
+normal to and the Cartesian axis of its label. A set with a chart index
+is declared by its components alone, since its parity under a mirror
+differs from patch to patch, and no `parity` can say that. An index
+symmetry joins indices of one basis only.
 
 Index a field to name a component: `ρ[]` for a scalar, `S[1]`,
 `g[1, 3]`, `h[0, 1]`. A symmetric group's indices may come in any order
@@ -128,16 +137,14 @@ struct TensorField
     rank::Int
     # Each group's positions, increasing, and whether it is antisymmetric.
     groups::Vector{Tuple{Bool,Vector{Int}}}
-    basis::Symbol
+    # The basis of each index, `:cartesian` or `:chart` (M25).
+    basis::Vector{Symbol}
 end
 
 function TensorField(name::Symbol, rank::Integer; symmetric=(), antisymmetric=(),
-                     basis::Symbol=:cartesian)
+                     basis=:cartesian)
     rank >= 0 || throw(ArgumentError("a tensor's rank is at least 0, got $rank"))
-    basis === :cartesian || throw(ArgumentError(
-        "basis = :$basis is not accepted: a field's components are taken along the " *
-        "Cartesian axes every patch shares, `basis = :cartesian`; a patch's chart " *
-        "basis is TreeGRRMHD's AMR-16 and not yet implemented"))
+    bases = index_bases(name, Int(rank), basis)
     groups = Tuple{Bool,Vector{Int}}[]
     for (anti, spec) in ((false, symmetric), (true, antisymmetric))
         for g in index_groups(spec)
@@ -154,11 +161,39 @@ function TensorField(name::Symbol, rank::Integer; symmetric=(), antisymmetric=()
         allunique(g) && isempty(intersect(seen, g)) || throw(ArgumentError(
             "the symmetry groups of $name overlap or repeat a position: each index " *
             "position belongs to one group at most"))
+        allequal(bases[g]) || throw(ArgumentError(
+            "the symmetry group $(Tuple(g)) of $name joins indices of two bases, " *
+            "$(Tuple(bases[g])): a map acts on a chart index and a Cartesian one " *
+            "differently, so the symmetry would not hold after it"))
         append!(seen, g)
     end
     sort!(groups; by=x -> x[2][1])
-    return TensorField(name, Int(rank), groups, basis)
+    return TensorField(name, Int(rank), groups, bases)
 end
+
+# The basis of each index of a rank-`rank` field, from `basis`: one symbol
+# for every index, or one per index.
+function index_bases(name::Symbol, rank::Int, basis)
+    known(b) = b === :cartesian || b === :chart
+    bases = basis isa Symbol ? fill(basis, rank) :
+            basis isa Union{Tuple,AbstractVector} ? collect(basis) :
+            throw(ArgumentError(
+                "basis of $name must be :cartesian, :chart, or a tuple of those, one " *
+                "per index; got $(repr(basis))"))
+    length(bases) == rank || throw(ArgumentError(
+        "basis of $name names $(length(bases)) indices, but $name has rank $rank: " *
+        "give one symbol for every index, or one per index"))
+    for b in bases
+        known(b) || throw(ArgumentError(
+            "basis $(repr(b)) of $name is not accepted: an index is taken along the " *
+            "Cartesian axes every patch shares, `:cartesian`, or along a patch's chart " *
+            "axes, `:chart`"))
+    end
+    return Vector{Symbol}(bases)
+end
+
+# Whether a field or a component has an index in a patch's chart basis.
+ischart(f::TensorField) = :chart in f.basis
 
 # One group, `(1, 2)`, or several, `((1, 2), (3, 4))`.
 index_groups(spec::Tuple{}) = ()
@@ -178,7 +213,10 @@ function Base.show(io::IO, f::TensorField)
         gs = [Tuple(g) for (a, g) in f.groups if a == anti]
         isempty(gs) || push!(keywords, "$name = $(length(gs) == 1 ? gs[1] : Tuple(gs))")
     end
-    f.basis === :cartesian || push!(keywords, "basis = :$(f.basis)")
+    if any(!=(:cartesian), f.basis)
+        push!(keywords, allequal(f.basis) ? "basis = :$(f.basis[1])" :
+                        "basis = $(Tuple(f.basis))")
+    end
     print(io, "TensorField(:", f.name, ", ", f.rank,
           isempty(keywords) ? "" : "; " * join(keywords, ", "), ")")
 end
@@ -234,13 +272,19 @@ end
 count_inversions(v) = count(((a, b),) -> a < b && v[a] > v[b],
                             ((a, b) for a in eachindex(v), b in eachindex(v)))
 
-# The component a variable holding `c` reads at the point a map `P`
-# carries onto its own, and the sign: the value of `c` at `P p` is
-# `sign` times the value of the result at `p`.
-function act(P::SignedPerm, c::TensorComponent)
+ischart(c::TensorComponent) = ischart(c.field)
+
+# The component a variable holding `c` reads at the point a map carries
+# onto its own, and the sign: the value of `c` at `P p` is `sign` times
+# the value of the result at `p`. A `SignedPerm` acts on every index; a
+# map pair (M25) acts on a chart index by its chart part and on a
+# Cartesian one by its Cartesian part (`maps.jl`).
+act(P::SignedPerm, c::TensorComponent) = act_by(b -> P, c)
+
+function act_by(mapof, c::TensorComponent)
     s = 1
-    idx = map(c.indices) do i
-        j, σ = index_action(P, i)
+    idx = map(eachindex(c.indices)) do n
+        j, σ = index_action(mapof(c.field.basis[n]), c.indices[n])
         s *= σ
         return j
     end
@@ -251,7 +295,8 @@ end
 # The action of `P` on the variables `components`: for each, the variable
 # of `into` it reads and the sign. Refused where an image is not among
 # `into`, naming `what` the map is.
-function variable_action(components::AbstractVector{TensorComponent}, P::SignedPerm;
+function variable_action(components::AbstractVector{TensorComponent},
+                         P;
                          into::AbstractVector{TensorComponent}=components,
                          what::AbstractString="the map")
     where_ = Dict(c => v for (v, c) in enumerate(into))

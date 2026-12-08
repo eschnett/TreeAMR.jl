@@ -434,22 +434,20 @@ GroupKey{D}(kind::Symbol, direction::NTuple{D,Int}, offset::NTuple{D,Int}, level
 # a brick the Cartesian part. Stage P's projected dimensions (state 2) are
 # the projection; a clamped one (state 3) takes no sign and no map.
 function key_mappair(forest::Forest{D}, key::GroupKey{D}) where {D}
-    mirrored = projected = mirroredlabels = projectedlabels = 0
+    mirrored = mirroredlabels = 0
     for d in 1:D
         k = key.labels[d] == 0 ? d : Int(key.labels[d])
         if key.mirror[d] == 1
             mirrored |= 1 << (d - 1)
             mirroredlabels |= 1 << (k - 1)
-        elseif key.mirror[d] == 2
-            projected |= 1 << (d - 1)
-            projectedlabels |= 1 << (k - 1)
         end
     end
+    proj = ntuple(d -> d <= D && key.mirror[d] == 2 ?
+                       Int8(key.labels[d] == 0 ? d : key.labels[d]) : Int8(0), 3)
     cart = turn_map(forest, Int(key.orientation)) ∘ mirror_mask(mirroredlabels)
-    ispatched(forest) || return MapPair(cart, cart, UInt8(projectedlabels),
-                                        UInt8(projectedlabels))
+    ispatched(forest) || return MapPair(cart, cart, proj)
     chart = gather_map(group_axes(forest, key)...) ∘ mirror_mask(mirrored)
-    return MapPair(chart, cart, UInt8(projected), UInt8(projectedlabels))
+    return MapPair(chart, cart, proj)
 end
 
 # The code of a signed permutation of `D` axes in the gather form of
@@ -3523,7 +3521,7 @@ end
 function ismirrored(g::TransferGroup, forest::Forest)
     g.mapcol == 1 && return false
     m = map_catalogue(forest).maps[g.mapcol]
-    return m.projcart != 0 || turn_and_mirrors(forest, m.cart)[2] != 0
+    return isprojected(m) || turn_and_mirrors(forest, m.cart)[2] != 0
 end
 
 # What a distributed schedule (M7) sends and receives, said only when it

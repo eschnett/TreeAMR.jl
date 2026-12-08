@@ -7568,6 +7568,42 @@ M12 was decided with Erik, after M7 and before M9b.
     catalogue in their closures, `turn_and_mirrors`' tuples — and no
     kernel compiles anything new. The workload's output is `main`'s,
     every line, the sums included.
+  - *Step 2, the chart basis.* `TensorField`'s `basis` holds one basis
+    per index, `:cartesian` or `:chart`, from a symbol or a tuple, and an
+    index symmetry across two bases is refused; `act` takes a map pair,
+    its chart part on chart indices and its Cartesian part on the
+    others. A set with a chart index is declared by components alone, its
+    `parity`, `rotation` and `halfturn` `nothing`, and its tables come
+    from the components (`component_tables`): each entry's action on
+    them, the member that holds the images, and the projection's factor
+    per wall. A `RotationPair` of chart sets is built the same way, with
+    the pair as members. `actionhash` takes a chart set's components with
+    their bases; `interpolate` of a chart set on a forest of patches is
+    refused; a chart set's seam axis is always projected, which leaves a
+    point the turn does not change as it is.
+  - *The projection made exact, and the catalogue smaller.* A projection
+    became one label per chart dimension, `proj`, in place of two masks,
+    which could not say which label went with which dimension when two
+    walls of a patch are projected at once. And the first comparison of
+    a chart set's tables with the Cartesian set's on a brick differed in
+    columns that both mirror and project one wall, which the two builders
+    filled differently and no transfer applies, since a transfer either
+    mirrors a wall or projects on it. The catalogue now leaves them out:
+    27 entries for three mirrors, the `3^D` mirror states of the old
+    table, 10 for a quarter turn with a mirror, 6 for a half turn with
+    one.
+  - *Tests* (`tensor_tests.jl`): a map pair's action on a chart one-form,
+    a Cartesian vector and `FS_{ia}` across a glue that exchanges and
+    reverses axes, a patch's mirror whose label is not its dimension, and
+    a turned entry; the refusals; on every symmetric brick a chart set's
+    tables are the Cartesian set's and its fill and `unify!` agree bit
+    for bit; on a patch whose wall normal to `y` has label `x`, a chart
+    one-form flips its `y` component and fills as the Cartesian vector
+    on the brick with a wall normal to `y`, bit for bit; a `RotationPair`
+    of chart face sets has the Cartesian pair's tables. Twenty
+    fill-related files pass at the gate tier on the laptop (133570
+    tests), and so do the local run (quick tier 272 s) and the docs
+    build.
 
 ## Downstream checks
 

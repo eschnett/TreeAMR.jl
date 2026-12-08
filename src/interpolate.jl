@@ -1488,6 +1488,12 @@ copiesacrosskink(fs::FieldSet) =
 # Every argument check of `interpolate!`, returning the checked `derivs`.
 function check_interpolation(values, excluded, fs::FieldSet{T,D}, u, xs, basis, derivs,
                              vars) where {T,D}
+    ispatched(fs.forest) && ischartset(fs) && throw(ArgumentError(
+        "this set has a component in a patch's chart basis, " *
+        "$(fs.components[findfirst(ischart, fs.components)]), and interpolate! of it on " *
+        "a forest of patches would give values in the basis of whichever patch a point " *
+        "lies in, which differs from point to point: interpolate a set declared in the " *
+        "Cartesian basis"))
     basis isa ElementPolynomial && throw(ArgumentError(
         "ElementPolynomial() interpolates the polynomial of the element containing a " *
         "point, and this field set has no elements (centering $(fs.centering)): its " *

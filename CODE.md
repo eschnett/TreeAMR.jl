@@ -2000,8 +2000,7 @@ stay as they are.
 - The **basis** is the **Cartesian** one, the physical axes every patch
   shares, or a patch's **chart** basis, along its chart axes, which an
   edge's circulation and a face's flux need (*Chart components and
-  groups*, below, **(proposed)**). Only the Cartesian one is accepted
-  until then.
+  groups*, below).
 - A **component** is a field and an index tuple, each index `0 … 3`,
   `0` being time.
 - A **variable** is a stored component, slot `v` of a field set. A field
@@ -2054,20 +2053,25 @@ stage-P projection, a stage-0 copy, a member of stage A or of a seam's
 axis, a fold of an interpolated ghost or of `interpolate!` — applies a
 **map pair**: a signed permutation of the chart axes, which moves the
 point, one of the Cartesian axes, which moves the variables, and the
-projection stage P applies on a wall plane, by chart dimension and by
-mirror label. The forest lists every map pair it can apply, its
-**catalogue** (`map_catalogue`): the chart maps its glue entries and
-reflecting faces generate, by the Cartesian maps its turns and mirrors
-generate, and for each pair of mirror products the same with one
-patch's wall planes projected; on a brick the two parts are equal. A
+projection stage P applies on wall planes, each named by its chart
+dimension and its mirror label, so that a variable's factor there is the
+product of its chart indices' parity under the dimension and its
+Cartesian indices' under the label. The forest lists every map pair it
+can apply, its **catalogue** (`map_catalogue`): the chart maps its glue
+entries and reflecting faces generate, by the Cartesian maps its turns
+and mirrors generate, and for each pair of mirror products the same with
+some of one patch's wall planes that it does not mirror projected, since
+a transfer either mirrors a wall or projects on it; on a brick the two
+parts are equal. A
 superset of what the transfers use, complete by construction, since a
 transfer that crosses two entries at a corner, or a mirror and a glue at
 once, applies a product of generators; sorted, the identity first, the
 same on every rank without a message, and built once per forest from
 its connectivity, which no regrid changes (`ForestState`). Its size:
-one entry on a brick without symmetries, 64 for mirrors in three
-dimensions, 12 for a quarter turn with a mirror, 48 on the seven-patch
-ball, whose glues turn its chart axes and none of its Cartesian ones.
+one entry on a brick without symmetries, 27 for mirrors in three
+dimensions (the `3^D` states of the old table), 10 for a quarter turn
+with a mirror, 48 on the seven-patch ball, whose glues turn its chart
+axes and none of its Cartesian ones.
 
 A set's tables, `MapTables`, hold a column per catalogue entry: for each
 target variable the variable it reads, the member it reads it from (the
@@ -2129,10 +2133,13 @@ different signs, without an error. The number is `actionhash`, over the
 three generator actions, and `GhostSchedule`, `UnifySchedule`, `regrid!`
 and `interpolate` fold it into what they compare.
 
-*Chart components and groups* **(proposed**, M25, TreeGRRMHD's AMR-16;
-the plan is in [PLAN.md](PLAN.md#m25--chart-components-across-sets-and-glues),
-the decisions under "Domain and boundaries" in
-[HISTORY.md](HISTORY.md#domain-and-boundaries)**)**. A number that is
+*Chart components and groups* (M25, TreeGRRMHD's AMR-16; the plan is in
+[PLAN.md](PLAN.md#m25--chart-components-across-sets-and-glues), the
+decisions under "Domain and boundaries" in
+[HISTORY.md](HISTORY.md#domain-and-boundaries)). The chart basis, a
+chart set's tables and declaration fields, `actionhash` and the refusal
+of `interpolate` are built; groups beyond a `RotationPair`, a chart set
+across a glue and the symmetries on patches are **(proposed)**. A number that is
 an integral over a mesh element — the circulation of a one-form along
 an edge, a flux through a face, each per unit chart length or area —
 belongs to the element, and on a forest of patches it is a component in
@@ -2179,9 +2186,13 @@ component, interpolated across a kinked glue, cannot stand in for it.
   depends on the patch — the mirror at `z = 0` reverses chart axis 3 of a
   ball's cube and whichever chart axis runs along `z` in each shell it
   cuts — and the catalogue's chart part says which. A chart set's
-  columns are built from `variable_action` of each entry on its
-  components, into the group's, and a group owns its members' tables, as
-  a `RotationPair` does.
+  columns are built from the action of each entry on its components,
+  into its pair's or group's (`component_tables`), a column whose images
+  lie in no one member naming none, and a transfer multiplies where the
+  map changes the chart axes too. A group owns its members' tables, as a
+  `RotationPair` does, which on a brick holds chart sets with the
+  Cartesian pair's tables. A chart set's seam axis is projected whatever
+  its map, which leaves a point the turn does not change as it is.
 - *At a kinked entry* a chart set takes `glue = :interpolate`, as a
   Cartesian set does there, and owns every point on the glued face. An
   element there, a patch corner's line included, is averaged over its
@@ -2201,7 +2212,9 @@ component, interpolated across a kinked glue, cannot stand in for it.
   is refused rather than given a wrong table. A Cartesian set's hold
   what they hold since M24. TreeIOHDF5 saves the components of every set
   declared by them ([Companion interface](#companion-interface)).
-- *Ranks.* A group's sets and each field's basis enter `actionhash`.
+- *Ranks.* A chart set's components, with each index's basis, enter
+  `actionhash` in place of the keyword fields it does not have; a
+  group's members **(proposed)** too.
 - *Refused*: `interpolate` of a chart-basis set on a forest of patches,
   whose values would be in no one patch's basis; and `basis = :chart`
   itself until the release that delivers the rest, since TreeGRRMHD's

@@ -770,6 +770,10 @@ end
 # Whether `fs`'s map across its forest's seam turns any variable: where it
 # does not, the axis projection is the identity and is not launched.
 function turns_variables(fs::FieldSet)
+    # A set with a chart index (M25) has no keyword map to tell by: its
+    # axis is projected, which leaves a point the turn does not change as
+    # it is, bit for bit (the paired sum of four equal values).
+    ischartset(fs) && return true
     pt = patch_turn(fs.forest)                   # a turn on patches (M21)
     half = ishalfturn(fs.forest) || (pt !== nothing && pt[2])
     map = half ? fs.halfturn : fs.rotation
