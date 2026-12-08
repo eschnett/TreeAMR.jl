@@ -811,6 +811,14 @@ must be rebuilt after any refinement, coarsening, or regridding.
 
     GhostSchedule(fs::FieldSet, operators::Operators; atlas = nothing)
 
+    GhostSchedule(group::SetGroup, operators::Operators; atlas = nothing)
+
+The second form builds a tuple of schedules, one per member of a
+[`SetGroup`](@ref) (M25), each for its member's layout. A member's ghosts
+across a glue that exchanges axes are read from another member, so it
+is the group, not the member's layout alone, that says whether the glue
+carries the layout onto what it reads.
+
 `operators` is required: interpolation order follows from the
 application's discretization, so there is no order the mesh could
 sensibly default to. See [`Operators`](@ref).
@@ -3216,33 +3224,66 @@ sidename(s::Integer) = s == 1 ? "low" : "high"
 # which the map carries onto another set, not onto itself. A turned entry
 # is copied for every set, and checked in full.
 check_glue_layout(::OneBrick, G, centering, c; interpolated::Bool=false) = nothing
-function check_glue_layout(conn::Patches{D}, G::NTuple{D,Int}, centering::NTuple{D,Symbol},
-                           c::NTuple{D,Int}; interpolated::Bool=false) where {D}
+check_glue_layout(conn::Patches{D}, G::NTuple{D,Int}, centering::NTuple{D,Symbol},
+                  c::NTuple{D,Int}; interpolated::Bool=false) where {D} =
+    check_glue_layout(conn, [(G, centering)], (m, entry) -> 1; interpolated)
+
+# The same for the members of a group (M25), whose layouts are `layouts`:
+# a target of member `m` across `entry` reads member `image(m, entry)`
+# (the group's tables for the entry's map, `check_group_layout`), along
+# the axis the map carries there. For a set alone the member is itself.
+function check_glue_layout(conn::Patches{D}, layouts::Vector, image;
+                           interpolated::Bool=false) where {D}
+    alone = length(layouts) == 1
     for p in eachindex(conn.roots), d in 1:D, s in 1:2
         entry = conn.glue[glue_slot(p, d, s, D)]
         entry.patch == 0 && continue
         face, there = (p, d, s), (entry.patch, entry.face...)
         kinked = interpolated && entry.turn == 0
-        for a in 1:D
-            e = Int(entry.perm[a])
-            kinked && centering[a] != centering[e] && throw(ArgumentError(
-                "face $face is glued to face $there with axis $e of patch $p onto axis " *
-                "$a of patch $(entry.patch), and this set is $(centering[e])-centered " *
-                "along the one and $(centering[a])-centered along the other (centering " *
-                "$centering): its points on the glued face are no points of the patch " *
-                "across, so their copies there cannot be averaged, and a set staggered " *
-                "by axis, an edge or a face set, holds a component along a logical " *
-                "axis, which the glue carries onto another set rather than onto itself. " *
-                "A glue that exchanges two axes needs the set centered alike along " *
-                "them, interpolated or not: store Cartesian components in a set " *
-                "centered alike in every dimension"))
-            kinked && continue
-            G[a] == G[e] && centering[a] == centering[e] || throw(ArgumentError(
-                "face $face is glued to face $there with axis $e of patch $p onto axis " *
-                "$a of patch $(entry.patch), and this layout holds the two differently " *
-                "(G = $G, centering $centering): a ghost across a glued face is read " *
-                "with the block's own layout through the glue's axis map, so a " *
-                "dimension and the one it is glued onto hold their points alike"))
+        for m in eachindex(layouts)
+            n = image(m, entry)
+            n == 0 && continue                  # refused by `check_group_closed`
+            (Gm, cm), (Gn, cn) = layouts[m], layouts[n]
+            for a in 1:D
+                # Axis `e` here is axis `a` across: a target here along `e`
+                # reads the member across along `a`, as the tables'
+                # `index_action` carries an index.
+                e = Int(entry.perm[a])
+                ok = cm[e] == cn[a] && (kinked || Gm[e] == Gn[a])
+                ok && continue
+                alone || throw(ArgumentError(
+                    "face $face is glued to face $there with axis $e of patch $p onto " *
+                    "axis $a of patch $(entry.patch), and a ghost of member $m of the " *
+                    "group along the one is read from member $n along the other, which " *
+                    "hold their points differently there: member $m has G = $Gm and " *
+                    "centering $cm, member $n " *
+                    "G = $Gn and centering $cn. A ghost across a glued face is read with " *
+                    "the target's own layout through the glue's axis map, from the " *
+                    "member the map carries the target's components onto, so that " *
+                    "member's layout is the target's with the axes carried along" *
+                    (kinked ? "; across a kinked entry the ghost widths may differ, " *
+                              "the centering may not" : "")))
+                kinked && throw(ArgumentError(
+                    "face $face is glued to face $there with axis $e of patch $p onto " *
+                    "axis $a of patch $(entry.patch), and this set is $(cm[e])-centered " *
+                    "along the one and $(cm[a])-centered along the other (centering " *
+                    "$cm): its points on the glued face are no points of the patch " *
+                    "across, so their copies there cannot be averaged, and a set " *
+                    "staggered by axis, an edge or a face set, holds a component along " *
+                    "a logical axis, which the glue carries onto another set rather " *
+                    "than onto itself. Fill the sets the glue carries onto each other " *
+                    "together, as a SetGroup of sets declared by their components in " *
+                    "the chart basis, or store Cartesian components in a set centered " *
+                    "alike in every dimension"))
+                throw(ArgumentError(
+                    "face $face is glued to face $there with axis $e of patch $p onto " *
+                    "axis $a of patch $(entry.patch), and this layout holds the two " *
+                    "differently (G = $Gm, centering $cm): a ghost across a glued face " *
+                    "is read with the block's own layout through the glue's axis map, " *
+                    "so a dimension and the one it is glued onto hold their points " *
+                    "alike, or the sets the glue carries onto each other are filled " *
+                    "together as a SetGroup"))
+            end
         end
     end
     return nothing
@@ -3254,15 +3295,32 @@ GhostSchedule(fs::FieldSet{T,D}, operators::Operators; atlas=nothing) where {T,D
                   backend=get_backend(fs.work),
                   parity=stage_p_parities(fs), action=actionhash(fs))
 
+# A group's members, each with its layout; the glue layout is the group's
+# question (`check_group_layout`, asked when the group was built), and the
+# action of each member's schedule is the group's with the member's number,
+# so that the ranks compare the whole group and a schedule serves only its
+# own member.
+GhostSchedule(group::SetGroup, operators::Operators; atlas=nothing) =
+    ntuple(length(group)) do m
+        fs = group.sets[m]
+        GhostSchedule(fs.forest, operators; G=fs.G, centering=fs.centering, P=fs.P,
+                      glue=fs.glue, atlas=atlas, T=eltype(fs.work),
+                      backend=get_backend(fs.work), parity=stage_p_parities(fs),
+                      action=hash(m, actionhash(group)), grouped=true)
+    end
+
 function GhostSchedule(forest::Forest{D,R}, operators::Operators;
                        G::Union{Integer,Tuple{Vararg{Integer}}},
                        centering=cellcentered(D), P::Integer=0,
                        glue::Symbol=:copy, atlas=nothing,
                        T::Type=R, backend::Backend=CPU(),
                        parity::Vector{NTuple{D,Parity}}=NTuple{D,Parity}[],
-                       action::UInt=UInt(0)) where {D,R}
+                       action::UInt=UInt(0), grouped::Bool=false) where {D,R}
     # `action` is the set's `actionhash` when built from one (M24), which the
     # ranks compare with the layout; `0` for a schedule built from keywords.
+    # `grouped` is a group member's (M25), whose glue layout its group
+    # checked, against the members it reads (`check_group_layout`); a
+    # patch corner is the member's own layout's, and checked here.
     N = forest.N
     # The build is collective over a distributed forest (M7): the ranks
     # agree that their forests and layouts are the same, and a refusal
@@ -3285,7 +3343,7 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
             # kinked entry, whose glued face's points need copies across,
             # and in full at a turned one, which copies. The rest behind a
             # barrier, as everything only such a set runs.
-            check_glue_layout(forest.conn, gs, cs, ss; interpolated=true)
+            grouped || check_glue_layout(forest.conn, gs, cs, ss; interpolated=true)
             Base.inferencebarrier(check_glue_interpolation)(forest, N, gs, ss, operators,
                                                             atlas)
             Base.inferencebarrier(check_glue_levels)(forest, blockrange(forest))
@@ -3294,7 +3352,7 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
             # patch corner, which an element set's faces-only filter below
             # never asks for, and a layout the glue's axis map does not keep.
             check_patch_corners(forest.conn, N, gs, ss, order)
-            check_glue_layout(forest.conn, gs, cs, ss)
+            grouped || check_glue_layout(forest.conn, gs, cs, ss)
         end
         check_floattype(T, backend)
         layout = layouthash(gs, cs, order, Int(operators.family),

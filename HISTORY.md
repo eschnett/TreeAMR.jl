@@ -7604,6 +7604,44 @@ M12 was decided with Erik, after M7 and before M9b.
     fill-related files pass at the gate tier on the laptop (133570
     tests), and so do the local run (quick tier 272 s) and the docs
     build.
+  - *Step 3, `SetGroup`.* The type, with its sets and the tables of
+    each member over the members; the checks of what members share
+    (forest, element type, backend, element order, `glue`), of the
+    declaration (components, each held once), of closure
+    (`check_group_closed`, over every catalogue column, which the
+    catalogue's closure under composition makes the same as over the
+    generators) and of the layouts (`check_group_layout`).
+    `check_glue_layout` became one function over a group's members, a
+    set alone being a group of one that reads itself, so that the rule
+    is written once; its message for a set alone now names the group as
+    the way. `GhostSchedule(group, ops)` builds one schedule per member,
+    leaving the glue layout to the group and taking the group's
+    `actionhash` with the member's number; a patch corner stays the
+    member's own question. A `RotationPair` holds the group of its two
+    sets, `a`, `b` and their tables read through it, its constructor and
+    messages unchanged. The fill of a group is step 4.
+  - *The direction of the axis map.* The layout check reads a glue's
+    axis map in the direction of the tables' `index_action`, so that the
+    member it names and the axis it compares agree. In two dimensions a
+    glue's permutation is its own inverse and cannot tell the directions
+    apart; a test on the three-dimensional cyclic layouts can, and its
+    first form could not: edge sets staggered by a cyclic shift of the
+    axes commute with a cyclic glue and are consistent either way. A
+    transposition of the staggers is consistent only for a check read
+    backwards (`τ c τ = c⁻¹`), and the identity only for one read the
+    right way, so the test asserts both.
+  - *Tests* (`test/group_tests.jl`, new, in the quick tier): across the
+    swapped glue the x- and y-edge sets of a chart one-form read each
+    other with a sign, the x-edge set alone has no member there and its
+    schedule is refused naming the group, the group's schedules build,
+    and a cell-centered one-form turns into itself alone; every refusal
+    of the constructor with its reason; a `RotationPair` and the
+    `SetGroup` of its two sets declared by components have the same
+    tables, in two and three dimensions; the cyclic glues above.
+    At the gate tier on the laptop the group, tensor, patch, symmetry,
+    seam, half-turn, glue and unify files pass (9126 tests), and so do
+    the local run (quick tier 244 s) and the docs build. No kernel or
+    launch path changed.
 
 ## Downstream checks
 

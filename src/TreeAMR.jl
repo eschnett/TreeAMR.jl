@@ -67,8 +67,9 @@ export AllVariables, WithPatch, Relative
 # Reflecting boundaries (M10)
 export Parity, EvenParity, OddParity, NoParity
 
-# Rotating symmetry (M12)
-export RotationPair
+# Rotating symmetry (M12), and groups of sets the maps carry onto each
+# other (M25)
+export RotationPair, SetGroup
 
 # Variables as tensor components (M24)
 export TensorField

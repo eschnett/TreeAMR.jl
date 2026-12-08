@@ -866,6 +866,198 @@ function keyword_tables(::Type{T}, forest::Forest{D}, parities, nvars::Int, turn
 end
 
 """
+    SetGroup(sets::FieldSet...)
+
+Field sets over one forest that the forest's maps carry onto each other
+(M25): the edge sets of a one-form held by its components along a
+patch's chart axes, the face sets of a flux, wherever a glue that
+exchanges two axes carries a component along one onto a component along
+the other, which a set staggered by axis holds in another set. The
+group is closed: every map of the forest (see `map_catalogue`) carries
+the components of each member onto the components of one member, and
+the layout of each member, through the glue's axis map, onto that
+member's. It holds the tables of each member over the members (see
+`MapTables`), as a set alone holds its own, so a transfer into a member
+reads the member its map names.
+
+Every member is declared by `components` (see [`TensorField`](@ref)),
+since only components say which member holds an image; the members
+share the forest, the element type, the backend, the element order and
+the `glue`, since a transfer reads one member and writes another. A
+component is held by one member. A group that is not closed is refused,
+naming a component, the map and where its image is, and so is a member
+whose layout the glue does not carry onto its image's.
+
+A set that every map carries onto itself needs no group, and a brick's
+quarter-turn seam pairs two sets as a [`RotationPair`](@ref), which holds
+a group of two.
+
+    A = TensorField(:A, 1; basis = :chart)          # a one-form, by chart axes
+    ax = FieldSet(forest, 1; G = 2, centering = edgecentered(2, 1),
+                  components = [A[1]])
+    ay = FieldSet(forest, 1; G = 2, centering = edgecentered(2, 2),
+                  components = [A[2]])
+    group = SetGroup(ax, ay)
+    schedules = GhostSchedule(group, ops)           # one per member
+"""
+struct SetGroup{S<:Tuple{Vararg{FieldSet}},TT<:Tuple}
+    sets::S
+    # The tables of each member's targets (`MapTables`, or `nothing` over a
+    # forest that applies no map but the identity), whose members are
+    # numbered as `sets`.
+    tables::TT
+end
+
+function SetGroup(sets::FieldSet...)
+    isempty(sets) && throw(ArgumentError(
+        "a SetGroup needs at least one field set: its members are the sets the " *
+        "forest's maps carry onto each other"))
+    check_group_members(sets)
+    T = eltype(first(sets).work)
+    forest = first(sets).forest
+    for (m, fs) in enumerate(sets)
+        fs.components === nothing && throw(ArgumentError(
+            "member $m of the group is declared by `parity`, `rotation` or `halfturn`, " *
+            "not by `components`: a group's tables say which member holds the image of " *
+            "each variable, which only components name. Declare every member by " *
+            "components; a set declared by keywords turns into itself, or on a brick's " *
+            "quarter-turn seam into its RotationPair partner"))
+    end
+    held = Dict{TensorComponent,Int}()
+    for (m, fs) in enumerate(sets), c in fs.components
+        n = get(held, c, 0)
+        n == 0 || throw(ArgumentError(
+            "$c is held by members $n and $m of the group: a component is stored once, " *
+            "so that the image of a variable lies in one member"))
+        held[c] = m
+    end
+    members = [fs.components for fs in sets]
+    backend = get_backend(first(sets).work)
+    tables = ntuple(m -> component_tables(T, forest, members, m, backend), length(sets))
+    check_group_closed(sets, tables)
+    check_group_layout(sets, tables)
+    return SetGroup{typeof(sets),typeof(tables)}(sets, tables)
+end
+
+Base.length(g::SetGroup) = length(g.sets)
+
+# What the maps do to the group, as one number for the ranks to compare
+# (`actionhash` of a set): the members' layouts and declarations, in order.
+actionhash(g::SetGroup) =
+    foldl((h, fs) -> hash((fs.G, fs.centering, actionhash(fs)), h), g.sets; init=UInt(0))
+
+# What the members of a group, or of a pair, share: one forest, one element
+# type, one backend, and, for a group, one element order and one glue,
+# since a transfer reads one member and writes another.
+function check_group_members(sets)
+    for (m, fs) in enumerate(sets), n in 1:(m - 1)
+        fs === sets[n] && throw(ArgumentError(
+            "the field set is member $n and member $m of the group: a member's targets " *
+            "are written once per fill"))
+    end
+    first_ = first(sets)
+    T = eltype(first_.work)
+    backend = get_backend(first_.work)
+    for (m, fs) in enumerate(sets)
+        m == 1 && continue
+        fs.forest === first_.forest || throw(ArgumentError(
+            "member $m of the group is over another forest than member 1: a transfer " *
+            "into one member reads another's blocks, block for block"))
+        eltype(fs.work) === T || throw(ArgumentError(
+            "member $m of the group stores $(eltype(fs.work)) and member 1 stores $T: " *
+            "a transfer reads one member and writes another, in one element type"))
+        samebackend(backend, get_backend(fs.work)) || throw(ArgumentError(
+            "member $m of the group lives on $(nameof(typeof(get_backend(fs.work)))) " *
+            "and member 1 on $(nameof(typeof(backend))): a transfer reads one member " *
+            "and writes another, on one backend"))
+        fs.P == first_.P || throw(ArgumentError(
+            "member $m of the group has element order $(fs.P) and member 1 has " *
+            "$(first_.P): a transfer copies a member's points onto another's, which " *
+            "needs the same points"))
+        fs.glue === first_.glue || throw(ArgumentError(
+            "member $m of the group has glue = :$(fs.glue) and member 1 has " *
+            ":$(first_.glue): a glue carries one member's values onto another's, so the " *
+            "members fill across it the same way"))
+    end
+    return nothing
+end
+
+# Every map of the forest carries every member's components onto one
+# member's: `component_tables` gives member 0 where not. Refused naming the
+# first component whose image no member holds, or two components whose
+# images lie in different members.
+function check_group_closed(sets, tables)
+    first(tables) === nothing && return nothing
+    forest = first(sets).forest
+    cat = map_catalogue(forest)
+    held = Dict(c => m for (m, fs) in enumerate(sets) for c in fs.components)
+    for (m, fs) in enumerate(sets), (col, M) in enumerate(cat.maps)
+        tables[m].member[col] == 0 || continue
+        images = [act(MapPair(M.chart, M.cart), c)[1] for c in fs.components]
+        lone = findfirst(c′ -> !haskey(held, c′), images)
+        if lone !== nothing
+            throw(ArgumentError(
+                "$(fs.components[lone]) of member $m is carried by $(mapname(forest, M)) " *
+                "onto $(images[lone]), which no member of the group holds: a group is " *
+                "closed under the forest's maps, so add the set that holds " *
+                "$(images[lone])"))
+        end
+        w = findfirst(c′ -> held[c′] != held[images[1]], images)
+        throw(ArgumentError(
+            "$(fs.components[1]) and $(fs.components[w]) of member $m are carried by " *
+            "$(mapname(forest, M)) onto $(images[1]) and $(images[w]), which members " *
+            "$(held[images[1]]) and $(held[images[w]]) hold: a map carries a member " *
+            "onto one member, since a transfer reads one, so the images of a member's " *
+            "components lie in one set"))
+    end
+    return nothing
+end
+
+# A map pair in words, for a refusal: each part as the image of each axis.
+function mapname(forest::Forest{D}, M::MapPair) where {D}
+    axes(P) = "(" * join((P.sign[j] < 0 ? "−" : "") * "e$(P.perm[j])" for j in 1:D) * ")"
+    ispatched(forest) || return "the map e1, e2, … ↦ $(axes(M.cart))"
+    return "the map of chart axes e1, e2, … ↦ $(axes(M.chart)) and Cartesian axes " *
+           "↦ $(axes(M.cart))"
+end
+
+# The layouts of a group's members through the maps that move axes (M25):
+# a ghost across a glued face, or across a brick's quarter-turn seam, is
+# read with the target's own layout through the axis map, from the member
+# the target's tables name for the map, so that member holds its points
+# along each axis as the target does along the axis the map carries there
+# (`check_glue_layout`, which says the same of a set alone). Mirrors and
+# half turns move no axis, and maps composed of ones that keep the layouts
+# keep them.
+function check_group_layout(sets, tables)
+    fs1 = first(sets)
+    forest = fs1.forest
+    cat = map_catalogue(forest)
+    layouts = [(fs.G, fs.centering) for fs in sets]
+    member(m, M) = tables[m] === nothing ? m : Int(tables[m].member[mapindex(cat, M)])
+    if ispatched(forest)
+        image(m, e) = member(m, MapPair(gather_map(e.perm, e.flip), turn_map(forest, e.turn)))
+        check_glue_layout(forest.conn, layouts, image;
+                          interpolated=interpolates(forest, fs1.glue))
+    elseif hasrotating(forest) && !ishalfturn(forest)
+        Q = turn_map(forest, 1)
+        d1, d2 = rotating_dims(forest)
+        swap(t) = Base.setindex(Base.setindex(t, t[d2], d1), t[d1], d2)
+        for m in eachindex(sets)
+            n = member(m, MapPair(Q, Q))
+            n == 0 && continue                   # refused by `check_group_closed`
+            (layouts[n][1] == swap(layouts[m][1]) &&
+             layouts[n][2] == swap(layouts[m][2])) || throw(ArgumentError(
+                "the quarter turn of the seam $((d1, d2)) carries member $m of the group " *
+                "onto member $n, so member $n must have member $m's layout with the " *
+                "seam's dimensions exchanged: got G = $(layouts[m][1]) and " *
+                "$(layouts[n][1]), centering $(layouts[m][2]) and $(layouts[n][2])"))
+        end
+    end
+    return nothing
+end
+
+"""
     RotationPair(a::FieldSet, b::FieldSet)
 
 Two field sets over one forest with a rotating seam (M12; see
@@ -890,9 +1082,12 @@ The pair holds the tables the rotated transfers of each set read: for
 `a`'s targets the maps `Q_a`, `Q_a Q_b` and `Q_a Q_b Q_a` for one, two
 and three quarter turns, the first and the last reading `b` and the
 middle one `a` itself, since two quarter turns map a layout onto itself;
-and symmetrically for `b`. It is an immutable value: [`regrid!`](@ref)
-replaces each set's storage in place, so a pair stays valid across
-regrids.
+and symmetrically for `b`. They are the tables of a
+[`SetGroup`](@ref) of the two sets, which the pair holds as `group`: a
+pair is the group of two a brick's quarter turn makes, checked with the
+messages above and built from either declaration. It is an immutable
+value: [`regrid!`](@ref) replaces each set's storage in place, so a pair
+stays valid across regrids.
 
 Fill it with [`fill_ghosts!`](@ref)`(pair, (schedule_a, schedule_b))`;
 each set keeps its own [`GhostSchedule`](@ref). A set whose ghost widths
@@ -906,14 +1101,26 @@ across the seam at all and needs no partner.
     pair = RotationPair(a, b)
     fill_ghosts!(pair, (GhostSchedule(a, ops), GhostSchedule(b, ops)))
 """
-struct RotationPair{FA<:FieldSet,FB<:FieldSet,MT<:MapTables}
-    a::FA
-    b::FB
-    # The tables of `a`'s targets and of `b`'s (see `MapTables`), whose
-    # members are numbered across the pair: 1 is `a`, 2 is `b`.
-    atables::MT
-    btables::MT
+struct RotationPair{G<:SetGroup}
+    # The group of the two sets, `a` member 1 and `b` member 2, with the
+    # tables of each one's targets (M25).
+    group::G
 end
+
+# `a`, `b` and their tables, as the fields they were before the pair held
+# a group.
+function Base.getproperty(p::RotationPair, s::Symbol)
+    g = getfield(p, :group)
+    s === :a && return g.sets[1]
+    s === :b && return g.sets[2]
+    s === :atables && return g.tables[1]
+    s === :btables && return g.tables[2]
+    return getfield(p, s)
+end
+Base.propertynames(::RotationPair) = (:a, :b, :atables, :btables, :group)
+
+# The pair's group from tables its constructor built.
+pair_group(a, b, at, bt) = SetGroup{typeof((a, b)),typeof((at, bt))}((a, b), (at, bt))
 
 function RotationPair(a::FieldSet{T,D}, b::FieldSet{S,E}) where {T,D,S,E}
     (a.P > 0 || b.P > 0) && throw(ArgumentError(
@@ -980,7 +1187,7 @@ function RotationPair(a::FieldSet{T,D}, b::FieldSet{S,E}) where {T,D,S,E}
         members = [a.components, b.components]
         at = component_tables(T, forest, members, 1, backend)
         bt = component_tables(T, forest, members, 2, backend)
-        return RotationPair{typeof(a),typeof(b),typeof(at)}(a, b, at, bt)
+        return RotationPair(pair_group(a, b, at, bt))
     end
     qa, qb = a.rotation, b.rotation
     σ, s = composed_rotation((qa, qb, qa, qb), a.nvars)
@@ -998,7 +1205,7 @@ function RotationPair(a::FieldSet{T,D}, b::FieldSet{S,E}) where {T,D,S,E}
              (composed_rotation(steps[1:r], a.nvars)..., isodd(r) ? other : self)
     at = keyword_tables(T, forest, a.parity, a.nvars, turns((qa, qb, qa), 1, 2), backend)
     bt = keyword_tables(T, forest, b.parity, b.nvars, turns((qb, qa, qb), 2, 1), backend)
-    return RotationPair{typeof(a),typeof(b),typeof(at)}(a, b, at, bt)
+    return RotationPair(pair_group(a, b, at, bt))
 end
 
 # The uniform shorthand, and the per-dimension invariant. `N ≥ 2G[d]` is

@@ -2075,7 +2075,7 @@ axes and none of its Cartesian ones.
 
 A set's tables, `MapTables`, hold a column per catalogue entry: for each
 target variable the variable it reads, the member it reads it from (the
-set itself, a `RotationPair`'s partner, or none), and the factor — a
+set itself, another member of its group, or none), and the factor — a
 mirror's parity, a turn's sign, a projection's `(1 + σ)/2`, each −1, 0 or
 1, so the product is exact. A schedule stores only the entry each
 transfer applies (`TransferGroup.mapcol`, formed from its `GroupKey` by
@@ -2084,7 +2084,8 @@ every set of it, and the tables say what each map does to the set's
 variables and nothing about transfers. A set over a forest whose
 catalogue is the identity alone has no tables, its cheapest path
 unchanged; a set that every map carries onto itself owns its tables, and
-a `RotationPair` owns its members' (members numbered across the pair).
+a group (`SetGroup`, a `RotationPair` among them) owns its members'
+(members numbered across the group).
 
 The tables are built from what each generator does to the variables:
 an entry's Cartesian part is written as `r` quarter turns after the
@@ -2138,8 +2139,10 @@ and `interpolate` fold it into what they compare.
 decisions under "Domain and boundaries" in
 [HISTORY.md](HISTORY.md#domain-and-boundaries)). The chart basis, a
 chart set's tables and declaration fields, `actionhash` and the refusal
-of `interpolate` are built; groups beyond a `RotationPair`, a chart set
-across a glue and the symmetries on patches are **(proposed)**. A number that is
+of `interpolate` are built, and so are groups — `SetGroup`, its checks,
+its tables and its schedules, a `RotationPair` as a group of two; the
+group's fill, a chart set across a glue and the symmetries on patches
+are **(proposed)**. A number that is
 an integral over a mesh element — the circulation of a one-form along
 an edge, a flux through a face, each per unit chart length or area —
 belongs to the element, and on a forest of patches it is a component in
@@ -2169,18 +2172,36 @@ component, interpolated across a kinked glue, cannot stand in for it.
   density weights enter only with a Jacobian that is not a signed
   permutation, which is AMR-17's interpolation beyond a kinked glue and
   not this.
-- *A group* (`SetGroup(sets)`) is a collection of sets of one forest,
-  one element type and backend, that every map of the forest carries
-  onto itself, variable onto variable, with each image set's layout the
-  map's image of the source set's. It may hold several fields:
-  TreeGRRMHD's face set along `a` holds `Fρ_a` and `FS_{ia}`. The
-  components determine the group, so the explicit group is a statement
-  checked against them, refused naming the component, the map and the
-  image, and it builds its schedules together, one a set. A
-  `RotationPair` stays as it is, and a `SetGroup` of its two sets fills
-  bit for bit as the pair. An edge or a face set that is in no group,
-  across a glue that exchanges its axes, is refused as since 0.3.5
-  (`check_glue_layout`), the message naming the group as the way.
+- *A group* (`SetGroup(sets...)`) is a collection of sets that every
+  map of the forest carries onto itself, variable onto variable, with
+  each image set's layout the map's image of the source set's. It may
+  hold several fields: TreeGRRMHD's face set along `a` holds `Fρ_a` and
+  `FS_{ia}`. The components determine the group, so the explicit group
+  is a statement checked against them. Its members share the forest,
+  the element type, the backend, the element order and the `glue`,
+  since a transfer reads one member and writes another; each is
+  declared by `components`, the only declaration that says which member
+  holds an image; a component is held by one member. A group that is
+  not closed is refused naming the component, the map and where its
+  image is — in no member, or a member's components carried into two
+  (`check_group_closed`); a member whose layout the map does not carry
+  onto its image's is refused with both layouts (`check_group_layout`:
+  through a glue's axis map on patches, `check_glue_layout` asked of the
+  members, and through the quarter turn on a brick, as a pair is). The
+  catalogue is closed under composition, so closure on every column is
+  closure under the generators, and the check takes every column.
+  `GhostSchedule(group, ops)` builds a tuple of schedules, one per
+  member, each for its member's layout, whose glue layout the group has
+  checked; a patch corner is the member's own layout's, checked as for a
+  set alone, since a corner line's copies are the member's whichever
+  member they lie in across the glue. A `RotationPair` holds the group
+  of its two sets (`pair.group`; `a`, `b` and their tables are read
+  through it), built with the pair's own checks and messages and from
+  keywords or components alike; a `SetGroup` of two sets declared by
+  components has the pair's tables. The group fill, bit for bit as the
+  pair's for a pair, is **(proposed)**. An edge or a face set that is in
+  no group, across a glue that exchanges its axes, is refused as since
+  0.3.5 (`check_glue_layout`), the message naming the group as the way.
 - *Tables by map pair*, as they are for every set (*The tables have a
   column per map the forest applies*, above): a chart component's image
   depends on the patch — the mirror at `z = 0` reverses chart axis 3 of a
@@ -2214,7 +2235,10 @@ component, interpolated across a kinked glue, cannot stand in for it.
   declared by them ([Companion interface](#companion-interface)).
 - *Ranks.* A chart set's components, with each index's basis, enter
   `actionhash` in place of the keyword fields it does not have; a
-  group's members **(proposed)** too.
+  group's members' layouts and actions, in order, are the group's
+  `actionhash`, which each member's schedule takes with its member's
+  number, so the ranks compare the whole group and a schedule serves its
+  own member only.
 - *Refused*: `interpolate` of a chart-basis set on a forest of patches,
   whose values would be in no one patch's basis; and `basis = :chart`
   itself until the release that delivers the rest, since TreeGRRMHD's
@@ -2225,8 +2249,12 @@ component, interpolated across a kinked glue, cannot stand in for it.
 `quarter_turn`, `half_turn` and `fold_map`, `TensorField` and its
 components, `act`, `variable_action`, `multiindex_action`, and
 `derived_declarations` with the generators of a forest (`forest_turns`);
-`declarations_from` in `src/storage.jl`, which `FieldSet` calls, and the
-pair's check of its partner's components. The tests are
+`declarations_from` in `src/storage.jl`, which `FieldSet` calls, the
+pair's check of its partner's components, and `SetGroup` with its checks
+(the layout through a glue in `check_glue_layout`, `src/schedule.jl`).
+`test/group_tests.jl` holds the group's refusals, its tables across a
+swapped glue and a cyclic one, whose direction a backwards check would
+get wrong, and the pair as a group of two. The other tests are
 `test/tensor_tests.jl`: the documented maps, the old hand-written folds
 of a multi-index against the action for every mirror, turn and order,
 the refusals, every downstream's shape of declaration on every symmetric
@@ -3004,8 +3032,8 @@ is the plain copy it always is. What is new:
   patch across a layout must hold its points as along `perm[a]` here:
   the same ghost width and the same centering, as `symmetric_layout`
   asks of a set that turns into itself across a seam. Unlike a seam's,
-  a glue has no partner set for a layout that does not; it is refused,
-  saying why. A reversed vertex-like axis, refused under half-open
+  a glue has no partner set for a layout that does not, unless the set
+  is in a group (below); it is refused, saying why. A reversed vertex-like axis, refused under half-open
   ownership, carries a closed range onto a closed range (M22) and fills
   as any other. A set interpolated across its glues
   ([Finite differences across a glue](#finite-differences-across-a-glue))
@@ -3017,10 +3045,15 @@ is the plain copy it always is. What is new:
   stage A would leave unaveraged (`glue_copies` drops the image). Such a
   set, an edge or a face set across a glue that exchanges its axes,
   holds a component along a logical axis, which the glue carries onto
-  another set; it is refused, copied or interpolated. A group of sets
-  that the maps carry onto each other is **(proposed)**, M25 (*Chart
-  components and groups* under
-  [Variables and their symmetries](#variables-and-their-symmetries)).
+  another set; alone it is refused, copied or interpolated, the message
+  naming a group as the way. In a group of sets that the maps carry onto
+  each other (M25, *Chart components and groups* under
+  [Variables and their symmetries](#variables-and-their-symmetries)) the
+  same check is asked of the members: along axis `perm[a]` here a target
+  holds its points as the member it reads, the one its tables name for
+  the entry's map, holds them along `a` across, the axis correspondence
+  the tables' `index_action` gives, so the two agree. One function asks
+  both, a set alone being a group of one that reads itself.
   `UnifySchedule` makes the same check, since its stage 0 copies across
   a glue and its stage A averages, and a flux with no ghosts builds no
   `GhostSchedule`. It refuses a patch corner's line as well, for a set
@@ -7628,7 +7661,7 @@ two package extensions in `ext/`; each layer uses only the ones before it:
 | communicator | `communicator.jl`; `ext/TreeAMRMPIExt.jl` | M7: abstract `Communicator`, `SerialCommunicator` (rank 0 of 1), `communicator`, and the verbs (`commrank`, `commsize`, `allgather`, `allgatherv` public; `alltoallv`, `bcast`, `commnodes`, `isend`/`irecv`/`waitall`, `hoststaging`), each with a serial method; the MPI extension (weak dependency MPI.jl) adds `MPICommunicator` — a cached `MPI_Comm_dup` with its rank, size and `deviceaware` setting — and one MPI.jl call per verb |
 | tree | `morton.jl`, `forest.jl` | `MortonKey{D}` (root, level, coords; curve order computed on the fly), `Forest{D}` = sorted leaf vector + `generation` counter + connectivity (one brick, or patches and their glue table, M17); neighbor finding (oriented across a rotating seam or a glued face), `refine!`/`coarsen!`, `balance!` (conformity at a seam and a glued face) |
 | geometry | `geometry.jl` | key + stored cell index → physical coordinates (chart coordinates, patch by patch, on a forest of patches); `block_origins`, `block_lows`, `block_bases`, `block_spacings` and `block_patches`; `nodeposition`, which forms every position, is in `storage.jl` |
-| storage | `storage.jl` | `FieldSet`: one `(N+2G₁+c₁, …, N+2G_D+c_D, nvars, nblocks)` array over all leaves, ghosts included; the per-dimension `G` and the centering live here, not on the forest, and so do `parity`, `rotation` and their tables; `RotationPair` |
+| storage | `storage.jl` | `FieldSet`: one `(N+2G₁+c₁, …, N+2G_D+c_D, nvars, nblocks)` array over all leaves, ghosts included; the per-dimension `G` and the centering live here, not on the forest, and so do `parity`, `rotation` and their tables; `RotationPair` and `SetGroup` |
 | operators | `operators.jl` | `Operators` (family + orders), `check_operators`, Lagrange weights |
 | exchange | `schedule.jl`, `ghosts.jl` | `GhostSchedule` (built when the tree changes) and `fill_ghosts!` (replays it) |
 | conservation | `unify.jl` | `UnifySchedule`: stage 0 alone, `unify!` on a flux set as the flux fixup at coarse-fine faces, over the same `TransferGroup`/`run_phase!` machinery; `isunified` and `unified_deviation`, the read-only check that a state is unified (save the face planes, unify in place, compare, restore) |
