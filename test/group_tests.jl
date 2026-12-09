@@ -761,3 +761,211 @@ end
         @test isapprox(divergence, outward; atol=1e-12 * scale)
     end
 end
+
+# --- Symmetries on patches: reduced disks and balls --------------------------------
+
+# The symmetry of a reduced layout as signed permutation matrices: the
+# mirror of `x_D`, or the quarter turn in `(x_1, x_2)` (`e_1 → e_2`,
+# `e_2 → −e_1`), and the group they generate.
+function symmetry_group(kind, D)
+    I = [i == j ? 1 : 0 for i in 1:D, j in 1:D]
+    if kind === :half
+        M = copy(I)
+        M[D, D] = -1
+        return [I, M]
+    end
+    Q = copy(I)
+    Q[1, 1] = Q[2, 2] = 0
+    Q[2, 1], Q[1, 2] = 1, -1
+    return [I, Q, Q * Q, Q * Q * Q]
+end
+
+# The canonical representative `x′` of the point `x` (rounded to the grid of
+# `element_copies`, as integers) under the symmetry, and the elements `R`
+# of the group with `R x′ = x`: one, or every element that leaves a point
+# on the mirror plane or on the turn's axis where it is. The half takes
+# `x_D ≥ 0`, the quarter `x_1 > 0, x_2 ≥ 0` (the axis itself apart).
+function canonical(kind, key)
+    D = length(key)
+    group = symmetry_group(kind, D)
+    inside(y) = kind === :half ? y[D] >= 0 : (y[1] > 0 && y[2] >= 0) || (y[1] == y[2] == 0)
+    for R in group
+        y = Tuple(transpose(R) * collect(key))          # R⁻¹ x, R orthogonal
+        inside(y) || continue
+        return y, [S for S in group if S * collect(y) == collect(key)]
+    end
+    error("no representative of $key")
+end
+
+# The patch `P` of `ball` carried by `R⁻¹`: the cube onto itself, the shell
+# over `(k, s)` onto the shell over the face `R⁻¹ (s e_k)` lies on.
+function patch_image(ball, R, P)
+    k, s, outer = ball_shell(ball, P)
+    k == 0 && return 1
+    u = transpose(R) * [j == k ? s : 0 for j in 1:(ball.D)]
+    j = findfirst(!=(0), u)
+    q = ball_shell_index(j, u[j])
+    return outer ? q + 2ball.D : q
+end
+
+# The value of variable `v` of member `a` of the edge or the face group at
+# the chart position `ξ` of full patch `P`, exactly symmetric under the
+# symmetry of `kind`: the canonical element's arbitrary value, carried by
+# each `R` that maps it here, with the sign of the element's axis
+# (`J[:, a]`) against a fixed direction, and for a flux's Cartesian index
+# `i` the row `i` of `R`; averaged over the `R`, so that a component the
+# symmetry negates is zero on its plane. With `perturb`, a term that
+# depends on the patch too, carried alike, so that the copies of an
+# element differ while the data stays symmetric.
+function symmetric_value(ball, kind, P, ξ, a, v; perturb::Bool=false)
+    D = ball.D
+    x = TreeAMR.chart_map(ball, ξ, P)
+    J = TreeAMR.chart_jacobian(ball, ξ, P)
+    t = [J[i][a] for i in 1:D]
+    w = [1.0, 0.37, 0.13][1:D]
+    key = map(y -> round(Int, 1e6 * y), x)
+    x′, Rs = canonical(kind, key)
+    total = 0.0
+    for R in Rs
+        s = sum((transpose(R) * t) .* w) > 0 ? 1 : -1
+        P′ = patch_image(ball, R, P)
+        c(j) = arbitrary_value(Float64, (x′, j), 0) +
+               (perturb ? 1e-3 * arbitrary_value(Float64, (x′, j, P′), 1) : 0.0)
+        total += s * (v == 1 ? c(0) : sum(R[v - 1, j] * c(j) for j in 1:D))
+    end
+    return total / length(Rs)
+end
+
+# Every own point of every member, over the full layout or a reduced one
+# (`r`, whose patches are offset into the full ones), from
+# `symmetric_value`; every other stored point NaN.
+function fill_symmetric!(members, ball, kind, r=nothing; perturb::Bool=false)
+    for (a, fs) in enumerate(members)
+        D = length(fs.G)
+        c = staggers(fs)
+        owned = CartesianIndices(ntuple(d -> (fs.G[d] + 1):(fs.G[d] + fs.forest.N + c[d]), D))
+        fill!(fs.work, NaN)
+        for b in 1:nblocks(fs)
+            p = patch(fs.forest, blockkey(fs, b))
+            P, lo = r === nothing ? (p, ntuple(_ -> 0, D)) : (r.full[p], Tuple(r.lo[p]))
+            for idx in owned
+                ξ = Float64.(exact_point(fs, b, Tuple(idx))) .+ lo
+                for v in 1:fs.nvars
+                    fs.work[Tuple(idx)..., v, b] = symmetric_value(ball, kind, P, ξ, a, v;
+                                                                   perturb=perturb)
+                end
+            end
+        end
+    end
+    return members
+end
+
+# Every stored point of every block of the reduced layout's members against
+# the full layout's block at the same patch and position, at the same
+# stored index: `(differing, compared)`, a `±0` pair and a `NaN` pair
+# alike.
+function reduced_difference(rmembers, fmembers, r)
+    full = first(fmembers).forest
+    index = Dict((patch(full, k), level(k), leafbox(full, k)[1]) => b
+                 for (b, k) in enumerate(full.leaves))
+    differing = compared = 0
+    for (m, fs) in enumerate(rmembers), b in 1:nblocks(fs)
+        k = blockkey(fs, b)
+        p = patch(fs.forest, k)
+        lo = leafbox(fs.forest, k)[1] .+ Tuple(r.lo[p])
+        bf = index[(r.full[p], level(k), lo)]
+        x = selectdim(fs.work, ndims(fs.work), b)
+        y = selectdim(fmembers[m].work, ndims(fs.work), bf)
+        differing += count(i -> !(x[i] == y[i] || (isnan(x[i]) && isnan(y[i]))),
+                           eachindex(x))
+        compared += length(x)
+    end
+    return differing, compared
+end
+
+@tier_each (name == "five-patch disk" ? :quick : :gate) @testset "A group on a $kind $name is the full layout's, restricted: G=$G" for (name, ball) in (("five-patch disk", five_disk(2, 1)),
+                                                                                                                                                         ("seven-patch ball", seven_ball(2, 1))),
+                                                                                                                                                        kind in (:half, :quarter),
+                                                                                                                                                        G in (0, 1)
+    # The symmetries on patches for chart groups (M25): a disk or a ball
+    # reduced by a mirror through a mid-plane, whose faces on the plane are
+    # the patches' own mirrors, or by the quarter turn about its axis, whose
+    # cuts are glued by turned entries, beside the kinked glues of the
+    # shells. Over data that is exactly symmetric, perturbed patch by patch
+    # so that the copies of an element differ, the edge group of a chart
+    # one-form and the face group of a flux, unified (no ghosts) or filled
+    # (one layer), must hold at every stored point what the full layout
+    # holds there, bit for bit, up to the `±0` of a projected zero: the
+    # mirror's parity and the turn's variable map by chart and Cartesian
+    # index, a ghost beyond a cut from across it, the means of stage A
+    # over the classes of exact copies, and an unwritten ghost beyond a
+    # kinked glue unwritten in both.
+    D = ball.D
+    r = reduced_ball(ball, kind)
+    reduced, full = reduced_forest(r), ball_forest(ball; N=4)
+    for ((what, rmembers), (_, fmembers)) in zip(chart_groups(reduced, D; G=G, glue=:interpolate),
+                                                chart_groups(full, D; G=G, glue=:interpolate))
+        fill_symmetric!(rmembers, ball, kind, r; perturb=true)
+        fill_symmetric!(fmembers, ball, kind; perturb=true)
+        for (members, forest) in ((rmembers, reduced), (fmembers, full))
+            group = SetGroup(members...)
+            G == 0 ? unify!(group, UnifySchedule(group)) :
+                     fill_ghosts!(group, GhostSchedule(group, PATCH_OPS))
+        end
+        differing, compared = reduced_difference(rmembers, fmembers, r)
+        @test compared > 0
+        @test differing == 0
+    end
+end
+
+@tier_each (name == "five-patch disk" ? :quick : :gate) @testset "On a mirror plane a group's odd chart components are zero, its even ones kept: $name" for (name, ball) in (("five-patch disk", five_disk(2, 1)),
+                                                                                                                                                                          ("seven-patch ball", seven_ball(2, 1)))
+    # Stage P of a chart group on a patch's own mirror (M25): on the plane
+    # `x_D = 0` a flux through it, `Fρ_D`, is odd, and so is `FS_{iD}` for
+    # a Cartesian `i ≠ D`, whose index the mirror leaves while it reverses
+    # the chart one; `FS_{DD}` is reversed twice, even. An edge along the
+    # plane, `A_j` for `j ≠ D`, is even. From arbitrary data, with no
+    # symmetry, `unify!` must make every odd one zero on the plane and
+    # leave every even one nonzero there: a parity by the Cartesian label
+    # alone, or by the chart dimension alone, gets one of them wrong.
+    D = ball.D
+    r = reduced_ball(ball, :half)
+    forest = reduced_forest(r)
+    for (what, members) in chart_groups(forest, D; glue=:interpolate, G=0)
+        for (a, fs) in enumerate(members), b in 1:nblocks(fs)
+            for I in CartesianIndices(size(fs.work)[1:D]), v in 1:fs.nvars
+                fs.work[I, v, b] = arbitrary_value(Float64, (a, b, Tuple(I)), v)
+            end
+        end
+        group = SetGroup(members...)
+        unify!(group, UnifySchedule(group))
+        odd = even = 0
+        wrong = 0
+        for (a, fs) in enumerate(members), b in 1:nblocks(fs)
+            k = blockkey(fs, b)
+            p = patch(forest, k)
+            c = staggers(fs)
+            owned = CartesianIndices(ntuple(d -> (fs.G[d] + 1):(fs.G[d] + forest.N + c[d]), D))
+            for idx in owned
+                ξ = Float64.(exact_point(fs, b, Tuple(idx))) .+ Tuple(r.lo[p])
+                x = TreeAMR.chart_map(ball, ξ, r.full[p])
+                round(Int, 1e6 * x[D]) == 0 || continue
+                for v in 1:fs.nvars
+                    # Edges along the plane are `a ≠ D`; faces on it `a = D`.
+                    isodd = what == "faces of a flux" && (v == 1 || v - 1 != D)
+                    y = fs.work[Tuple(idx)..., v, b]
+                    if isodd
+                        odd += 1
+                        wrong += y != 0
+                    else
+                        even += 1
+                        wrong += y == 0
+                    end
+                end
+            end
+        end
+        @test wrong == 0
+        @test even > 0
+        what == "faces of a flux" && @test odd > 0
+    end
+end

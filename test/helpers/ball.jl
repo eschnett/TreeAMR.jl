@@ -188,3 +188,91 @@ function TreeAMR.chart_aligned(a::OverAlignedBall, p, q)
     !op && !oq && kp != 0 && kq != 0 && kp != kq && return ntuple(e -> e == kq, 3)
     return TreeAMR.chart_aligned(AlignedBall(a.ball), p, q)
 end
+
+# --- Reduced disks and balls (M25) ---------------------------------------------
+
+# A disk's or ball's part on one side of a symmetry: `:half`, `x_D ≥ 0`, a
+# mirror through the plane `x_D = 0`; `:quarter`, `x_1, x_2 ≥ 0`, the
+# quarter turn about the axis `x_1 = x_2 = 0`. Each patch is a sub-box of a
+# full patch: a shell over the face `(j, -1)` of a constrained `x_j` is
+# left out, the one over `(j, 1)` kept whole along its radial axis, and
+# every other patch keeps the upper half of its chart axis `j`, which runs
+# along `x_j` (`n` even). `full[p]` is the full patch of reduced patch `p`
+# and `lo[p]` its offset in roots, numbered in the full patches' order. Its
+# chart is the full patch's, offset (`chart_map` below), so that a point
+# of the reduced layout is one of the full layout.
+struct ReducedBall
+    ball::TestBall
+    kind::Symbol
+    full::Vector{Int}
+    lo::Vector{Vector{Int}}
+    roots::Vector{Vector{Int}}
+end
+
+function reduced_ball(ball::TestBall, kind::Symbol)
+    D = ball.D
+    iseven(ball.n) || error("a reduced ball halves the cube's roots: n must be even")
+    cut = kind === :half ? (D,) : (1, 2)
+    full, lo, roots = Int[], Vector{Int}[], Vector{Int}[]
+    for P in 1:ball_patches(ball)
+        k, s, _ = ball_shell(ball, P)
+        any(j -> k == j && s == -1, cut) && continue
+        r = collect(ball_roots(ball, P))
+        l = zeros(Int, D)
+        for j in cut
+            k == j && continue
+            l[j] = r[j] ÷ 2
+            r[j] -= l[j]
+        end
+        push!(full, P)
+        push!(lo, l)
+        push!(roots, r)
+    end
+    return ReducedBall(ball, kind, full, lo, roots)
+end
+
+# The forest of a reduced layout: the full glue between kept patches where
+# both faces are kept, and at a cut a mirror (`:half`, label `D`) or the
+# quarter turn (`:quarter`): a cut at `x_1 = 0` glued to the cut at
+# `x_2 = 0` of the patch the turn carries it onto — the patch itself, or
+# the shell over `(2, 1)` onto the one over `(1, 1)` — by the seam's maps
+# (`seam_glue`), every patch's chart axes 1 and 2 running along `x_1` and
+# `x_2`.
+function reduced_forest(r::ReducedBall; N=4)
+    ball, D = r.ball, r.ball.D
+    index = Dict(P => p for (p, P) in enumerate(r.full))
+    touches(p, d, side) = side == 1 ? r.lo[p][d] == 0 :
+                          r.lo[p][d] + r.roots[p][d] == ball_roots(ball, r.full[p])[d]
+    glue = NamedTuple{(:from, :to, :map, :turn),
+                      Tuple{NTuple{3,Int},NTuple{3,Int},NTuple{D,Int},Int}}[]
+    for e in ball_glue(ball)
+        P, d, side = e.from
+        Q, f, side2 = e.to
+        (haskey(index, P) && haskey(index, Q)) || continue
+        p, q = index[P], index[Q]
+        touches(p, d, side) || continue
+        push!(glue, (from=(p, d, side), to=(q, f, side2), map=e.map, turn=0))
+    end
+    patches = map(eachindex(r.full)) do p
+        roots = Tuple(r.roots[p])
+        r.kind === :half || return (roots=roots,)
+        mirror = ntuple(d -> d == D && r.lo[p][d] > 0 ? (D, 0) : (0, 0), D)
+        return (roots=roots, mirror=mirror)
+    end
+    r.kind === :half && return Forest(patches; N=N, glue=glue)
+    σ = ntuple(e -> e == 1 ? -2 : e == 2 ? 1 : e, D)
+    τ = ntuple(e -> e == 1 ? 2 : e == 2 ? -1 : e, D)
+    for p in eachindex(r.full)
+        r.lo[p][1] > 0 || continue
+        k, s, _ = ball_shell(ball, r.full[p])
+        q = (k, s) == (2, 1) ? index[ball_shell_index(1, 1)] : p
+        push!(glue, (from=(p, 1, 1), to=(q, 2, 1), map=σ, turn=1))
+        push!(glue, (from=(q, 2, 1), to=(p, 1, 1), map=τ, turn=3))
+    end
+    return Forest(patches; N=N, glue=glue, rotating=(1, 2))
+end
+
+TreeAMR.chart_map(r::ReducedBall, ξ, p) =
+    TreeAMR.chart_map(r.ball, ξ .+ Tuple(r.lo[p]), r.full[p])
+TreeAMR.chart_jacobian(r::ReducedBall, ξ, p) =
+    TreeAMR.chart_jacobian(r.ball, ξ .+ Tuple(r.lo[p]), r.full[p])

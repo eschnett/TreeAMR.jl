@@ -2143,9 +2143,9 @@ of `interpolate` are built, and so are groups — `SetGroup`, its checks,
 its tables, its schedules, its fill and its `unify!`, a `RotationPair`
 as a group of two — and a chart set across a glue, copied or
 interpolated, tested on a brick cut into two patches and on the kinked
-layouts of the five-patch disk and the seven- and thirteen-patch balls;
-the symmetries on patches, and a group's regrid, state and ranks are
-**(proposed)**. A number that is
+layouts of the five-patch disk and the seven- and thirteen-patch balls,
+and on their halves by a mirror and quarters by the quarter turn; a
+group's regrid, state and ranks are **(proposed)**. A number that is
 an integral over a mesh element — the circulation of a one-form along
 an edge, a flux through a face, each per unit chart length or area —
 belongs to the element, and on a forest of patches it is a component in
@@ -2317,7 +2317,14 @@ element one number up to the sign the charts give, on the lines where
 three and four patches meet too, a fill and a second `unify!` changing
 none, the count over the primaries the charts' count of distinct
 elements (on the disk in closed form too), and a flux's divergence over
-the cells its outward flux through the outer sphere. The other tests are
+the cells its outward flux through the outer sphere; and on those
+layouts' halves, by a mirror through a mid-plane given as the patches'
+own faces, and quarters, by the quarter turn about the axis given as
+turned entries (`reduced_ball` and `reduced_forest` in
+`helpers/ball.jl`), over data exactly symmetric and perturbed patch by
+patch, every stored point of both groups, unified or filled, the full
+layout's, bit for bit, and on the mirror plane the odd chart components
+zero and the even ones kept from data with no symmetry. The other tests are
 `test/tensor_tests.jl`: the documented maps, the old hand-written folds
 of a multi-index against the action for every mirror, turn and order,
 the refusals, every downstream's shape of declaration on every symmetric

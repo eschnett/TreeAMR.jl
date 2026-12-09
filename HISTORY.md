@@ -7754,6 +7754,37 @@ M12 was decided with Erik, after M7 and before M9b.
     builds a ball (glue, interpolation, tensor and the device file on the
     CPU) pass (4558 tests), and the local run passes (quick tier 270 s,
     `group_tests` 23 s of it with the disk alone in the quick tier).
+  - *Step 6, symmetries on patches.* The disk and the seven-patch ball
+    reduced to a half by a mirror through the plane `x_D = 0`, given as
+    the cut patches' own mirror faces with label `D`, and to a quarter by
+    the quarter turn about the axis, the cuts at `x_1 = 0` and `x_2 = 0`
+    glued by turned entries as a seam on patches is (`reduced_ball`,
+    `reduced_forest` in `test/helpers/ball.jl`): each patch a sub-box of a
+    full one, whose chart it keeps, offset. The comparison with the full
+    layout needs data that is symmetric bit for bit, which a smooth field
+    evaluated at a point and at its image is not: each value is the
+    canonical element's arbitrary value carried to the element by the
+    symmetry's signed permutation — its axis's sign against a fixed
+    direction, a flux's Cartesian index by the permutation's row —
+    averaged over the elements of the group that fix it, so that a
+    component the mirror negates is zero on its plane; and a perturbation
+    by patch, carried alike, makes the copies of an element differ. Both
+    groups, unified without ghosts and filled with one layer, hold at
+    every stored point the full layout's value bit for bit (a `±0` pair
+    and a pair of unwritten ghosts counting as equal), including the
+    means of stage A, whose classes of exact copies across the turned
+    entries are ordered by patch and position as the full layout's
+    copies are. No change to the package was needed. With the mirror left
+    out of the chart part of a transfer's map, the halves with ghosts
+    fail; with the turned entries' chart map left out, both quarters; and
+    with stage P's parity taken by the Cartesian label alone, the halves
+    and the test that, from data with no symmetry, `unify!` zeroes `Fρ_D`
+    and `FS_{iD}`, `i ≠ D`, on the plane and keeps `FS_{DD}` and the edges
+    along it. The regrid of a group on these layouts is step 7's, with
+    `regrid!` for groups.
+    At the gate tier on the laptop the group and ball files pass (555
+    tests), and the local run passes (quick tier 287 s, `group_tests` 29 s
+    of it with the disk's half and quarter in the quick tier).
 
 ## Downstream checks
 
