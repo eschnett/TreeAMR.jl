@@ -8398,10 +8398,15 @@ That falls short of TESTING.md's rule that the quick tier keeps every
 claim and drops instantiations: reflecting walls, the seams, patches,
 glues, elements, the bounded prolongation and the exchange over
 simulated ranks have no test in the quick tier at all, and are first
-tested by the gate. Giving each of those files a quick slice, one
-dimension and one centering, is **(open)**; the quick run's plain job
-has under two of its ten minutes to spare on GitHub for it, and the
-laptop's run has none.
+tested by the gate. That is Erik's decision (2026-12-09), on a
+measurement: the cheapest instance of every claim in the 24 gate-only
+files takes about 735 s of bounds-checked process time, each file
+alone at one thread on a Trillium node (job 3065398; all of each file,
+2217 s), while the quick run had 25 s of the laptop's 300 to spare
+(275 s) and one to three and a half of a GitHub plain job's ten
+minutes. A
+narrower cut, one or two claims an area at about 150 s, was weighed
+too. The gate covers these areas before every merge.
 
 **Processes and the core budget.** Compilation within one process is
 serial, so a run splits the suite over processes; how many follows from
@@ -8536,7 +8541,9 @@ with `srun`, which SimLaunch refuses for a GPU job, so `ci/gate.sh
 submit --site fir` submits the CPU job and stops at the GPU spec; the
 GPU job needs a site profile whose recipe starts them with `mpiexec`
 ([HISTORY.md](HISTORY.md#development-environment-and-ci) has the
-profile and the run). On Trillium and Nibi the gate has not run
+profile and the run). It has since run on Trillium too, its CPU half
+there and its GPU half on Symmetry, which is what `ci/gate.sh submit
+--site trillium --gpu-site symmetry` does; on Nibi it has not run
 **(open)**.
 
 **CI and coverage.** CI.yml holds the two GitHub runs of
