@@ -8357,5 +8357,9 @@ unify schedule for a set that copies onto a patch corner's line, as the
 ghost fill already did ([Ghost filling](#ghost-filling)). 0.3.6
 (2026-12-06) lets a field set declare its variables as components of
 Cartesian tensors, from which its parities and turns follow (M24),
-opt-in and so a patch release. The repository keeps no changelog;
+opt-in and so a patch release. 0.3.7 (2026-12-09) changes nothing under
+`src/`: the processes of a suite report their outcome under their
+group's label, so that a gate run killed at its time limit is no longer
+read as passed (eschnett/TreeAMR.jl#68), and `TESTING.md`'s transition
+moved to this file. The repository keeps no changelog;
 the release commit says what changed.
