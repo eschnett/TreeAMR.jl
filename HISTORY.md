@@ -7947,6 +7947,50 @@ submitted the CPU spec as it is. The GPU half took two steps by hand:
   the login node installed them, and the second precompile job
   (8344538) finished in 9 min 13. Why they were missing was not found.
 
+The other nine repositories changed over between 2026-12-03 and
+2026-12-09, one pull request each, in the order `TESTING.md` planned:
+those furthest over the quick budget first, then the rest, which mostly
+needed the default tier, the core budget and a gate spec. Until a
+repository had its tiers its old rules held, the full suite on the
+laptop before a pull request among them. The plan's table of
+pull-request runs on GitHub as of 2026-12-02 (slowest job, against the
+budget of ten minutes), with what each changeover brought: the whole
+time of each quick job on its pull request's run, and its gate, the CPU
+half (bounds-checked, threads, MPI) on the site named and the device
+half (`Float64`, `Float32`, and TreeAMR's device MPI test) on one GPU,
+mostly one of Symmetry's H200s:
+
+| Repository | Before | Tiers before | Its pull request | Quick jobs | Gate CPU (s) | Gate device (s) |
+|---|---|---|---|---|---|---|
+| TreeWaveOLDG | 71–125 min | none | #30, 12-08 | 6m07, 5m48, 2m34 | Fir: 488, 295, 174 | 362, 184 |
+| TreeAMR | 39–70 min | none | #59, 12-02 | 8m17, 5m22 | Symmetry: 478, 450, 439 | 551, 569, 253 |
+| TreeGeneralizedHarmonic | 20–54 min | `quick`, `full`, `mpi` | #47, 12-07 | 7m54, 6m41, 4m46 | Trillium: 465, 388, 373 | — |
+| TreeGRRMHD | 18–45 min | `quick`, `threaded`, `full`, `mpi` | #33, 12-09 | 7m03, 6m55, 6m34 | Trillium: 337, 202, 220 | 343, 318 |
+| TreeHydro | 16–24 min | none | #18, 12-06 | 6m24, 5m47 | Trillium: 185, 170, 73 | 172, 182 |
+| TreeWave | 11–17 min | none | #18, 12-03 | 5m49, 4m05 | Trillium: 194, 68 | 153 |
+| TreeIOHDF5 | 11–14 min | none | #21, 12-04 | 8m39, 5m42 | Trillium: 113, 100, 76 | 106 |
+| TreeBSSN | 8–12 min | none | #3, 12-08 | 6m56, 3m49 | Trillium: 132, 125 | — |
+| TreeWaveGR | 7 min | none | #5, 12-04 | 4m17, 4m13 | Trillium: 71, 66 | 148, 158 |
+| TreeMultiPatch | 1–3 min | none | #7, 12-04 | 3m48 | Trillium: 65, 59 | 69 |
+
+TreeGeneralizedHarmonic's and TreeGRRMHD's `quick` tiers had been
+defined by what they left out, not by a budget, and their default had
+been `full`; both now default to `quick`, and their `ci/full-suite.sh`,
+which had posted a commit status from a cluster run and was the model
+for `ci/gate.sh`, went with the change. TreeGeneralizedHarmonic's files
+had been included in an order they depended on (runs written once in a
+helper that later files built on), and so had TreeWaveOLDG's, so both
+changeovers began by making each file run on its own, as TreeAMR's had
+on 2026-11-06 ("Parallel groups"). TreeWaveOLDG's `main` had been red
+since its binary case joined the MPI workload (eschnett/TreeWaveOLDG.jl#24),
+which then took longer than its 1800 s deadline on macOS; its changeover
+moved the binary to the full tier. The five repositories that changed
+over last had no branch protection on `main`; on 2026-12-09 they got
+the rule the first five had, the `gate` status required, not strict,
+administrators exempt. The repositories without a GitHub remote
+(TreeElectroDynamicsOLDG, TreeExcision, TreeWFCG) were not part of the
+changeover.
+
 **Cluster jobs** (2026-11-16, Erik's request). The hand-written
 `bench/symmetry_*.sh` jobs became SimLaunch specs in `jobs/`, following
 SimLaunch's `CONVERTING.md`. Each script had set up its own environment
