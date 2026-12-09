@@ -7779,7 +7779,12 @@ session may post on a pull request it opened and which `main` requires
 through branch protection; the queue wait outside the budget, since it
 is not his to control; no tier of its own for the laptop, as too
 complicated; and the shared test code in TreeAMR, included by the
-others through `pkgdir(TreeAMR)`.
+others through `pkgdir(TreeAMR)`. He also decided that a suite whose
+test files depend on each other is split, so that every file runs on
+its own. `TESTING.md` kept these decisions in a section of its own,
+"Status of this draft", and marked everything else as proposed; Erik
+accepted the whole of it on 2026-12-09, once every repository had
+changed over, and the section left it.
 
 What was built in TreeAMR. Three nested tiers (`quick`, `gate`, `full`)
 chosen by `TREEAMR_TEST_TIER`, `quick` unless set, so that a bare
