@@ -6,9 +6,9 @@ Tree* repository; each repository's `CLAUDE.md` links to this file and
 states only what is its own (see [What each repository
 records](#what-each-repository-records)).
 
-**In force in TreeAMR; a draft for the other repositories.** Until a
-repository has its tiers, its present rules hold
-([Transition](#transition)). [Status of this
+**In force in every Tree* repository** since 2026-12-09; how each
+changed over is in [HISTORY.md](HISTORY.md), "Development environment
+and CI", *Test tiers and budgets*. [Status of this
 draft](#status-of-this-draft) says what Erik has decided and what is
 proposed.
 
@@ -30,7 +30,6 @@ proposed.
 - [Budgets](#budgets)
 - [Keeping every tier green](#keeping-every-tier-green)
 - [What each repository records](#what-each-repository-records)
-- [Transition](#transition)
 
 ## Status of this draft
 
@@ -290,7 +289,7 @@ multi-node MPI where a repository has it.
   tier, so that a suite splits over processes and over jobs. A
   definition that a second test file uses lives in a helper file, never
   in a test file. A suite that is one list of includes in a required
-  order is split this way as part of its changeover: on a budget of
+  order is split this way before it gets its tiers: on a budget of
   three cores one process compiles a third of what three do.
 
 ## Shared test code
@@ -390,37 +389,3 @@ and the measured time of each run.
 
 The header comment of each `CI.yml` says which runs the workflow holds
 and points here.
-
-## Transition
-
-Until a repository has its tiers, its present rules hold, the full suite
-on the laptop before a pull request among them. TreeAMR has them
-(`CODE.md`, "Tests"); the four repositories furthest over the quick
-budget come next, then the rest, which mostly need the default tier,
-the core budget and a gate spec.
-
-Pull-request runs on GitHub as of 2026-12-02, slowest job, against the
-10-minute budget, before any repository had these tiers:
-
-| Repository | Now | Tiers today |
-|---|---|---|
-| TreeWaveOLDG | 71–125 min | none |
-| TreeAMR | 39–70 min | none |
-| TreeGeneralizedHarmonic | 20–54 min | `quick`, `full`, `mpi` |
-| TreeGRRMHD | 18–45 min | `quick`, `threaded`, `full`, `mpi` |
-| TreeHydro | 16–24 min | none |
-| TreeWave | 11–17 min | none |
-| TreeIOHDF5 | 11–14 min | none |
-| TreeBSSN | 8–12 min | none |
-| TreeWaveGR | 7 min | none |
-| TreeMultiPatch | 1–3 min | none |
-
-TreeGeneralizedHarmonic's and TreeGRRMHD's `quick` tiers were defined by
-what they leave out, not by a budget, and their default is `full`; both
-change. TreeGeneralizedHarmonic's files are included in an order they
-depend on (runs written once in a helper that later files build on), so
-its changeover starts by making each file run on its own, as TreeAMR's
-did on 2026-11-06 (`HISTORY.md`, "Parallel groups"). Their `ci/full-suite.sh` already posts a commit status from a
-cluster run and is the model for the gate's.
-
-When the transition is done this section goes to `HISTORY.md`.
