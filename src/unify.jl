@@ -288,6 +288,14 @@ function unified_check(v::AbstractVector, sets::Tuple{Vararg{FieldSet}}, schedul
     return unified_check(() -> unify!(v, sets, schedules), arrays, sets)
 end
 
+function unified_check(v::AbstractVector, sets::SetsAndGroups, schedules::Tuple)
+    check_unify_tuple(sets, schedules)
+    flat = member_sets(sets)
+    check_statelength(v, flat)
+    arrays = ntuple(i -> statearray(stateview(v, flat, i), flat[i]), length(flat))
+    return unified_check(() -> unify!(v, sets, schedules), arrays, flat)
+end
+
 unified_check(v::AbstractVector, pair::RotationPair, schedules::Tuple) =
     (check_pair_unify(pair, schedules); unified_check(v, pair.group, schedules))
 

@@ -172,12 +172,14 @@ tier_runs(:gate) ||
     words(prefix) = split(only(filter(startswith(prefix * " "), lines)))
     # Three levels wherever they were asked for, and four in the nested
     # octant, whose three prolongation levels run as one group; the closed
-    # blocks' cases (U…, M22) are uniform.
+    # blocks' cases (U…, M22) are uniform, and so is the disk the chart
+    # group's case (C2, M25) starts from.
     @test all(l -> split(l)[4] == "2", filter(l -> occursin(" leaves ", l) &&
                                                     !startswith(l, "W1p") &&
                                                     !startswith(l, "U") &&
                                                     !startswith(l, "E2") &&
                                                     !startswith(l, "N3") &&
+                                                    !startswith(l, "C2") &&
                                                     !startswith(l, "P") &&
                                                     !startswith(l, "G2") &&
                                                     !startswith(l, "L2"), lines))

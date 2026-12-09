@@ -560,6 +560,71 @@ let sphere = cubed_sphere()
                    steps=0)
 end
 
+# --- a chart group on the five-patch disk (M25) ----------------------------
+
+# The five-patch disk of `test/helpers/ball.jl`: a square of `n × n` roots
+# and four shells over its sides, `m` roots along their radial axis,
+# glued to the square and, by quarter turns of the chart axes, to each
+# other.
+function disk_glue()
+    shells = ((1, -1), (1, 1), (2, -1), (2, 1))
+    index(k, s) = 1 + 2(k - 1) + (s == 1 ? 2 : 1)
+    side(s) = s == 1 ? 2 : 1
+    glue = []
+    for (k, s) in shells
+        p = index(k, s)
+        σ = ntuple(e -> e == k ? s * k : e, 2)
+        push!(glue, (from=(1, k, side(s)), to=(p, k, 1), map=σ))
+        push!(glue, (from=(p, k, 1), to=(1, k, side(s)), map=σ))
+        for (l, t) in shells
+            l == k && continue
+            σ = ntuple(e -> e == k ? l : e == l ? (s == t ? -k : k) : e, 2)
+            push!(glue, (from=(p, l, side(t)), to=(index(l, t), k, side(s)), map=σ))
+        end
+    end
+    return glue
+end
+
+# The edge group of a chart one-form on the disk, interpolated across its
+# kinked glues: filled, its state perturbed and unified as a whole, then
+# regridded about the square's centre and filled again.
+function group_workload(tag; n=4, m=1, N=8)
+    forest = Forest([(roots=p == 1 ? (n, n) : ntuple(j -> j == p ÷ 2 ? m : n, 2),)
+                     for p in 1:5]; N=N, glue=disk_glue())
+    A = TensorField(:A, 1; basis=:chart)
+    members = [FieldSet(forest, 1; G=1, centering=edgecentered(2, a), components=[A[a]],
+                        glue=:interpolate) for a in 1:2]
+    for (a, fs) in enumerate(members)
+        fill_by_coordinates!(WithPatch((x, p, v) -> sin(a * x[1] + p) * cos(x[2] - a)), fs)
+    end
+    group = SetGroup(members...)
+    ops = Operators(prolongation=2, restriction=2)
+    schedules = GhostSchedule(group, ops)
+    fill_ghosts!(group, schedules)
+    println(tag, " filled ", join((digest(vec(fs.work)) for fs in members), " "))
+    u = statevector((group,))
+    gather!(u, (group,))
+    u .+= 1e-3 .* sin.(1:length(u))
+    unifier = UnifySchedule(group)
+    unify!(u, (group,), (unifier,))
+    println(tag, " unified ", isunified(u, (group,), (unifier,)), " ", digest(u))
+    scatter!((group,), u)
+    flags = map(forest.leaves) do k
+        x, y = block_extent(forest, k)
+        patch(forest, k) == 1 && x[1] <= n / 2 <= x[2] && y[1] <= n / 2 <= y[2] ? Refine :
+        Keep
+    end
+    changed = regrid!(forest, group => schedules; flags=flags)
+    schedules = GhostSchedule(group, ops)
+    fill_ghosts!(group, schedules)
+    println(tag, " regridded ", changed, " ", nleaves(forest), " ",
+            digest(string(forest.leaves)))
+    println(tag, " refilled ", join((digest(vec(fs.work)) for fs in members), " "))
+    return nothing
+end
+
+group_workload("C2")
+
 # --- the conservative cycle (M8b) ----------------------------------------
 #
 # Burgers' equation, which brings in everything the wave cycle above does

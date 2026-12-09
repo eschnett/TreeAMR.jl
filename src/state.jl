@@ -176,6 +176,22 @@ function statelength(sets::Tuple{Vararg{FieldSet}})
     return sum(statelength, sets)
 end
 
+# A group or a pair inside the tuple (M25) stands for its members, in
+# order: every tuple form below takes the members' tuple, and a set index
+# counts members.
+statelength(sets::SetsAndGroups) = statelength(member_sets(sets))
+staterange(sets::SetsAndGroups, i::Integer) = staterange(member_sets(sets), i)
+statevector(sets::SetsAndGroups) = statevector(member_sets(sets))
+stateview(u::AbstractVector, sets::SetsAndGroups, i::Integer) =
+    stateview(u, member_sets(sets), i)
+statearray(u::AbstractVector, sets::SetsAndGroups, i::Integer; kwargs...) =
+    statearray(u, member_sets(sets), i; kwargs...)
+scatter!(sets::SetsAndGroups, u::AbstractVector) =
+    (scatter!(member_sets(sets), u); sets)
+gather!(u::AbstractVector, sets::SetsAndGroups) = gather!(u, member_sets(sets))
+volume_weighted_norm(sets::SetsAndGroups, u::AbstractVector; p::Real=2) =
+    volume_weighted_norm(member_sets(sets), u; p=p)
+
 """
     staterange(sets::Tuple{Vararg{FieldSet}}, i::Integer) -> UnitRange{Int}
 
@@ -205,7 +221,11 @@ and `sets[i]` behave as on a separate vector.
 
 The sets may mix centerings, `nvars` and ghost widths, but must share
 the forest, the backend and the element type, and each must hold this
-rank's blocks of the forest's current leaves.
+rank's blocks of the forest's current leaves. A [`SetGroup`](@ref) or a
+[`RotationPair`](@ref) in the tuple (M25) stands for its members, in
+order, here and in every tuple form of the state functions, a set index
+counting members: `statevector((U, group))` is
+`statevector((U, group.sets...))`.
 
 ```julia
 u = statevector((hydro, Bx, By, Bz))

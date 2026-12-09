@@ -862,25 +862,35 @@ end
 
 # Every stored point of every block of the reduced layout's members against
 # the full layout's block at the same patch and position, at the same
-# stored index: `(differing, compared)`, a `±0` pair and a `NaN` pair
-# alike.
-function reduced_difference(rmembers, fmembers, r)
+# stored index: `(differing, compared, worst)`, a `±0` pair and a `NaN`
+# pair alike; with `ghosts_to`, a ghost that differs by no more than that
+# is not counted, `worst` the largest such difference.
+function reduced_difference(rmembers, fmembers, r; ghosts_to=0.0)
     full = first(fmembers).forest
     index = Dict((patch(full, k), level(k), leafbox(full, k)[1]) => b
                  for (b, k) in enumerate(full.leaves))
     differing = compared = 0
+    worst = 0.0
     for (m, fs) in enumerate(rmembers), b in 1:nblocks(fs)
         k = blockkey(fs, b)
         p = patch(fs.forest, k)
         lo = leafbox(fs.forest, k)[1] .+ Tuple(r.lo[p])
         bf = index[(r.full[p], level(k), lo)]
-        x = selectdim(fs.work, ndims(fs.work), b)
-        y = selectdim(fmembers[m].work, ndims(fs.work), bf)
-        differing += count(i -> !(x[i] == y[i] || (isnan(x[i]) && isnan(y[i]))),
-                           eachindex(x))
-        compared += length(x)
+        D = length(fs.G)
+        c = staggers(fs)
+        for I in CartesianIndices(size(fs.work)[1:D]), v in 1:fs.nvars
+            x, y = fs.work[I, v, b], fmembers[m].work[I, v, bf]
+            compared += 1
+            (x == y || (isnan(x) && isnan(y))) && continue
+            own = all(d -> fs.G[d] < I[d] <= fs.G[d] + fs.forest.N + c[d], 1:D)
+            if !own && abs(x - y) <= ghosts_to
+                worst = max(worst, abs(x - y))
+                continue
+            end
+            differing += 1
+        end
     end
-    return differing, compared
+    return differing, compared, worst
 end
 
 @tier_each (name == "five-patch disk" ? :quick : :gate) @testset "A group on a $kind $name is the full layout's, restricted: G=$G" for (name, ball) in (("five-patch disk", five_disk(2, 1)),
@@ -912,7 +922,7 @@ end
             G == 0 ? unify!(group, UnifySchedule(group)) :
                      fill_ghosts!(group, GhostSchedule(group, PATCH_OPS))
         end
-        differing, compared = reduced_difference(rmembers, fmembers, r)
+        differing, compared, _ = reduced_difference(rmembers, fmembers, r)
         @test compared > 0
         @test differing == 0
     end
@@ -968,4 +978,121 @@ end
         @test even > 0
         what == "faces of a flux" && @test odd > 0
     end
+end
+
+# --- Regridding and the state (M25 step 7) ---------------------------------------
+
+# The flags that refine the blocks of the cube, or the reduced cube, that
+# touch its centre, the turn's axis and the mirror plane through it: the
+# same blocks of the full layout and their parts in a reduced one, away
+# from the kinked glues when the cube has four roots a side.
+function centre_flags(forest, ball, r=nothing)
+    map(forest.leaves[blockrange(forest)]) do k
+        p = patch(forest, k)
+        P, lo = r === nothing ? (p, ntuple(_ -> 0, ball.D)) : (r.full[p], Tuple(r.lo[p]))
+        P == 1 || return Keep
+        a, b = leafbox(forest, k)
+        return all(d -> a[d] + lo[d] <= ball.n // 2 <= b[d] + lo[d], 1:(ball.D)) ? Refine :
+               Keep
+    end
+end
+
+@tier_each (name == "five-patch disk" ? :quick : :gate) @testset "A group regridded on a $kind $name is the full layout's, restricted" for (name, ball) in (("five-patch disk", five_disk(4, 1)),
+                                                                                                                                                          ("seven-patch ball", seven_ball(4, 1))),
+                                                                                                                                                         kind in (:half, :quarter)
+    # `regrid!` of a group (M25): the members filled as a group before
+    # they move, each moved with its own schedule, and the kept blocks'
+    # copies over the created ones through the group's tables. The blocks
+    # about the cube's centre refined in a reduced layout and in the full
+    # one alike, both groups, filled and regridded with the data the full
+    # layout holds, must hold the full layout's values at every stored
+    # point after the regrid and a fill, the own points bit for bit: the
+    # prolongation beside the mirror plane or the turn's axis reads ghosts
+    # the symmetry fills, which must be the full layout's own points.
+    D = ball.D
+    r = reduced_ball(ball, kind)
+    for g in 1:2
+        # Forests of their own for each group, which the regrid changes.
+        reduced, full = reduced_forest(r), ball_forest(ball; N=4)
+        what, rmembers = chart_groups(reduced, D; glue=:interpolate)[g]
+        _, fmembers = chart_groups(full, D; glue=:interpolate)[g]
+        for (members, forest, rr) in ((rmembers, reduced, r), (fmembers, full, nothing))
+            fill_symmetric!(members, ball, kind, rr; perturb=true)
+            group = SetGroup(members...)
+            regrid!(forest, group => GhostSchedule(group, PATCH_OPS);
+                    flags=centre_flags(forest, ball, rr))
+            fill_ghosts!(group, GhostSchedule(group, PATCH_OPS))
+        end
+        @test any(k -> level(k) == 1, reduced.leaves)
+        # Every own point bit for bit; a ghost beyond the mirror plane or
+        # the turn's seam, beside a created block, to rounding: there the
+        # reduced layout holds the symmetry's image of the created block's
+        # own points, the full layout the points of the block across,
+        # created by the same prolongation in the mirrored or turned frame,
+        # whose sums run in another order (as for a set alone, M21).
+        differing, compared, worst = reduced_difference(rmembers, fmembers, r;
+                                                        ghosts_to=1e-14)
+        @test compared > 0
+        @test differing == 0
+        @test worst < 1e-14
+    end
+end
+
+@testset "A group inside a tuple of sets is its members, for the state and unify!" begin
+    # The state functions and `unify!` over a tuple holding a group (M25):
+    # the group stands for its members, in order, a set index counting
+    # members; `unify!` of the tuple unifies the group as a whole, which
+    # its members alone, across the disk's kinked glues, cannot be; and
+    # `isunified` and the norm read the same segments.
+    ball = five_disk(2, 1)
+    forest = ball_forest(ball; N=4)
+    U = FieldSet(forest, 1; G=1, centering=vertexcentered(2), glue=:interpolate)
+    (_, members), = chart_groups(forest, 2; G=0, glue=:interpolate)
+    group = SetGroup(members...)
+    sets = (U, group)
+    flat = (U, members...)
+    @test statelength(sets) == statelength(flat)
+    @test staterange(sets, 3) == staterange(flat, 3)
+    v = statevector(sets)
+    @test length(v) == statelength(flat)
+    for (i, fs) in enumerate(flat)
+        w = stateview(v, sets, i)
+        w .= arbitrary_value.(Float64, i, 1:length(w))
+    end
+    scatter!(sets, v)
+    u = gather!(similar(v), sets)
+    @test isequal(u, v)
+    schedules = (UnifySchedule(U), UnifySchedule(group))
+    @test !isunified(v, sets, schedules)
+    w = copy(v)
+    unify!(v, sets, schedules)
+    unify!(stateview(w, sets, 1), U, schedules[1])
+    rest = view(w, (statelength(U) + 1):length(w))
+    unify!(rest, group, schedules[2])
+    @test isequal(v, w)
+    @test isunified(v, sets, schedules)
+    @test unified_deviation(v, sets, schedules) == 0
+    @test volume_weighted_norm(sets, v) == volume_weighted_norm(flat, v)
+    @test_throws "one schedule per field set" unify!(v, sets, (schedules[1],))
+end
+
+@testset "A group adapts to its initial data as a pair does" begin
+    # `adapt_to_initial_data!` of a group (M25): every member filled from
+    # its initial data, the group filled before the criterion and
+    # regridded together, until the mesh stops changing; it returns one
+    # schedule per member, and the members are filled on the final mesh.
+    ball = five_disk(4, 1)
+    forest = ball_forest(ball; N=4)
+    (_, members), = chart_groups(forest, 2; glue=:interpolate)
+    group = SetGroup(members...)
+    initial(x, v) = sin(x[1]) * cos(2x[2])
+    flag(b, k) = patch(forest, k) == 1 && level(k) == 0 &&
+                 all(d -> leafbox(forest, k)[1][d] <= 2 <= leafbox(forest, k)[2][d], 1:2) ?
+                 Refine : Keep
+    schedules, passes, converged = adapt_to_initial_data!(group, PATCH_OPS;
+                                                          initial=initial, flag=flag)
+    @test converged && passes == 2
+    @test schedules isa NTuple{2,GhostSchedule}
+    @test count(k -> level(k) == 1, forest.leaves) == 4 * 4
+    @test all(fs -> nblocks(fs) == length(forest.leaves), members)
 end

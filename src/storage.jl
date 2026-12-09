@@ -1157,6 +1157,21 @@ function Base.getproperty(p::RotationPair, s::Symbol)
 end
 Base.propertynames(::RotationPair) = (:a, :b, :atables, :btables, :group)
 
+# The field sets of a set, a group or a pair (M25): the set itself, or the
+# members in order, a `RotationPair` being the group of its two; and the
+# group of a group or a pair.
+members_of(fs::FieldSet) = (fs,)
+members_of(g::SetGroup) = g.sets
+members_of(p::RotationPair) = p.group.sets
+group_of(g::SetGroup) = g
+group_of(p::RotationPair) = p.group
+
+# A tuple of field sets in which a group or a pair stands for its members,
+# in order (M25), and the tuple of the field sets it stands for.
+const SetsAndGroups = Tuple{Vararg{Union{FieldSet,SetGroup,RotationPair}}}
+member_sets(sets::Tuple{Vararg{FieldSet}}) = sets
+member_sets(sets::SetsAndGroups) = (Iterators.flatten(map(members_of, sets))...,)
+
 # The pair's group from tables its constructor built.
 pair_group(a, b, at, bt) =
     register_members!(SetGroup{typeof((a, b)),typeof((at, bt))}((a, b), (at, bt)))

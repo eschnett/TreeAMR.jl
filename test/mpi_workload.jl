@@ -41,7 +41,8 @@
 # faces with the patch handed to the callbacks; from M20 on ghosts
 # interpolated across a glue, on the kinked torus; from AMR-13 on the
 # public collectives, as an application calls them; from M21 on a brick's
-# seams written as turned glue entries, against the seams. The checkpoints moved to
+# seams written as turned glue entries, against the seams; from M25 on a
+# chart group on the five-patch disk. The checkpoints moved to
 # TreeIOHDF5, whose own workload runs them.
 
 using TreeAMR
@@ -1335,6 +1336,90 @@ function glue_case(tag)
     return nothing
 end
 
+# --- a chart group on the five-patch disk (M25) -------------------------------
+
+# The five-patch disk of `test/helpers/ball.jl`, written out again since
+# this file uses no helper: a square of `n × n` roots and the four shells
+# over its sides `(k, s)`, `m` roots along their radial axis `k`, glued to
+# the square and, by quarter turns of the chart axes, to each other.
+function disk_glue()
+    shells = ((1, -1), (1, 1), (2, -1), (2, 1))
+    index(k, s) = 1 + 2(k - 1) + (s == 1 ? 2 : 1)
+    side(s) = s == 1 ? 2 : 1
+    glue = []
+    for (k, s) in shells
+        p = index(k, s)
+        σ = ntuple(e -> e == k ? s * k : e, 2)
+        push!(glue, (from=(1, k, side(s)), to=(p, k, 1), map=σ))
+        push!(glue, (from=(p, k, 1), to=(1, k, side(s)), map=σ))
+        for (l, t) in shells
+            l == k && continue
+            σ = ntuple(e -> e == k ? l : e == l ? (s == t ? -k : k) : e, 2)
+            push!(glue, (from=(p, l, side(t)), to=(index(l, t), k, side(s)), map=σ))
+        end
+    end
+    return glue
+end
+
+disk_of(N; n=4, m=1) =
+    Forest([(roots=p == 1 ? (n, n) : ntuple(j -> j == p ÷ 2 ? m : n, 2),)
+            for p in 1:5]; N=N, glue=disk_glue(), comm=COMM)
+
+# The edge group of a one-form by its chart components on the disk,
+# interpolated across the kinked glues: data a function of the global
+# leaf, the stored index and the member alone, filled as a group, its
+# state unified as a whole, then a regrid that refines the square's
+# centre and keeps every block on a glued face, carrying the members
+# between ranks, and the fill again. The digests include the ghosts, the
+# ones beyond a kinked glue left as they were written.
+function group_case(tag)
+    forest = disk_of(4)
+    emit(tag, "leaves", nleaves(forest), maxlevel(forest), digest(string(forest.leaves)))
+    A = TensorField(:A, 1; basis=:chart)
+    members = [FieldSet(forest, 1; G=1, centering=edgecentered(2, a), components=[A[a]],
+                        glue=:interpolate) for a in 1:2]
+    offset = first(blockrange(forest)) - 1
+    for (a, fs) in enumerate(members), b in 1:nblocks(fs)
+        block = blockview(fs, b, 1)
+        for idx in CartesianIndices(block)
+            block[idx] = ((hash((offset + b, Tuple(idx), a)) >> 11) * 0x1p-53) - 0.5
+        end
+    end
+    group = SetGroup(members...)
+    scheds = GhostSchedule(group, OPS2)
+    fill_ghosts!(group, scheds)
+    for (a, fs) in enumerate(members)
+        emit(tag, "member $a", "transfers", transfers(forest, scheds[a]))
+        emit(tag, "member $a", "filled", digest(gathered(forest, fs.work)))
+    end
+    u = statevector((group,))
+    gather!(u, (group,))
+    usched = UnifySchedule(group)
+    emit(tag, "unified", isunified(u, (group,), (usched,)))
+    w = copy(u)
+    w .+= 1e-3
+    unify!(w, (group,), (usched,))
+    # Each member's segment gathered by itself: a rank's part of the state
+    # holds its blocks of every member, in member order.
+    emit(tag, "perturbed-unified", isunified(w, (group,), (usched,)),
+         [digest(gathered(forest, stateview(w, (group,), a))) for a in 1:2]...)
+    for (a, fs) in enumerate(members)
+        reductions("$tag.member$a", fs, stateview(u, (group,), a))
+    end
+    flags = map(forest.leaves[blockrange(forest)]) do k
+        x, y = block_extent(forest, k)
+        patch(forest, k) == 1 && x[1] <= 2 <= x[2] && y[1] <= 2 <= y[2] ? Refine : Keep
+    end
+    emit(tag, "regridded", regrid!(forest, group => scheds; flags=flags),
+         nleaves(forest), digest(string(forest.leaves)))
+    scheds = GhostSchedule(group, OPS2)
+    fill_ghosts!(group, scheds)
+    for (a, fs) in enumerate(members)
+        emit(tag, "member $a", "refilled", digest(gathered(forest, fs.work)))
+    end
+    return nothing
+end
+
 # A brick's seam written as glue entries of the one patch it is (M21): the
 # quarter turn and the half turn, a vertex-like set, filled, regridded at
 # the seam and filled again, every value equal to the brick seam's on the
@@ -1755,6 +1840,8 @@ function main()
     glue_case("G2")
     # Turns as glue entries (M21), against the brick's seams.
     turn_case("T2")
+    # A chart group on the five-patch disk (M25).
+    group_case("C2")
     public_verbs("V")
     refusals()
     verbs()

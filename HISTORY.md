@@ -7785,6 +7785,46 @@ M12 was decided with Erik, after M7 and before M9b.
     At the gate tier on the laptop the group and ball files pass (555
     tests), and the local run passes (quick tier 287 s, `group_tests` 29 s
     of it with the disk's half and quarter in the quick tier).
+  - *Step 7, regridding, the state, ranks and devices.* `regrid!` takes
+    `group => schedules` as it takes a pair, the pair's code paths
+    becoming the group's (`members_of`, `regrid_steps`, the kept pass's
+    tables); `adapt_to_initial_data!` takes a group, the pair's form
+    calling the same cycle; a group or a pair inside a tuple of sets
+    stands for its members in every tuple form of the state functions
+    and of `unify!`, `isunified` and `unified_deviation`.
+  - *A regrid beside a symmetry is the full layout's to rounding.* The
+    blocks about the cube's centre refined in the halves and quarters of
+    the disk and the ball and in the full layouts alike, both groups hold
+    the full layout's own points after the regrid and a fill bit for bit,
+    but the ghosts one layer beyond a cut, beside a created block, differ
+    in the last bit: there the reduced layout holds the symmetry's image
+    of the created block's own points, the full layout the points of the
+    block across, created by the same prolongation in the mirrored or
+    turned frame, whose sums run in another order. The test compares those
+    to `1e-14`, as M21's refinement at a turn's axis does for a set
+    alone.
+  - *Over ranks, threads and a device.* `test/mpi_workload.jl`'s case
+    `C2` fills the five-patch disk's edge group, unifies its state as a
+    whole, regrids it about the square's centre and fills again, every
+    digest the same serially and at two and three ranks; its first
+    version digested the two members' state in one, which a rank holds
+    member by member, so that the gathered order depended on the rank
+    count, and now digests each member's segment. `test/thread_workload.jl`
+    runs the same at one and four threads. `test/gpu_tests.jl` fills and
+    unifies the edge group across a swapped glue, copied, and on the
+    disk, interpolated, on the device against the CPU.
+    `mpi_tests` asserts three levels in every case but those it names,
+    and `C2` starts from a uniform disk, so it is named there.
+  - *Results.* At the gate tier on the laptop the group, regrid, state,
+    seam, half-turn, glue, patch, symmetry, tensor, device, thread and
+    MPI files pass (19529 tests, `mpi_tests` again after its exemption
+    of `C2`); the local run passes (quick tier 265 s, `group_tests` 31 s
+    of it); the docs build passes; Metal's `gpu_tests` pass on the device
+    only (1053 tests, 343 s). The serial `mpi_workload` without `C2`
+    compiles in 85.5, 93.7 and 89.3 s with 1768 roots against 81.6, 88.1
+    and 95.2 s with 1748 for `main`, and prints what `main` prints; with
+    `C2` it has 1878 roots, the group's fill, unify and regrid compiled
+    once.
 
 ## Downstream checks
 

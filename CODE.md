@@ -2140,12 +2140,13 @@ decisions under "Domain and boundaries" in
 [HISTORY.md](HISTORY.md#domain-and-boundaries)). The chart basis, a
 chart set's tables and declaration fields, `actionhash` and the refusal
 of `interpolate` are built, and so are groups — `SetGroup`, its checks,
-its tables, its schedules, its fill and its `unify!`, a `RotationPair`
-as a group of two — and a chart set across a glue, copied or
-interpolated, tested on a brick cut into two patches and on the kinked
-layouts of the five-patch disk and the seven- and thirteen-patch balls,
-and on their halves by a mirror and quarters by the quarter turn; a
-group's regrid, state and ranks are **(proposed)**. A number that is
+its tables, its schedules, its fill and its `unify!`, its `regrid!`,
+its `adapt_to_initial_data!` and its place in the state functions, a
+`RotationPair` as a group of two — and a chart set across a glue,
+copied or interpolated, tested on a brick cut into two patches, on the
+kinked layouts of the five-patch disk and the seven- and thirteen-patch
+balls, on their halves by a mirror and quarters by the quarter turn,
+over ranks and on a device. A number that is
 an integral over a mesh element — the circulation of a one-form along
 an edge, a flux through a face, each per unit chart length or area —
 belongs to the element, and on a forest of patches it is a component in
@@ -2271,8 +2272,19 @@ component, interpolated across a kinked glue, cannot stand in for it.
   points away. The application must not read them either: it writes
   them, or the set has none (`G = 0`). Under `glue = :copy` and across a
   turned entry the ghosts are copies through the rule. `regrid!`'s
-  guard holds for a group **(proposed)**: no refinement boundary at a
-  kinked entry.
+  guard holds for a group as for a set alone: no refinement boundary
+  at a kinked entry, the leaves its members' glue stencils read kept.
+- *Regridding and the state.* `regrid!` takes `group => schedules`, one
+  per member, as it takes a pair (`regrid_steps`): the group filled
+  before its first member moves, each member moved with its own
+  schedule, and the kept blocks' copies over the created ones through
+  the group's tables and the members' new arrays; `group => nothing`
+  resizes the members only. `adapt_to_initial_data!` takes a group, its
+  cycle the pair's (`adapt_members!`). A group or a pair inside a tuple
+  of sets stands for its members, in order, in every tuple form of the
+  state functions (`member_sets`), a set index counting members, and
+  `unify!`, `isunified` and `unified_deviation` of such a tuple take the
+  group's tuple of schedules and unify it as a whole.
 - *A chart set's declaration fields.* No keyword declaration can say
   what a patch-dependent mirror does, so a set with a chart index is
   declared by `components` only, and its `parity`, `rotation` and
@@ -2324,7 +2336,14 @@ turned entries (`reduced_ball` and `reduced_forest` in
 `helpers/ball.jl`), over data exactly symmetric and perturbed patch by
 patch, every stored point of both groups, unified or filled, the full
 layout's, bit for bit, and on the mirror plane the odd chart components
-zero and the even ones kept from data with no symmetry. The other tests are
+zero and the even ones kept from data with no symmetry; regridded about
+the centre, the own points bit for bit and the ghosts beyond a cut to
+rounding, the prolongation summing in the mirrored or turned order there;
+a group inside a tuple for the state functions and `unify!`; and
+`adapt_to_initial_data!` of a group. `test/mpi_workload.jl`'s `C2` and
+`test/thread_workload.jl`'s `C2` fill, unify and regrid the disk's edge
+group over ranks and threads, and `test/gpu_tests.jl` a group across a
+swapped glue and on the disk on a device. The other tests are
 `test/tensor_tests.jl`: the documented maps, the old hand-written folds
 of a multi-index against the action for every mirror, turn and order,
 the refusals, every downstream's shape of declaration on every symmetric
@@ -5234,7 +5253,7 @@ label, and turned by a turned entry's chart permutation, so its parity
 differs from patch to patch and no keyword can declare it (*Chart
 components and groups* under
 [Variables and their symmetries](#variables-and-their-symmetries),
-**(proposed)**, M25).
+M25).
 
 Everything else of a reflecting face is per face already and carries
 over to a patch face: the mirrored transfers through `δ′`, the wall

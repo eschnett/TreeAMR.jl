@@ -1895,8 +1895,10 @@ prescribed wall (`CellBoundary(g; wall = :prescribed)`) write `du` there
 first, the hook's time derivative, since `unify!` runs no hook.
 [`isunified`](@ref) checks the rule without a second state vector. The
 tuple forms run each set with its own schedule, a state's segments as
-[`stateview`](@ref) lays them out; a [`RotationPair`](@ref) has a form of
-its own.
+[`stateview`](@ref) lays them out; a [`RotationPair`](@ref) and a
+[`SetGroup`](@ref) have a form of their own, and inside the tuple (M25)
+each takes its tuple of schedules and is unified as a whole, its members'
+segments in order.
 
 `unify!` is idempotent: unifying a unified vector changes no bit.
 
@@ -2101,6 +2103,36 @@ function unify!(v::AbstractVector, sets::Tuple{Vararg{FieldSet}}, schedules::Tup
     check_statelength(v, sets)
     for i in eachindex(sets)
         unify!(stateview(v, sets, i), sets[i], schedules[i])
+    end
+    return v
+end
+
+# A group or a pair in the tuple (M25), with its tuple of schedules, one
+# per member, unified as a whole; the state's segments are the members'.
+function unify!(sets::SetsAndGroups, schedules::Tuple)
+    check_unify_tuple(sets, schedules)
+    foreach(unify!, sets, schedules)
+    return sets
+end
+
+function unify!(v::AbstractVector, sets::SetsAndGroups, schedules::Tuple)
+    check_unify_tuple(sets, schedules)
+    flat = member_sets(sets)
+    check_statelength(v, flat)
+    i = 0
+    for (x, s) in zip(sets, schedules)
+        if x isa FieldSet
+            i += 1
+            unify!(stateview(v, flat, i), x, s)
+        else
+            g = group_of(x)
+            x isa RotationPair && check_pair_unify(x, s)
+            check_group_unify(g, s)
+            arrays = ntuple(m -> statearray(stateview(v, flat, i + m), g.sets[m]),
+                            length(g))
+            unify_group!(arrays, g, s; state=true)
+            i += length(g)
+        end
     end
     return v
 end
