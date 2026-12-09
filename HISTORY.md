@@ -7991,6 +7991,24 @@ administrators exempt. The repositories without a GitHub remote
 (TreeElectroDynamicsOLDG, TreeExcision, TreeWFCG) were not part of the
 changeover.
 
+A run killed at its time limit was reported as passed
+(eschnett/TreeAMR.jl#68, 2026-12-09). In TreeGRRMHD's trial gate of
+2026-12-08 (Trillium job 3055741) a test file hung in type inference;
+Slurm killed the bounds-checked and the threaded run at 20 minutes, and
+`ci/gate.sh` reported them as "passed in 409 s" and "passed in 351 s". A
+suite's parent copies each group's output into the log as the group
+ends, every group ended with its own `report_outcome` line, and the
+`[after]` step takes the last line that starts with the package: with
+the parent's line missing, that was a group's. The state was still
+right, `failure`, since `simlaunch wait` saw the jobs unfinished, but
+the description named no run that failed. The groups now print their
+label in place of the package (`TREE_TEST_GROUP`, which
+`start_test_process` sets), so a killed run has no such line and is
+reported as unfinished; `runner_tests.jl` asserts that a suite's log
+has one such line, its last. No spec changed: the other repositories
+have the fix with the next TreeAMR release, TreeIOHDF5 once its
+`[compat]` lists that version.
+
 **Cluster jobs** (2026-11-16, Erik's request). The hand-written
 `bench/symmetry_*.sh` jobs became SimLaunch specs in `jobs/`, following
 SimLaunch's `CONVERTING.md`. Each script had set up its own environment
