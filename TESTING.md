@@ -8,13 +8,11 @@ records](#what-each-repository-records)).
 
 **In force in every Tree* repository** since 2026-12-09; how each
 changed over is in [HISTORY.md](HISTORY.md), "Development environment
-and CI", *Test tiers and budgets*. [Status of this
-draft](#status-of-this-draft) says what Erik has decided and what is
-proposed.
+and CI", *Test tiers and budgets*, which also has what Erik decided
+and when; he accepted these rules as a whole on 2026-12-09.
 
 **Contents**
 
-- [Status of this draft](#status-of-this-draft)
 - [Principles](#principles)
 - [Tiers and runs](#tiers-and-runs)
   - [The three tiers](#the-three-tiers)
@@ -30,45 +28,6 @@ proposed.
 - [Budgets](#budgets)
 - [Keeping every tier green](#keeping-every-tier-green)
 - [What each repository records](#what-each-repository-records)
-
-## Status of this draft
-
-Erik decided (2026-12-02):
-
-- GitHub CI on a pull request finishes in 5 minutes, or in 10 where
-  installing and compiling make 5 infeasible.
-- A longer run on GitHub, about an hour, on a schedule.
-- A standing rule that certain tests run on a cluster (Symmetry, Fir,
-  Nibi or Trillium) before a pull request is merged: 5 to 10 minutes,
-  CPU and GPU, threads and MPI, one architecture. The wait in the queue
-  does not count.
-- A standing rule that certain tests run on the laptop (macOS, arm64,
-  Metal): 5 minutes, at most 3 cores, and a limit on total memory whose
-  number is not fixed.
-- An extensive suite on a cluster, which may take longer, before a major
-  new feature is accepted.
-- A session may post a commit status from a cluster run on a pull
-  request it opened.
-- The rules live in TreeAMR and the other Tree* repositories use them.
-
-And, on the draft's open questions, the same day:
-
-- The laptop's limit is 8 GB resident in total, which is three test
-  processes.
-- The scheduled run is daily when `main` changed and weekly regardless.
-- The full run is due before a milestone's pull request is merged and
-  before a release that breaks the API, and once a week, submitted by a
-  scheduled session.
-- A red scheduled run blocks releases, not merges: a macOS job that is
-  not assigned a runner turns the run red, and that must not stop work.
-- `main` requires the `gate` status through branch protection.
-- The laptop gets no tier of its own; a fourth tier is too complicated.
-- The shared test code lives in TreeAMR.
-- A suite whose test files depend on each other is split, so that every
-  file runs on its own.
-
-Everything else below is proposed. When the draft is accepted this
-section goes to `HISTORY.md`.
 
 ## Principles
 
