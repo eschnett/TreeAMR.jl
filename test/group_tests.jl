@@ -609,3 +609,155 @@ end
         @test all(k -> sum(r -> r[3][k], results) == sum(r -> r[4][k], results), 1:2)
     end
 end
+
+# --- Kinked layouts: the five-patch disk and the seven-patch ball -------------------
+
+# The copies of every element of a group's members over a disk or a ball,
+# found from the charts alone: an own point of member `a` on patch `p` is
+# an edge along, or a face across, chart axis `a` there, at the physical
+# point `chart_map` gives, its axis the physical direction `J[:, a]` of
+# `chart_jacobian`. Copies of one element lie at one point, up to rounding,
+# with directions that agree up to the sign. Keyed by the rounded point
+# and listed as `(patch, member, block, index, σ)`, `σ` the sign that
+# carries the copy's direction onto the first copy's.
+function element_copies(sets, ball)
+    D = ball.D
+    copies = Dict{NTuple{D,Int},Vector{Tuple{Int,Int,Int,NTuple{D,Int},Int}}}()
+    reference = Dict{NTuple{D,Int},NTuple{D,Float64}}()
+    for (m, fs) in enumerate(sets)
+        c = staggers(fs)
+        owned = CartesianIndices(ntuple(d -> (fs.G[d] + 1):(fs.G[d] + fs.forest.N + c[d]), D))
+        for b in 1:nblocks(fs), idx in owned
+            p = patch(fs.forest, blockkey(fs, b))
+            ξ = Float64.(exact_point(fs, b, Tuple(idx)))
+            x = TreeAMR.chart_map(ball, ξ, p)
+            J = TreeAMR.chart_jacobian(ball, ξ, p)
+            t = ntuple(i -> J[i][m], D)
+            key = map(y -> round(Int, 1e6 * y), x)
+            ref = get!(reference, key, t)
+            dot = sum(t .* ref)
+            push!(get!(copies, key, Tuple{Int,Int,Int,NTuple{D,Int},Int}[]),
+                  (p, m, b, Tuple(idx), dot > 0 ? 1 : -1))
+        end
+    end
+    return copies
+end
+
+# Whether every element's copies hold one number up to the sign, bit for
+# bit, and how many elements are shared by how many patches.
+function one_number_each(sets, copies)
+    ok = true
+    patches = Dict{Int,Int}()
+    for list in values(copies)
+        n = length(unique(first.(list)))
+        patches[n] = get(patches, n, 0) + 1
+        (p, m, b, idx, σ) = first(list)
+        for v in 1:sets[m].nvars
+            x = σ * sets[m].work[idx..., v, b]
+            ok &= all(c -> isequal(c[5] * sets[c[2]].work[c[4]..., v, c[3]], x), list)
+        end
+    end
+    return ok, patches
+end
+
+@tier_each (name == "five-patch disk" ? :quick : :gate) @testset "A group on the $name is one number per element: G=$G" for (name, ball) in (("five-patch disk", five_disk(2, 1)),
+                                                                                                                                                       ("seven-patch ball", seven_ball(2, 1)),
+                                                                                                                                                       ("thirteen-patch ball", thirteen_ball(2, 1, 1))),
+                                                                                                                                                      G in (0, 1)
+    # The milestone's acceptance layouts (M25): a square or a cube and the
+    # shells over its sides, glued by quarter turns of the chart axes at
+    # kinked entries, where an edge of one shell is an edge of the next
+    # along another axis and of another member. Every element of the edge
+    # group of a chart one-form and of the face group of a flux, perturbed
+    # patch by patch, must become one number up to its sign, as the charts
+    # say — on the lines where three patches meet, and four on the
+    # thirteen-patch ball, too — and stay so under
+    # a second `unify!`; a fill, with ghosts, must leave every own point as
+    # `unify!` does;
+    # a count over the primaries must find every element once; and a flux's
+    # divergence summed over the cells must be its outward flux through the
+    # outer boundary, the glued faces cancelling.
+    D = ball.D
+    forest = ball_forest(ball; N=4)
+    for (what, members) in chart_groups(forest, D; G=G, glue=:interpolate)
+        group = SetGroup(members...)
+        copies = element_copies(members, ball)
+        # Arbitrary data, different on every copy.
+        for (m, fs) in enumerate(members)
+            fill!(fs.work, NaN)
+            for (key, list) in copies, (p, mm, b, idx, σ) in list
+                mm == m || continue
+                for v in 1:fs.nvars
+                    fs.work[idx..., v, b] = arbitrary_value(Float64, (key, p), v)
+                end
+            end
+        end
+        before, _ = one_number_each(members, copies)
+        @test !before
+        unify!(group, UnifySchedule(group))
+        ok, patches = one_number_each(members, copies)
+        @test ok
+        @test haskey(patches, 2)
+        # An edge along a cube's edge is in the cube and two shells; a face
+        # lies on no such line.
+        D == 3 && what == "edges of a one-form" && @test haskey(patches, 3)
+        ball.m′ > 0 && what == "edges of a one-form" && @test haskey(patches, 4)
+        unified = map(fs -> copy(fs.work), members)
+        unify!(group, UnifySchedule(group))
+        @test all(m -> isequal(members[m].work, unified[m]), eachindex(members))
+        # A fill gives every own point the value `unify!` gives it; a set
+        # without ghosts, as a flux is, is unified alone.
+        if G > 0
+            for (m, fs) in enumerate(members)
+                fill!(fs.work, NaN)
+                for (key, list) in copies, (p, mm, b, idx, σ) in list
+                    mm == m || continue
+                    for v in 1:fs.nvars
+                        fs.work[idx..., v, b] = arbitrary_value(Float64, (key, p), v)
+                    end
+                end
+            end
+            fill_ghosts!(group, GhostSchedule(group, PATCH_OPS))
+            @test all(copies) do (key, list)
+                all(((p, m, b, idx, σ),) -> all(v -> isequal(members[m].work[idx..., v, b],
+                                                             unified[m][idx..., v, b]),
+                                                1:members[m].nvars), list)
+            end
+        end
+        # Every element once over the primaries.
+        count = sum(fs -> mesh_mapreduce(x -> 1, +, 0, fs; vars=1, primaries=true), members)
+        @test count == length(copies)
+        if D == 2
+            # In closed form: per patch of `a × b` cells, `a (b + 1) + (a + 1) b`
+            # edges, less one copy of each edge on a glued face — four sides
+            # of the square, `nN` edges each, and four diagonals, `mN` each.
+            n, m, N = ball.n, ball.m, forest.N
+            cells = [ball_roots(ball, p) .* N for p in 1:ball_patches(ball)]
+            total = sum(((a, b),) -> a * (b + 1) + (a + 1) * b, cells)
+            @test count == total - 4n * N - 4m * N
+        end
+        what == "faces of a flux" || continue
+        # The divergence over the cells, the glued faces cancelling, against
+        # the flux out through the outer boundary: every outermost shell's
+        # high face along its radial axis.
+        divergence = outward = scale = 0.0
+        for (a, fs) in enumerate(members), b in 1:nblocks(fs)
+            k = blockkey(fs, b)
+            p = patch(forest, k)
+            kr, _, outer = ball_shell(ball, p)
+            outermost = kr != 0 && (outer || ball.m′ == 0)
+            lo, hi = leafbox(forest, k)
+            cells = CartesianIndices(ntuple(d -> (fs.G[d] + 1):(fs.G[d] + forest.N), D))
+            e = CartesianIndex(ntuple(d -> d == a ? 1 : 0, D))
+            for v in 1:fs.nvars, I in cells
+                divergence += fs.work[I + e, v, b] - fs.work[I, v, b]
+                scale += abs(fs.work[I, v, b])
+                if outermost && a == kr && hi[a] == ball_roots(ball, p)[a] &&
+                   I[a] == fs.G[a] + forest.N
+                    outward += fs.work[I + e, v, b]
+                end
+            end
+        end
+        @test isapprox(divergence, outward; atol=1e-12 * scale)
+    end
+end

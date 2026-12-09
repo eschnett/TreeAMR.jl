@@ -7728,6 +7728,32 @@ M12 was decided with Erik, after M7 and before M9b.
     alone). The serial `mpi_workload` compiles in 79.8, 82.4 and 81.2 s
     with 1769 roots against 80.9, 80.8 and 79.6 s with 1748 for `main`,
     and prints what `main` prints, every line.
+  - *Step 5, the kinked layouts.* `test/helpers/ball.jl` took a
+    dimension, so that its construction gives the five-patch disk in two
+    (a square and four shells glued by quarter turns of the chart axes),
+    the seven- and thirteen-patch balls unchanged. The edge group of a
+    chart one-form and the face group of `(Fρ_a, FS_{ia})`, interpolated
+    across the kinked glues, with no ghosts and with one layer, on the
+    disk and both balls. The oracle is the charts' own: two stored values
+    are copies of one element where its midpoint maps to one physical
+    point, with the sign of the two charts' tangents along their axes
+    (`chart_jacobian`), which knows nothing of the tables or the glue's
+    maps. No change to the package was needed: step 4's fill and stage A
+    made every element one number up to that sign, on the lines where
+    three patches meet (the cube's edges) and four (the thirteen-patch
+    ball's, where two inner and two outer shells meet) too; a count over
+    the primaries found every element once, on the disk also in closed
+    form, `Σ a(b + 1) + (a + 1)b − 4nN − 4mN`; and a flux's divergence
+    summed over the cells was its outward flux through the outer sphere
+    to rounding. With the members looked for in the member itself, as
+    before step 4, every one of these fails. The three mistakes the first
+    runs found were the tests': a face lies on no line of three patches,
+    a set without ghosts takes no fill, and the thirteen-patch ball's
+    inner shells' outer faces are glued, not its boundary.
+    At the gate tier on the laptop the group file and every file that
+    builds a ball (glue, interpolation, tensor and the device file on the
+    CPU) pass (4558 tests), and the local run passes (quick tier 270 s,
+    `group_tests` 23 s of it with the disk alone in the quick tier).
 
 ## Downstream checks
 
