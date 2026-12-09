@@ -474,11 +474,15 @@ function primary_mask(fs::FieldSet{T,D}) where {T,D}
     # the patches' within-patch primaries, of which the lowest patch's is
     # the primary (M22 step 8, `glue_lowest_bits`).
     kinked = interpolates(forest, fs.glue)
+    # A group's member (M25) counts the copies its other members hold.
+    member = kinked && fs.group !== nothing ? group_copies(fs.group...) :
+             (; layouts=[(fs.G, c)], memberof=(m, col) -> 1, m=1)
     threaded_foreach(length(range)) do b
         j = first(range) + b - 1
         bits = primary_bits(forest, j, c; acrossglue=!kinked)
         pieces[b] = kinked ? Base.inferencebarrier(glue_lowest_bits)(forest, j, c, fs.G,
-                                                                    bits)::UInt32 : bits
+                                                                    bits; member...)::UInt32 :
+                    bits
     end
     mask = PrimaryMask{D,V}(todevice(backend, pieces), forest.N, map(Int8, c))
     fs.primary = (g, mask)

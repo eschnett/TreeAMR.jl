@@ -891,6 +891,9 @@ struct GhostSchedule{T,D,R,BK<:Backend,GRP<:TransferGroup{T,D},BP<:BoundaryPlan{
     parities::Vector{NTuple{D,Parity}}           # stage P's parities; empty: unknown
     axis::Any                                    # stage P's axis points, or `nothing`
     means::Any                                   # stage A (M22), or `nothing`
+    # Built for a set with a chart index (M25), whose ghosts beyond a kinked
+    # entry are not interpolated, so that it has no glue plan.
+    chart::Bool
 
     # The constructor the build calls, which derives `grouplocals`: inside
     # it every type is static, which the build's own body is not.
@@ -898,7 +901,7 @@ struct GhostSchedule{T,D,R,BK<:Backend,GRP<:TransferGroup{T,D},BP<:BoundaryPlan{
         forest, generation, G, centering, P, glue, operators, backend, unify,
         phase1, phase2, levels, boundaries, boundaryplan, stages, stagegroups,
         stateunify, glueplan, selfimage, stateselfimage,
-        parities, axis, means) where {T,D,R,BK,GRP,BP,ST}
+        parities, axis, means, chart) where {T,D,R,BK,GRP,BP,ST}
         p1 = findfirst(r -> any(i -> stages[i].tag == PHASE1_TAG, r), stagegroups)::Int
         return new{T,D,R,BK,GRP,BP,ST}(forest, generation, G, centering, P, glue,
                                        operators,
@@ -906,7 +909,7 @@ struct GhostSchedule{T,D,R,BK<:Backend,GRP<:TransferGroup{T,D},BP<:BoundaryPlan{
                                        boundaryplan, stages, stagegroups,
                                        group_locals(stages, stagegroups), p1,
                                        stateunify, glueplan, selfimage, stateselfimage,
-                                       parities, axis, means)
+                                       parities, axis, means, chart)
     end
 end
 
@@ -3293,7 +3296,8 @@ GhostSchedule(fs::FieldSet{T,D}, operators::Operators; atlas=nothing) where {T,D
     GhostSchedule(fs.forest, operators; G=fs.G, centering=fs.centering, P=fs.P,
                   glue=fs.glue, atlas=atlas, T=T,
                   backend=get_backend(fs.work),
-                  parity=stage_p_parities(fs), action=actionhash(fs))
+                  parity=stage_p_parities(fs), action=actionhash(fs),
+                  chart=ischartset(fs))
 
 # A group's members, each with its layout; the glue layout is the group's
 # question (`check_group_layout`, asked when the group was built), and the
@@ -3306,7 +3310,8 @@ GhostSchedule(group::SetGroup, operators::Operators; atlas=nothing) =
         GhostSchedule(fs.forest, operators; G=fs.G, centering=fs.centering, P=fs.P,
                       glue=fs.glue, atlas=atlas, T=eltype(fs.work),
                       backend=get_backend(fs.work), parity=stage_p_parities(fs),
-                      action=hash(m, actionhash(group)), grouped=true)
+                      action=hash(m, actionhash(group)), grouped=true,
+                      chart=ischartset(fs))
     end
 
 function GhostSchedule(forest::Forest{D,R}, operators::Operators;
@@ -3315,12 +3320,16 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
                        glue::Symbol=:copy, atlas=nothing,
                        T::Type=R, backend::Backend=CPU(),
                        parity::Vector{NTuple{D,Parity}}=NTuple{D,Parity}[],
-                       action::UInt=UInt(0), grouped::Bool=false) where {D,R}
+                       action::UInt=UInt(0), grouped::Bool=false,
+                       chart::Bool=false) where {D,R}
     # `action` is the set's `actionhash` when built from one (M24), which the
     # ranks compare with the layout; `0` for a schedule built from keywords.
     # `grouped` is a group member's (M25), whose glue layout its group
     # checked, against the members it reads (`check_group_layout`); a
-    # patch corner is the member's own layout's, and checked here.
+    # patch corner is the member's own layout's, and checked here. `chart`
+    # is a set's with a chart index (M25), whose ghosts beyond a kinked
+    # entry are left unwritten, so that interpolating there needs neither an
+    # atlas nor a glue order, and the schedule has no glue plan.
     N = forest.N
     # The build is collective over a distributed forest (M7): the ranks
     # agree that their forests and layouts are the same, and a refusal
@@ -3344,8 +3353,8 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
             # and in full at a turned one, which copies. The rest behind a
             # barrier, as everything only such a set runs.
             grouped || check_glue_layout(forest.conn, gs, cs, ss; interpolated=true)
-            Base.inferencebarrier(check_glue_interpolation)(forest, N, gs, ss, operators,
-                                                            atlas)
+            chart || Base.inferencebarrier(check_glue_interpolation)(forest, N, gs, ss,
+                                                                     operators, atlas)
             Base.inferencebarrier(check_glue_levels)(forest, blockrange(forest))
         else
             # What a forest of patches (M17) cannot fill: a region beyond a
@@ -3415,7 +3424,7 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
     end
     # Every rank builds it, regions or not: over a distributed forest the
     # build is collective (M20).
-    glueplan = interpolated ?
+    glueplan = interpolated && !chart ?
                Base.inferencebarrier(glue_plan)(T, forest,
                                                 reduce(vcat, perglue; init=GlueRegion{D}[]),
                                                 ghosts, stags, operators, atlas, owned,
@@ -3530,12 +3539,16 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
            Base.inferencebarrier(patch_axis_points)(forest, ghosts, stags, backend;
                                                     acrossglue=!interpolated) : nothing
     # Stage A on a kinked glue (M22 rule 4), behind a barrier too.
-    means = closed && interpolated ?
-            Base.inferencebarrier(glue_means)(forest, ghosts, stags, backend) : nothing
+    # A group member's (M25) is the group's, joint over its members, which
+    # this schedule, built for the member's layout, cannot plan: it marks
+    # that there is one.
+    means = !(closed && interpolated) ? nothing : grouped ? GROUP_STAGE_A :
+            Base.inferencebarrier(glue_means)(forest, ghosts, stags, backend)
     return GhostSchedule{T,D,R,typeof(backend),GRP,typeof(bplan),ST}(
         forest, generation(forest), ghosts, centers, order, glue, operators,
         backend, unify, phase1, phase2, levels, boundaries, bplan, stages, groups,
-        stateunify, glueplan, selfimage, stateselfimage, parity, axis, means)
+        stateunify, glueplan, selfimage, stateselfimage, parity, axis, means,
+        chart && interpolated)
 end
 
 function Base.show(io::IO, s::GhostSchedule{T,D}) where {T,D}

@@ -2140,9 +2140,11 @@ decisions under "Domain and boundaries" in
 [HISTORY.md](HISTORY.md#domain-and-boundaries)). The chart basis, a
 chart set's tables and declaration fields, `actionhash` and the refusal
 of `interpolate` are built, and so are groups — `SetGroup`, its checks,
-its tables and its schedules, a `RotationPair` as a group of two; the
-group's fill, a chart set across a glue and the symmetries on patches
-are **(proposed)**. A number that is
+its tables, its schedules, its fill and its `unify!`, a `RotationPair`
+as a group of two — and a chart set across a glue, copied or
+interpolated, tested on a brick cut into two patches; the kinked
+layouts of the disk and the ball, the symmetries on patches, and a
+group's regrid, state and ranks are **(proposed)**. A number that is
 an integral over a mesh element — the circulation of a one-form along
 an edge, a flux through a face, each per unit chart length or area —
 belongs to the element, and on a forest of patches it is a component in
@@ -2198,10 +2200,29 @@ component, interpolated across a kinked glue, cannot stand in for it.
   of its two sets (`pair.group`; `a`, `b` and their tables are read
   through it), built with the pair's own checks and messages and from
   keywords or components alike; a `SetGroup` of two sets declared by
-  components has the pair's tables. The group fill, bit for bit as the
-  pair's for a pair, is **(proposed)**. An edge or a face set that is in
+  components has the pair's tables. An edge or a face set that is in
   no group, across a glue that exchanges its axes, is refused as since
   0.3.5 (`check_glue_layout`), the message naming the group as the way.
+- *The group's fill* (`fill_ghosts!(group, schedules)`, `exchange_group!`)
+  is the pair's fill for any number of members, with what the pair
+  skipped added: stage A, joint over the members (below); stage W, P
+  and the axis of every member; stage 0 and phase 1 of each member in
+  turn; the hooks; each member's glue stage; each phase-2 level of each
+  member in turn. A transfer into a member reads the member its column
+  names from the tuple of the members' arrays, so the members are one
+  fill, and a stage's tag is shared, its messages matched in the order
+  sent. A pair is filled by it, bit for bit as before. Each member's
+  step is a function of its own, not inlined into the fill's body, which
+  otherwise took three times a pair's old fill to compile ([HISTORY.md,
+  M25](HISTORY.md#m25--chart-components-across-sets-and-glues)).
+  `unify!` of a
+  group runs stage A once, then every member's stage P, then each
+  member's stage 0 (`unify_group!`), and `isunified` and
+  `unified_deviation` take a group as they take a pair;
+  `UnifySchedule(group)` builds one schedule per member, as
+  `GhostSchedule(group, ops)` does. Every member holds as many
+  variables, since the members are images of each other, component for
+  component; stage A's buffers are one per group.
 - *Tables by map pair*, as they are for every set (*The tables have a
   column per map the forest applies*, above): a chart component's image
   depends on the patch — the mirror at `z = 0` reverses chart axis 3 of a
@@ -2218,14 +2239,39 @@ component, interpolated across a kinked glue, cannot stand in for it.
   Cartesian set does there, and owns every point on the glued face. An
   element there, a patch corner's line included, is averaged over its
   copies in stage A, `x₁ + Σ (x_m − x₁)/M` in member order, each copy
-  read from its own set through the rule, beside a symmetry as M21's
-  classes of exact copies, so that copies that agree stay as they are;
-  the primary mask marks one copy. A chart component is not a scalar
-  across the kink, so its ghosts beyond a kinked entry are not written
-  until AMR-17, and nothing may read them: the application writes them,
-  or the set has none (`G = 0`). Under `glue = :copy` and across a
+  read through the column of the map from the target's frame — the
+  glues' chart maps composed with the turns' Cartesian map — beside a
+  symmetry as M21's classes of exact copies, so that copies that agree
+  stay as they are, one number up to the sign. In a group a copy lies
+  in the member that column names, so stage A is one plan over the
+  members (`glue_means` over their layouts and the group's tables, kept
+  with the group and rebuilt after the forest changes, `group_means`),
+  with one message round, a value keyed by the target's member and the
+  sender's; a member's own schedule marks only that there is one
+  (`GROUP_STAGE_A`), and refuses a fill of the member alone. An image is
+  a copy where the member its map names holds a point there
+  (`copy_filter`): for a set alone, where it is a point of the set, so
+  that an image with another centering is none, as before; for a member,
+  where the member the group's tables name holds one. The primary mask
+  marks one copy, the lowest by patch and position whichever member
+  holds it, which a count over a group's primaries finds once
+  (`glue_lowest_bits`). A set's mask follows the group it was last made
+  a member of, which `SetGroup` records on the set (`FieldSet.group`,
+  untyped, as the mask's cache is). A chart
+  component is not a scalar across the kink, so its ghosts beyond a
+  kinked entry are not written until AMR-17: a chart set's schedule has
+  no glue plan, and so needs no atlas and no glue order (`chart`, which
+  `check_fill` compares, since a Cartesian set's schedule of the same
+  layout has one). Nothing in the fill reads them: stage 0 and phase 1
+  copy no point across a kinked entry, and no prolongation reaches
+  them, since a set interpolated across a glue has every block within
+  reach of the glue at one level (`check_glue_levels`), so a refinement
+  boundary is at least a block from the kink and its stencils `N ≥ 2G`
+  points away. The application must not read them either: it writes
+  them, or the set has none (`G = 0`). Under `glue = :copy` and across a
   turned entry the ghosts are copies through the rule. `regrid!`'s
-  guard holds for a group: no refinement boundary at a kinked entry.
+  guard holds for a group **(proposed)**: no refinement boundary at a
+  kinked entry.
 - *A chart set's declaration fields.* No keyword declaration can say
   what a patch-dependent mirror does, so a set with a chart index is
   declared by `components` only, and its `parity`, `rotation` and
@@ -2252,9 +2298,19 @@ components, `act`, `variable_action`, `multiindex_action`, and
 `declarations_from` in `src/storage.jl`, which `FieldSet` calls, the
 pair's check of its partner's components, and `SetGroup` with its checks
 (the layout through a glue in `check_glue_layout`, `src/schedule.jl`).
-`test/group_tests.jl` holds the group's refusals, its tables across a
-swapped glue and a cyclic one, whose direction a backwards check would
-get wrong, and the pair as a group of two. The other tests are
+`exchange_group!`, `unify_group!` and the group's forms of `fill_ghosts!`
+and `unify!` are in `src/ghosts.jl`; the joint stage A (`glue_means` over
+a group's layouts, `group_means`, `run_group_stage_a!`) in
+`src/glue.jl`. `test/group_tests.jl` holds the group's refusals, its
+tables across a swapped glue and a cyclic one, whose direction a
+backwards check would get wrong, and the pair as a group of two; the
+fill of an edge group and a face group on the brick cut into two
+patches with every axis map of `PATCH_LAYOUTS`, against the brick, bit
+for bit up to the sign; stage A of an interpolated group and of a chart
+one-form alone, as the mean of the copies in the brick's frame, with
+`isunified`, a second `unify!` and the count over the primaries; the
+unwritten ghosts beyond the kink; and stage A over two and three
+simulated ranks. The other tests are
 `test/tensor_tests.jl`: the documented maps, the old hand-written folds
 of a multi-index against the action for every mirror, turn and order,
 the refusals, every downstream's shape of declaration on every symmetric
@@ -2494,8 +2550,9 @@ one pass over the transfers and the hook regions (`stage_groups`):
   them writes is read or written by the other — and when none of its
   prolongations is rotated or across a glue: such a window is in the
   virtual frame, which the axis map turns into the real source's only
-  at the launch, and an odd orientation of a `RotationPair` reads the partner's array,
-  which a rank's boxes do not describe. Phase 1 is always alone, since
+  at the launch, and a turned transfer of a group (a `RotationPair`'s
+  odd orientation among them) reads another member's array, which a
+  rank's boxes do not describe. Phase 1 is always alone, since
   the hook runs after it.
 
 Only the level just below can write what a level reads, but the test
@@ -3041,8 +3098,8 @@ is the plain copy it always is. What is new:
   at a kinked one for the centering alone: its ghosts there are
   interpolated in its own layout, so the ghost widths may differ, but a
   set whose stagger the map carries onto a dimension held otherwise has
-  points on the glued face that are no points of the patch across, which
-  stage A would leave unaveraged (`glue_copies` drops the image). Such a
+  points on the glued face that are no points of the patch across, but
+  of another set, which stage A could not read. Such a
   set, an edge or a face set across a glue that exchanges its axes,
   holds a component along a logical axis, which the glue carries onto
   another set; alone it is refused, copied or interpolated, the message
@@ -4916,6 +4973,15 @@ need no keyword, and `appendix` is refused, saying why.
   itself: found by following the glues of every glued face the point
   lies on (`glue_copies`), in each patch's integer coordinates, so
   exactly, and ordered by patch and then by position (`glue_members`).
+  Each is read through the catalogue column of the map from the
+  target's frame to its own — the glues' chart maps composed along the
+  way, with the turns' Cartesian map — so a chart component is read as
+  the component the glue carries it to (M25), and a Cartesian set's
+  column reads its variables as stored. In a group the member holding a
+  copy is the one that column names in the group's tables, in that
+  member's layout, and the plan is the group's (*Chart components and
+  groups* under
+  [Variables and their symmetries](#variables-and-their-symmetries)).
   The torus has 2 members a point and 4 at its corners (two patches,
   each glued to itself), the seven-patch ball 2, 3 along the corner
   lines and 4 at the cube's corners, the brick cut into four patches 2
@@ -4931,8 +4997,9 @@ need no keyword, and `appendix` is refused, saying why.
 - *Between ranks* the members another rank holds come in one round
   under `GLUE_MEAN_TAG`, before stage W: each rank packs its members'
   values unchanged, a point's variables together, in the order both ends
-  derive from the tree — per peer, by the receiving member's global leaf
-  and stored index, then the sending member's — and forms the means
+  derive from the tree — per peer, by the receiving member's group
+  member, global leaf and stored index, then the sending member's — and
+  forms the means
   itself once its receives are in, so that no second round carries a
   mean back. The buffers (the means, `nvars × n`, and what is sent and
   received) are made on the first fill, kept with the plan
@@ -7808,9 +7875,10 @@ The ideas that span several files and are easy to violate:
   the permutation on the load and the sign on the target, and nothing
   is fixed up afterwards. A set whose layout is not symmetric under
   `d1 ↔ d2` (and has ghosts in the plane) turns into a partner and is
-  filled as a `RotationPair`, whose odd turns read the partner's array
-  (`altsrc`) and whose two schedules' stages run merged
-  (`exchange_pair!`); a plain fill refuses it. Under MPI the pack
+  filled as a `RotationPair`, the group of the two (M25), whose odd turns
+  read the partner's array (the member the column names) and whose two
+  schedules' stages run merged (`exchange_group!`); a plain fill refuses
+  it. Under MPI the pack
   permutes and the unpack, a plain width-1 copy, applies the sign, as the
   serial kernel does. `interpolate` folds a point beyond the seam
   back and turns its value and gradient. A vertex-like set

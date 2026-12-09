@@ -427,6 +427,11 @@ mutable struct FieldSet{T,D,R,A<:AbstractArray{T}}
     # planes in, kept for the next check of a state of the same shape;
     # `nothing` until the first. Untyped for the same reason.
     planes::Any
+    # The group the set was last made a member of (M25, `SetGroup`), and its
+    # number there, or `nothing`: across a kinked glue its points' copies
+    # may lie in another member, which its primary mask counts. Untyped
+    # for the same reason.
+    group::Any
 end
 
 # `G` as a sentinel-defaulted keyword rather than a required one, so that
@@ -489,7 +494,7 @@ function FieldSet{T}(forest::Forest{D,R}, nvars::Integer;
     zerofill!(work, backend)
     return FieldSet{T,D,R,typeof(work)}(forest, Int(nvars), ghosts, centers, order,
                                         glue, parities, rotations, halfturns, cs,
-                                        tables, work, nothing, nothing)
+                                        tables, work, nothing, nothing, nothing)
 end
 FieldSet(forest::Forest{D,R}, nvars::Integer; kwargs...) where {D,R} =
     FieldSet{R}(forest, nvars; kwargs...)
@@ -884,9 +889,21 @@ Every member is declared by `components` (see [`TensorField`](@ref)),
 since only components say which member holds an image; the members
 share the forest, the element type, the backend, the element order and
 the `glue`, since a transfer reads one member and writes another. A
-component is held by one member. A group that is not closed is refused,
+component is held by one member, and every member holds as many
+variables, since the members are images of each other, component for
+component. A group that is not closed is refused,
 naming a component, the map and where its image is, and so is a member
 whose layout the glue does not carry onto its image's.
+
+Build its schedules with [`GhostSchedule`](@ref)`(group, operators)` and
+[`UnifySchedule`](@ref)`(group)`, a tuple of one per member, and fill and
+unify it as a whole, [`fill_ghosts!`](@ref) and [`unify!`](@ref): a
+transfer into a member reads the member its map names, and across a glue
+the group is interpolated at, stage A averages the copies of a glued
+point over every member holding one. A member with a chart index has
+its ghosts beyond a kinked glue left unwritten (AMR-17's interpolation
+through both charts' Jacobians is not in the package), so nothing may
+read them: the application writes them, or the member has none.
 
 A set that every map carries onto itself needs no group, and a brick's
 quarter-turn seam pairs two sets as a [`RotationPair`](@ref), which holds
@@ -906,7 +923,13 @@ struct SetGroup{S<:Tuple{Vararg{FieldSet}},TT<:Tuple}
     # forest that applies no map but the identity), whose members are
     # numbered as `sets`.
     tables::TT
+    # Stage A's plan, joint over the members, with the forest generation it
+    # was built for (`group_means`), or `nothing` until the first fill
+    # that needs one.
+    means::Base.RefValue{Any}
 end
+SetGroup{S,TT}(sets::S, tables::TT) where {S,TT} =
+    SetGroup{S,TT}(sets, tables, Ref{Any}(nothing))
 
 function SetGroup(sets::FieldSet...)
     isempty(sets) && throw(ArgumentError(
@@ -936,7 +959,17 @@ function SetGroup(sets::FieldSet...)
     tables = ntuple(m -> component_tables(T, forest, members, m, backend), length(sets))
     check_group_closed(sets, tables)
     check_group_layout(sets, tables)
-    return SetGroup{typeof(sets),typeof(tables)}(sets, tables)
+    return register_members!(SetGroup{typeof(sets),typeof(tables)}(sets, tables))
+end
+
+# Make each set a member of `group`, which its primary mask then follows;
+# the mask it had is dropped. A set belongs to the last group made of it.
+function register_members!(group)
+    for (m, fs) in enumerate(group.sets)
+        fs.group = (group, m)
+        fs.primary = nothing
+    end
+    return group
 end
 
 Base.length(g::SetGroup) = length(g.sets)
@@ -974,6 +1007,11 @@ function check_group_members(sets)
             "member $m of the group has element order $(fs.P) and member 1 has " *
             "$(first_.P): a transfer copies a member's points onto another's, which " *
             "needs the same points"))
+        fs.nvars == first_.nvars || throw(ArgumentError(
+            "member $m of the group has $(fs.nvars) variables and member 1 has " *
+            "$(first_.nvars): the members of a group are images of each other, a " *
+            "component for a component, so they hold as many variables each; sets of " *
+            "another count are another group"))
         fs.glue === first_.glue || throw(ArgumentError(
             "member $m of the group has glue = :$(fs.glue) and member 1 has " *
             ":$(first_.glue): a glue carries one member's values onto another's, so the " *
@@ -1120,7 +1158,8 @@ end
 Base.propertynames(::RotationPair) = (:a, :b, :atables, :btables, :group)
 
 # The pair's group from tables its constructor built.
-pair_group(a, b, at, bt) = SetGroup{typeof((a, b)),typeof((at, bt))}((a, b), (at, bt))
+pair_group(a, b, at, bt) =
+    register_members!(SetGroup{typeof((a, b)),typeof((at, bt))}((a, b), (at, bt)))
 
 function RotationPair(a::FieldSet{T,D}, b::FieldSet{S,E}) where {T,D,S,E}
     (a.P > 0 || b.P > 0) && throw(ArgumentError(

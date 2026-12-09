@@ -2,8 +2,10 @@
 # the edge sets of a one-form along a patch's chart axes, the face sets of
 # a flux, which a glue that exchanges two axes carries onto each other.
 # This file checks what a group is — its refusals, its tables, its
-# layouts, and a RotationPair as a group of two; its fill is checked where
-# it is filled.
+# layouts, and a RotationPair as a group of two — and its fill: copied and
+# interpolated on the brick cut in two with every axis map of
+# PATCH_LAYOUTS, the first layout in the quick tier and the rest in the
+# gate tier, and over simulated ranks in the gate tier.
 
 # The two-patch forest "2D swapped" of PATCH_LAYOUTS: the second patch's
 # axes are the first's exchanged, so the glue carries chart axis 1 onto
@@ -88,10 +90,14 @@ end
     @test_throws "which no member of the group holds" SetGroup(wx)
     # Not closed either: the images of one member's components in two.
     B = TensorField(:B, 1; basis=:chart)
+    C = TensorField(:C, 1; basis=:chart)
     ab = FieldSet(forest, 2; G=1, centering=edgecentered(2, 1), components=[A[1], B[1]])
+    ac = FieldSet(forest, 2; G=1, centering=edgecentered(2, 2), components=[A[2], C[1]])
+    bc = FieldSet(forest, 2; G=1, centering=edgecentered(2, 2), components=[B[2], C[2]])
+    @test_throws "which members 2 and 3 hold" SetGroup(ab, ac, bc)
+    # Members of another count of variables.
     a2 = FieldSet(forest, 1; G=1, centering=edgecentered(2, 2), components=[A[2]])
-    b2 = FieldSet(forest, 1; G=1, centering=edgecentered(2, 2), components=[B[2]])
-    @test_throws "which members 2 and 3 hold" SetGroup(ab, a2, b2)
+    @test_throws "as many variables each" SetGroup(ab, a2)
     # Closed, but the y-edge member laid out as the x-edge one: the glue
     # carries the x-edge member's stagger along axis 1 onto axis 2, where
     # its partner is vertex-like.
@@ -150,4 +156,456 @@ end
     @test_throws "hold their points differently" SetGroup(edges((1, 3, 2))...)
     @test_throws "hold their points differently" SetGroup(edges((2, 1, 3))...)
     @test length(GhostSchedule(group, PATCH_OPS)) == 3
+end
+
+# --- The group fill ---------------------------------------------------------------
+
+# The value of member `mb`'s variable `v` at the brick point `X`: arbitrary,
+# and a function of the point and the component alone, so that a copy is
+# exact and a wrong source shows.
+group_value(::Type{T}, X, mb, v) where {T} = arbitrary_value(T, X, 16mb + v)
+
+# Every own point of every member of `sets`, over a forest of patches laid
+# out in the brick by `place`, from the brick's component that `image(p, m)
+# = (mb, σ)` names for member `m` on patch `p`, with its sign; with
+# `perturb`, a term more on the second patch, a function of the point, so
+# that the copies of a glued element differ, alike on every rank.
+function fill_group_arbitrary!(sets, place, image; perturb::Bool=false)
+    for (m, fs) in enumerate(sets)
+        T, D = eltype(fs.work), length(fs.G)
+        c = staggers(fs)
+        owned = CartesianIndices(ntuple(d -> (fs.G[d] + 1):(fs.G[d] + fs.forest.N + c[d]), D))
+        for b in 1:nblocks(fs)
+            p = patch(fs.forest, blockkey(fs, b))
+            mb, σ = image(p, m)
+            for v in 1:fs.nvars, idx in owned
+                X = place(p, exact_point(fs, b, Tuple(idx)))
+                δ = perturb && p == 2 ? T(1e-3) * group_value(T, X, mb, v + 8) : zero(T)
+                fs.work[Tuple(idx)..., v, b] = σ * (group_value(T, X, mb, v) + δ)
+            end
+        end
+    end
+    return sets
+end
+
+# The hook of member `m` writing the same.
+group_hook(place, image, m) =
+    function (fs::FieldSet{T}, b, key, δ, region) where {T}
+        p = patch(fs.forest, key)
+        mb, σ = image(p, m)
+        for idx in region, v in 1:fs.nvars
+            X = place(p, exact_point(fs, b, Tuple(idx)))
+            fs.work[Tuple(idx)..., v, b] = σ * group_value(T, X, mb, v)
+        end
+        return nothing
+    end
+
+# Every stored point of every member over the patches against the brick's
+# member and sign `image` names, at the point `place` carries it to, as
+# `compare_through_layout` does for one set: `(worst, npoints)`, or
+# `nothing` where a block or a point has no image in the brick.
+function compare_group_through_layout(sets, bricksets, place, image)
+    worst = 0.0
+    npoints = 0
+    for (m, fsp) in enumerate(sets)
+        D = length(fsp.G)
+        brick = first(bricksets).forest
+        index = Dict((level(k), leafbox(brick, k)[1]) => b
+                     for (b, k) in enumerate(brick.leaves))
+        for b in 1:nblocks(fsp)
+            k = blockkey(fsp, b)
+            p = patch(fsp.forest, k)
+            mb, σ = image(p, m)
+            fsb = bricksets[mb]
+            lo, hi = leafbox(fsp.forest, k)
+            a, z = place(p, lo), place(p, hi)
+            bb = get(index, (level(k), min.(a, z)), nothing)
+            bb === nothing && return nothing
+            blo = leafbox(brick, brick.leaves[bb])[1]
+            n = fsp.forest.N * (1 << level(k))
+            cb = staggers(fsb)
+            for idx in CartesianIndices(size(fsp.work)[1:D])
+                X = place(p, exact_point(fsp, b, Tuple(idx)))
+                jdx = ntuple(d -> (X[d] - blo[d]) * n + fsb.G[d] + (cb[d] == 1 ? 1 : 1 // 2),
+                             D)
+                all(isinteger, jdx) || return nothing
+                jdx = Int.(jdx)
+                checkbounds(Bool, fsb.work, jdx..., 1, bb) || return nothing
+                for v in 1:fsp.nvars
+                    x, y = fsp.work[Tuple(idx)..., v, b], σ * fsb.work[jdx..., v, bb]
+                    worst = isequal(x, y) ? worst : max(worst, Float64(abs(x - y)))
+                    npoints += 1
+                end
+            end
+        end
+    end
+    return worst, npoints
+end
+
+# The edge group of a chart one-form and the face group of a flux `(Fρ_a,
+# FS_{ia})` over `forest`: member `a` staggered along chart axis `a`.
+function chart_groups(forest, D; G=1, glue=:copy)
+    A = TensorField(:A, 1; basis=:chart)
+    Fρ = TensorField(:Fρ, 1; basis=:chart)
+    FS = TensorField(:FS, 2; basis=(:cartesian, :chart))
+    edges = [FieldSet(forest, 1; G=G, centering=edgecentered(D, a), components=[A[a]],
+                      glue=glue) for a in 1:D]
+    faces = [FieldSet(forest, 1 + D; G=G, centering=facecentered(D, a),
+                      components=[Fρ[a]; [FS[i, a] for i in 1:D]], glue=glue)
+             for a in 1:D]
+    return [("edges of a one-form", edges), ("faces of a flux", faces)]
+end
+
+@tier_each (name == "2D swapped" ? :quick : :gate) @testset "A group across swapped and reversed axes fills as the brick: $name" for (name,
+                                                                                   roots,
+                                                                                   σs, _,
+                                                                                   _) in
+                                                                                  PATCH_LAYOUTS
+    # The end-to-end test of the group fill: a brick cut in two and laid out
+    # with its axes permuted and reversed, as for a set alone in
+    # patch_tests, but holding the edge sets of a one-form and the face
+    # sets of a flux by their chart components, which a glue that exchanges
+    # axes carries from one member onto another. Every stored point of
+    # member `a` on patch `p` must be the brick's component along the brick
+    # axis that patch axis `a` runs along, with the sign of its direction,
+    # at the point the layout carries it to: bit for bit unrefined, to
+    # rounding refined beside the glue, where the turned prolongations sum
+    # in the patch's order of dimensions. No `NaN` may reach a stored point,
+    # and a second `unify!` changes no bit.
+    D = length(roots)
+    image(p, m) = (abs(σs[p][m]), sign(σs[p][m]))
+    for refined in (false, true)
+        patched, place = laid_out(roots, σs)
+        refined && patch_refine_one!(patched, place)
+        brick = Forest(roots; N=4, leaves=laid_out_leaves(patched, place, roots))
+        for ((what, members), (_, bricksets)) in zip(chart_groups(patched, D),
+                                                    chart_groups(brick, D))
+            group = SetGroup(members...)
+            foreach(fs -> fill!(fs.work, NaN), members)
+            fill_group_arbitrary!(members, place, image)
+            hooks = ntuple(m -> group_hook(place, image, m), D)
+            fill_ghosts!(group, GhostSchedule(group, PATCH_OPS); boundary=hooks)
+            identity_image(p, m) = (m, 1)
+            fill_group_arbitrary!(bricksets, (p, x) -> x, identity_image)
+            for (m, fs) in enumerate(bricksets)
+                fill_ghosts!(fs, GhostSchedule(fs, PATCH_OPS);
+                             boundary=group_hook((p, x) -> x, identity_image, m))
+            end
+            result = compare_group_through_layout(members, bricksets, place, image)
+            @test result !== nothing
+            result === nothing && continue
+            worst, npoints = result
+            @test refined ? worst < 1e-14 : worst == 0
+            @test npoints > 0
+            before = map(fs -> copy(fs.work), members)
+            unify!(group, GhostSchedule(group, PATCH_OPS))
+            @test all(m -> isequal(members[m].work, before[m]), 1:D)
+        end
+    end
+end
+
+@testset "A RotationPair fills and unifies as the SetGroup of its sets: D=$D" for D in 2:3
+    # Guards the pair's fill, which is the group's: two face sets declared
+    # by components, filled and unified as a RotationPair and as the
+    # SetGroup of copies of them, with the group's tables from the
+    # components and the pair's from the derived keywords, must agree in
+    # every stored bit, on a quadrant refined at both ends of the seam.
+    q = Forest(ntuple(d -> d == 3 ? 1 : 2, D); N=4, rotating=(1, 2))
+    refine!(q, q.leaves[1])
+    balance!(q)
+    B = TensorField(:B, 2; antisymmetric=(1, 2))
+    layout(d) = (; G=ntuple(e -> e == d ? 1 : 2, D), centering=facecentered(D, d))
+    sets() = (FieldSet(q, 1; layout(1)..., components=[B[2, 3]]),
+              FieldSet(q, 1; layout(2)..., components=[B[1, 3]]))
+    f(x, v) = sin(3x[1] + 1) * cos(2x[2] - 0.5) + x[end]
+    hook = boundary_by_coordinates(f)
+    a, b = sets()
+    c, d = sets()
+    for fs in (a, b, c, d)
+        fill!(fs.work, NaN)
+        fill_by_coordinates!(f, fs)
+    end
+    pair = RotationPair(a, b)
+    group = SetGroup(c, d)
+    ps = (GhostSchedule(a, PATCH_OPS), GhostSchedule(b, PATCH_OPS))
+    gs = GhostSchedule(group, PATCH_OPS)
+    fill_ghosts!(pair, ps; boundary=hook)
+    fill_ghosts!(group, gs; boundary=hook)
+    @test isequal(a.work, c.work) && isequal(b.work, d.work)
+    @test !any(isnan, a.work) && !any(isnan, b.work)
+    v = gather!(statevector((a, b)), (a, b))
+    w = copy(v)
+    v .+= 1e-3 .* sin.(1:length(v))
+    w .= v
+    unify!(v, pair, ps)
+    unify!(w, group, gs)
+    @test isequal(v, w)
+    @test isunified(v, pair, ps) && isunified(w, group, gs)
+end
+
+# The values of every own point of every member over the patches, in the
+# brick's frame (the sign of `image` applied), keyed by the brick point and
+# the brick's member, in the order of the patches: the copies of one
+# element of the mesh under one key.
+function copies_in_brick(sets, place, image)
+    copies = Dict{Any,Vector{Tuple{Int,Float64}}}()
+    for (m, fs) in enumerate(sets)
+        D = length(fs.G)
+        c = staggers(fs)
+        owned = CartesianIndices(ntuple(d -> (fs.G[d] + 1):(fs.G[d] + fs.forest.N + c[d]), D))
+        for b in 1:nblocks(fs)
+            p = patch(fs.forest, blockkey(fs, b))
+            mb, σ = image(p, m)
+            for idx in owned, v in 1:fs.nvars
+                X = place(p, exact_point(fs, b, Tuple(idx)))
+                push!(get!(copies, (X, mb, v), Tuple{Int,Float64}[]),
+                      (p, σ * fs.work[Tuple(idx)..., v, b]))
+            end
+        end
+    end
+    return copies
+end
+
+@tier_each (name == "2D swapped" ? :quick : :gate) @testset "A group interpolated across a kinked glue averages its copies across members: $name" for (name,
+                                                                                                    roots,
+                                                                                                    σs,
+                                                                                                    _,
+                                                                                                    _) in
+                                                                                                   PATCH_LAYOUTS
+    # Guards stage A of a group (M25): across a kinked glue that exchanges
+    # axes, the copy of an edge or a face of one member lies in another
+    # member, read through the glue's chart map, and the copies become
+    # their mean, `x₁ + (x₂ − x₁)/2` with the lower patch's first, one
+    # number up to the sign, bit for bit. Over data the brick gives
+    # consistently, unify changes no bit; perturbed on one patch, it makes
+    # every element's copies one number, which a second unify keeps, and
+    # `isunified` says so, before and after. A sum over the primaries
+    # counts every element once, as on the brick.
+    D = length(roots)
+    image(p, m) = (abs(σs[p][m]), sign(σs[p][m]))
+    patched, place = laid_out(roots, σs)
+    brick = Forest(roots; N=4, leaves=laid_out_leaves(patched, place, roots))
+    for ((what, members), (_, bricksets)) in zip(chart_groups(patched, D; G=0,
+                                                              glue=:interpolate),
+                                                chart_groups(brick, D; G=0))
+        group = SetGroup(members...)
+        schedules = UnifySchedule(group)
+        fill_group_arbitrary!(members, place, image)
+        before = map(fs -> copy(fs.work), members)
+        unify!(group, schedules)
+        @test all(m -> isequal(members[m].work, before[m]), 1:D)
+        # Perturb every own value on the second patch.
+        for fs in members, b in 1:nblocks(fs)
+            patch(fs.forest, blockkey(fs, b)) == 2 || continue
+            w = view(fs.work, ntuple(_ -> Colon(), D)..., :, b)
+            w .+= 1e-3 .* reshape(sin.(1:length(w)), size(w))
+        end
+        perturbed = copies_in_brick(members, place, image)
+        shared = filter(kv -> length(kv[2]) > 1 &&
+                              length(unique(first.(kv[2]))) > 1, perturbed)
+        @test !isempty(shared)
+        v = gather!(statevector(group.sets), group.sets)
+        @test !isunified(v, group, schedules)
+        unify!(group, schedules)
+        after = copies_in_brick(members, place, image)
+        ok = true
+        for (key, list) in shared
+            b1 = last(first(sort(list; by=first)))
+            b2 = last(first(filter(x -> x[1] == 2, list)))
+            expected = b1 + (b2 - b1) / 2
+            ok &= all(x -> isequal(x[2], expected), after[key])
+        end
+        @test ok
+        v = gather!(statevector(group.sets), group.sets)
+        @test isunified(v, group, schedules)
+        again = map(fs -> copy(fs.work), members)
+        unify!(group, schedules)
+        @test all(m -> isequal(members[m].work, again[m]), 1:D)
+        # Every element once over the primaries, as on the brick.
+        count_group = sum(fs -> mesh_mapreduce(x -> 1, +, 0, fs; vars=1, primaries=true),
+                          members)
+        count_brick = sum(fs -> mesh_mapreduce(x -> 1, +, 0, fs; vars=1, primaries=true),
+                          bricksets)
+        @test count_group == count_brick
+    end
+end
+
+@tier_each (name == "2D swapped" ? :quick : :gate) @testset "A chart one-form alone, interpolated, averages its copies through the glue's map: $name" for (name,
+                                                                                                       roots,
+                                                                                                       σs,
+                                                                                                       _,
+                                                                                                       _) in
+                                                                                                      PATCH_LAYOUTS
+    # Guards stage A's members of a set alone with a chart index (M25): a
+    # vertex-centered one-form holds every component, and its copy of
+    # `A_a` across a glue that exchanges axes is the patch across's `±A_b`,
+    # which stage A must read through the glue's chart map, not as stored.
+    # Perturbed on one patch, every point on the glue becomes the mean of
+    # its copies in the brick's frame, `x₁ + (x₂ − x₁)/2`, bit for bit.
+    D = length(roots)
+    patched, place = laid_out(roots, σs)
+    A = TensorField(:A, 1; basis=:chart)
+    fs = FieldSet(patched, D; G=0, centering=vertexcentered(D), components=[A[a] for a in 1:D],
+                  glue=:interpolate)
+    schedule = UnifySchedule(fs)
+    # Variable `a` on patch `p` is the brick's component along the brick
+    # axis patch axis `a` runs along, with its sign: as a group's member
+    # `a` above, one variable a member.
+    image(p, a) = (abs(σs[p][a]), sign(σs[p][a]))
+    owned = CartesianIndices(ntuple(d -> 1:(patched.N + 1), D))
+    function values()
+        copies = Dict{Any,Vector{Tuple{Int,Float64}}}()
+        for b in 1:nblocks(fs)
+            p = patch(patched, blockkey(fs, b))
+            for idx in owned, a in 1:D
+                X = place(p, exact_point(fs, b, Tuple(idx)))
+                mb, σ = image(p, a)
+                push!(get!(copies, (X, mb), Tuple{Int,Float64}[]),
+                      (p, σ * fs.work[Tuple(idx)..., a, b]))
+            end
+        end
+        return copies
+    end
+    for b in 1:nblocks(fs)
+        p = patch(patched, blockkey(fs, b))
+        for idx in owned, a in 1:D
+            X = place(p, exact_point(fs, b, Tuple(idx)))
+            mb, σ = image(p, a)
+            fs.work[Tuple(idx)..., a, b] = σ * group_value(Float64, X, mb, 1)
+        end
+    end
+    before = copy(fs.work)
+    unify!(fs, schedule)
+    @test isequal(fs.work, before)
+    for b in 1:nblocks(fs)
+        patch(patched, blockkey(fs, b)) == 2 || continue
+        w = view(fs.work, ntuple(_ -> Colon(), D)..., :, b)
+        w .+= 1e-3 .* reshape(sin.(1:length(w)), size(w))
+    end
+    shared = filter(kv -> length(unique(first.(kv[2]))) > 1, values())
+    @test !isempty(shared)
+    unify!(fs, schedule)
+    after = values()
+    @test all(shared) do (key, list)
+        b1 = last(first(sort(list; by=first)))
+        b2 = last(first(filter(x -> x[1] == 2, list)))
+        expected = b1 + (b2 - b1) / 2
+        all(x -> isequal(x[2], expected), after[key])
+    end
+end
+
+@tier_each (name == "2D swapped" ? :quick : :gate) @testset "A chart group's ghosts beyond a kinked glue are left unwritten, and nothing reads them: $name" for (name,
+                                                                                                            roots,
+                                                                                                            σs,
+                                                                                                            _,
+                                                                                                            _) in
+                                                                                                           PATCH_LAYOUTS
+    # Guards the fill of a chart group interpolated across its glues (M25):
+    # a chart component is not a scalar across a kinked entry, so its
+    # ghosts there are not interpolated (AMR-17) and stay as they were,
+    # here `NaN`; every other stored point is the brick's, bit for bit,
+    # which no `NaN` could be if any stage had read one. No atlas and no
+    # glue order is needed, since nothing is interpolated, and a Cartesian
+    # set filled with a chart set's schedule, which has no glue plan, is
+    # refused.
+    D = length(roots)
+    image(p, m) = (abs(σs[p][m]), sign(σs[p][m]))
+    patched, place = laid_out(roots, σs)
+    brick = Forest(roots; N=4, leaves=laid_out_leaves(patched, place, roots))
+    cut = 2                                  # the cut along the brick's axis 1
+    for ((what, members), (_, bricksets)) in zip(chart_groups(patched, D; glue=:interpolate),
+                                                chart_groups(brick, D))
+        group = SetGroup(members...)
+        foreach(fs -> fill!(fs.work, NaN), members)
+        fill_group_arbitrary!(members, place, image)
+        hooks = ntuple(m -> group_hook(place, image, m), D)
+        fill_ghosts!(group, GhostSchedule(group, PATCH_OPS); boundary=hooks)
+        identity_image(p, m) = (m, 1)
+        fill_group_arbitrary!(bricksets, (p, x) -> x, identity_image)
+        for (m, fs) in enumerate(bricksets)
+            fill_ghosts!(fs, GhostSchedule(fs, PATCH_OPS);
+                         boundary=group_hook((p, x) -> x, identity_image, m))
+        end
+        index = Dict((level(k), leafbox(brick, k)[1]) => b
+                     for (b, k) in enumerate(brick.leaves))
+        beyond = written = wrong = 0
+        for (m, fsp) in enumerate(members), b in 1:nblocks(fsp)
+            k = blockkey(fsp, b)
+            p = patch(patched, k)
+            mb, σ = image(p, m)
+            fsb = bricksets[mb]
+            lo, hi = leafbox(patched, k)
+            bb = index[(level(k), min.(place(p, lo), place(p, hi)))]
+            blo = leafbox(brick, brick.leaves[bb])[1]
+            cb = staggers(fsb)
+            for idx in CartesianIndices(size(fsp.work)[1:D])
+                X = place(p, exact_point(fsp, b, Tuple(idx)))
+                across = p == 1 ? X[1] > cut : X[1] < cut
+                inside = all(d -> 0 <= X[d] <= roots[d], 2:D)
+                jdx = Int.(ntuple(d -> (X[d] - blo[d]) * 4 + fsb.G[d] +
+                                       (cb[d] == 1 ? 1 : 1 // 2), D))
+                for v in 1:fsp.nvars
+                    x = fsp.work[Tuple(idx)..., v, b]
+                    if across && inside
+                        beyond += 1
+                        wrong += !isnan(x)
+                    elseif !across
+                        written += 1
+                        wrong += !isequal(x, σ * fsb.work[jdx..., v, bb])
+                    end
+                end
+            end
+        end
+        @test beyond > 0 && written > 0
+        @test wrong == 0
+        # A Cartesian set of a member's layout, interpolated, takes a
+        # schedule with a glue plan.
+        cart = FieldSet(patched, 1; G=members[1].G, centering=members[1].centering,
+                        glue=:interpolate)
+        @test_throws "a chart index" fill_ghosts!(cart, GhostSchedule(group, PATCH_OPS)[1])
+    end
+end
+
+@tier :gate @testset "A group's stage A over simulated ranks is the serial one: $name" for (name, roots,
+                                                                                σs, _, _) in
+                                                                               PATCH_LAYOUTS[[1, 6, 7]]
+    # Guards stage A's one message round over a group's members (M25): a
+    # copy held by another rank may be another member's, so both ends key
+    # a value by the target's member and the sender's. Filled and unified
+    # over two and three simulated ranks, every member must be the serial
+    # one, bit for bit, with some members sent and every one received, and
+    # a count over the primaries the serial count.
+    D = length(roots)
+    image(p, m) = (abs(σs[p][m]), sign(σs[p][m]))
+    serial, place = laid_out(roots, σs)
+    run(forest) = map(chart_groups(forest, D; glue=:interpolate)) do (what, members)
+        group = SetGroup(members...)
+        foreach(fs -> fill!(fs.work, NaN), members)
+        fill_group_arbitrary!(members, place, image; perturb=true)
+        hooks = ntuple(m -> group_hook(place, image, m), D)
+        fill_ghosts!(group, GhostSchedule(group, PATCH_OPS); boundary=hooks)
+        unify!(group, UnifySchedule(group))
+        plan = group.means[][2]
+        count = sum(fs -> mesh_mapreduce(x -> 1, +, 0, fs; vars=1, primaries=true),
+                    members)
+        return map(fs -> copy(fs.work), members), count,
+               sum(plan.sendcounts; init=0), sum(plan.recvcounts; init=0)
+    end
+    expected = run(serial)
+    for P in (2, 3)
+        comms = gather_ranks(P)
+        results = on_ranks(P) do r
+            forest = glue_rank_forest(serial, comms[r])
+            got = run(forest)
+            owned = blockrange(forest)
+            same = all(zip(got, expected)) do ((works, _, _, _), (sworks, _, _, _))
+                all(m -> isequal(works[m], selectdim(sworks[m], D + 2, owned)), 1:D)
+            end
+            return same, [g[2] for g in got], [g[3] for g in got], [g[4] for g in got]
+        end
+        @test all(first, results)
+        @test all(r -> r[2] == [e[2] for e in expected], results)
+        @test all(k -> sum(r -> r[4][k], results) > 0, 1:2)
+        @test all(k -> sum(r -> r[3][k], results) == sum(r -> r[4][k], results), 1:2)
+    end
 end

@@ -290,3 +290,14 @@ function TreeAMR.chart_locate(t::FoldingStrip, x)
     return ξ, p, (t.half ? (false, false) : (false, past), t.half && past ? 2 : 0)
 end
 
+
+# The forest of patches `serial` as a rank holds it, over `comm`
+# (`glue_exchange_tests.jl`, `group_tests.jl`).
+function glue_rank_forest(serial::Forest{D,T}, comm) where {D,T}
+    kw = TreeAMR.patch_keywords(serial)
+    # The forest-wide faces and a turn's plane (M21), beside the patches.
+    turn = haskey(kw, :rotating) ? (rotating=kw.rotating,) :
+           haskey(kw, :halfturn) ? (halfturn=kw.halfturn,) : (;)
+    return Forest{T}(kw.patches; N=serial.N, glue=kw.glue, leaves=serial.leaves,
+                     comm=comm, reflecting=TreeAMR.reflecting_faces(serial), turn...)
+end

@@ -7642,6 +7642,92 @@ M12 was decided with Erik, after M7 and before M9b.
     seam, half-turn, glue and unify files pass (9126 tests), and so do
     the local run (quick tier 244 s) and the docs build. No kernel or
     launch path changed.
+  - *Step 4, the group fill.* `exchange_group!` is the pair's fill for
+    any number of members, with what the pair skipped added (stage A,
+    the axis, the glue stage), and the pair's fill and `unify!` run
+    through it; `unify!`, `isunified` and `unified_deviation` take a
+    group, and `UnifySchedule(group)` builds one schedule per member.
+  - *Stage A had not read the chart map.* Step 2 made a chart set with
+    `glue = :interpolate` possible, and stage A read its copy of `A_1`
+    across a glue that exchanges axes as the patch across's `A_1`: its
+    members' columns were the turn's Cartesian column alone. `glue_copies`
+    now composes the glues' chart maps along its way, in the form a
+    schedule's key holds, and a member is read through the column of
+    the pair. With the chart map left out again, the tests of stage A
+    fail on every layout of `PATCH_LAYOUTS`.
+  - *Stage A joint over the members, in one plan.* A copy of a group
+    member's point across a kinked glue may lie in another member, which
+    `glue_copies` had dropped as no point of the set. It keeps every
+    image now (for a set alone the layout check makes that change
+    nothing), and the member holding one is the one the group's tables
+    name. Run member by member, stage A would have exchanged its values
+    in one round per member, whose messages between two ranks carry
+    another member's copies, so the plan is the group's, built from all
+    the members' layouts and kept with the group by forest generation,
+    one round keyed by the target's member and the sender's; a member's
+    schedule only marks that it has one. For one means buffer, the
+    members of a group hold as many variables each, which closure gives
+    wherever a map joins two members.
+  - *Which image is a copy.* The first version kept every image, which
+    changes nothing for a set alone whose schedule passed the layout
+    check, but a fold over the primaries needs no schedule: over a set
+    of mixed centering across a glue that exchanges axes, which no
+    schedule accepts, it counted a copy the set does not have (`glue_tests`,
+    528 against 544). An image is a copy now where the member its map
+    names holds a point there (`copy_filter`), the set itself for a set
+    alone, as before; and since the mask is a set's, a set records the
+    group it was last made a member of (`FieldSet.group`), which its
+    mask follows.
+  - *No refusal of a read of the unwritten ghosts.* The plan had the
+    schedule build refuse a transfer whose source reaches a chart set's
+    ghosts beyond a kinked entry. None can: stage 0 and phase 1 copy
+    nothing across a kinked entry of an interpolated set, and
+    `check_glue_levels` keeps every block within reach of the glue at
+    one level, so no prolongation's stencil reaches them. A chart set's
+    schedule has no glue plan instead (`chart`, which `check_fill`
+    compares), and so needs no atlas and no glue order.
+  - *The direction confirmed.* Step 3 had left open whether a schedule
+    reads a glue in the direction the tables assume. The fill against
+    the brick answers it: expecting the inverse permutation fails on both
+    cyclic layouts, and dropping the sign fails on every layout that
+    reverses an axis.
+  - *Tests* (`group_tests.jl`): an edge group and a face group `(Fρ_a,
+    FS_{ia})`, copied, on the brick cut in two with every layout of
+    `PATCH_LAYOUTS`, against the brick, bit for bit up to the sign,
+    unrefined and to rounding refined beside the glue, and a second
+    `unify!` changing no bit; a `RotationPair` and the `SetGroup` of its
+    sets filled and unified alike; stage A of the two groups interpolated
+    and of a chart one-form alone, perturbed on one patch, as `x₁ + (x₂
+    − x₁)/2` in the brick's frame, with `isunified` before and after and
+    the count over the primaries the brick's; a chart group's ghosts
+    beyond the kink unwritten and every other point the brick's; and
+    stage A over two and three simulated ranks.
+  - *What a pair's first fill cost to compile.* `rotate_tests`, which
+    fills pairs throughout, took 110 s at the gate tier against step 3's
+    91 and 99 s. A pair's fill itself was as fast as before (57–118 µs
+    against 57–58 µs on a refined quadrant), but its first call took
+    2.0 s to compile against 0.67 s, after a set alone's fill had
+    compiled what the two share; step 3's `exchange_pair!`, evaluated on
+    the branch, took 0.27 s. Inference was clean, no `Any` in the body.
+    SnoopCompile's profile put 1.22 s in `exchange_group!` itself, the
+    member loops with everything inlined into one body, and 0.34 s in
+    `grow_to!`, the comprehension that collected the stage tags over a
+    tuple. Each member's step became a function of its own, not inlined,
+    and the tags a plain loop: the first fill 0.69–0.71 s, step 3's 0.61–
+    0.69 s; the first `unify!` 0.22–0.25 s against 0.10 s, the rest spread
+    over the outer call and the two member steps, and left.
+    With the machine otherwise idle, `rotate_tests` took 89 and 90 s
+    against step 3's 93 and 86 s.
+  - *Results.* At the gate tier on the laptop eighteen fill-related files
+    pass (100607 tests, before the copy filter and the split above), and
+    thirteen of them again after it (43375 tests); the local run passes
+    (quick tier 251 s, `group_tests` 21 s of it with all but the first
+    layout in the gate tier, which had taken it to 408 s); the docs
+    build passes; Metal's `gpu_tests` pass on the device only (1037
+    tests, 374 s, before the split, which changes the host's driver
+    alone). The serial `mpi_workload` compiles in 79.8, 82.4 and 81.2 s
+    with 1769 roots against 80.9, 80.8 and 79.6 s with 1748 for `main`,
+    and prints what `main` prints, every line.
 
 ## Downstream checks
 
