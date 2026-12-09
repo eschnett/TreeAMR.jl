@@ -7976,7 +7976,8 @@ M7 files `partition_tests.jl`, `exchange_tests.jl`,
 RK4 step on refined bricks, walls, glues, a mirror at a glue, a seam's
 turn and a pair, and the initial-data cycle and the regrid recipe
 leaving it so), `burgers_tests.jl`, `imex_tests.jl`,
-`type_tests.jl`, `thread_tests.jl`, `mpi_tests.jl` (M7) and
+`type_tests.jl`, `runner_tests.jl` (the shared runner's last lines),
+`thread_tests.jl`, `mpi_tests.jl` (M7) and
 `gpu_tests.jl` (M2–M8). The closed blocks of M22 are tested in
 `closed_tests.jl` (the layout, stage 0, the mask, walls, levels,
 regridding, and the memo of the schedule build), `seam_tests.jl` (the
@@ -8372,8 +8373,9 @@ command line runs whatever its tier.
   the wave in both centerings, Burgers and the staggered conservative
   family; and every stored state unified (`unified_tests.jl`), which is
   the closed blocks' share of the tier.
-  Of the two files that start subprocesses it holds the comparisons
-  themselves, on quick cases of the workloads (the argument `quick`):
+  Of the files that start subprocesses it holds the shared runner's
+  (`runner_tests.jl`) and the comparisons themselves, on quick cases of
+  the workloads (the argument `quick`):
   two cycles of `thread_workload.jl` at one thread and at three, and
   three cases of `mpi_workload.jl` serially and at two ranks.
 - **Gate** is everything else, which is the whole suite: elements,
@@ -8409,29 +8411,29 @@ suite looked at the machine instead, and a plain `Pkg.test()` on a
 laptop of twelve threads started eleven Julia processes
 ([HISTORY.md](HISTORY.md#development-environment-and-ci)).
 `test/runtests.jl` with no file names asks the shared module's
-`suite_plan` for the layout:
-`split_budget` gives a run started with one thread as many processes as
-its budget has cores, and a run started with more threads keeps them,
-up to the budget, in the processes that fit. `pack_groups` splits the
-plain files by their weights, heaviest first into the lightest group; a
-group lighter than a minute of weight gets no process, since each pays
-the shared compilation again; `TREEAMR_TEST_GROUPS` sets the number by
-hand. The two files that start subprocesses of their own
-(`thread_tests.jl`, `mpi_tests.jl`) run in a process of their own after
-the groups, so that their subprocesses do not come on top of them; on a
-budget of 24 cores or more, twelve are set aside for that process
-(`SPAWNING_CORES`, which the suite states, since only it knows what its
-subprocesses are) and it runs beside the groups. Every working process counts against the
-budget, the ranks of an MPI job among them (see the M7 tests above for
-what the MPI test does on which budget), and the thread-independence
-test's second thread count is the budget's, up to four. The process
-that starts the others has loaded neither the package nor the helpers
-and only waits, so it does not count. Each child gets the parent's
-project and, through `Base.julia_cmd()`, its `--check-bounds` and
-`--code-coverage`; the parent prints each one's output when it ends and
-fails a process that fails. `--plain` and `--subprocesses` narrow a run
-to the groups or to the files with subprocesses, which are the two jobs
-CI's quick run has.
+`suite_plan` for the layout: `split_budget` gives a run started with one
+thread as many processes as its budget has cores, and a run started with
+more threads keeps them, up to the budget, in the processes that fit.
+`pack_groups` splits the plain files by their weights, heaviest first
+into the lightest group; a group lighter than a minute of weight gets no
+process, since each pays the shared compilation again;
+`TREEAMR_TEST_GROUPS` sets the number by hand. The files that start
+subprocesses of their own (`runner_tests.jl`, `thread_tests.jl`,
+`mpi_tests.jl`) run in a process of their own after the groups, so that
+their subprocesses do not come on top of them; on a budget of 24 cores
+or more, twelve are set aside for that process (`SPAWNING_CORES`, which
+the suite states, since only it knows what its subprocesses are) and it
+runs beside the groups. Every working process counts against the budget,
+the ranks of an MPI job among them (see the M7 tests above for what the
+MPI test does on which budget), and the thread-independence test's
+second thread count is the budget's, up to four. The process that starts
+the others has loaded neither the package nor the helpers and only
+waits, so it does not count. Each child gets the parent's project and,
+through `Base.julia_cmd()`, its `--check-bounds` and `--code-coverage`;
+the parent prints each one's output when it ends and fails a process
+that fails. `--plain` and `--subprocesses` narrow a run to the groups or
+to the files with subprocesses, which are the two jobs CI's quick run
+has.
 
 A run holds the **machine-wide test lock**
 (`with_test_lock`, a directory `~/.julia/tree-tests.lock` with its
@@ -8442,7 +8444,13 @@ process holds the lock; a lock whose process is gone is removed. A CI
 runner and a Slurm job take none, since their runs are meant to share a
 node (`TREE_TEST_LOCK=0` anywhere else). Every run prints each file's
 wall time, the total, and as its last line whether it passed and in how
-many seconds, which `ci/gate.sh` reads.
+many seconds, which `ci/gate.sh` reads. The processes of a suite print
+theirs under their group's label (`Group 3 of 5: passed in 98 s`, from
+`TREE_TEST_GROUP`), so that the run's own line is the only one that
+starts with the package: the parent copies each group's output into the
+log as the group ends, and a run killed before its own line then has
+none, which `ci/gate.sh` reports as unfinished rather than as a group's
+"passed" ([HISTORY.md](HISTORY.md#development-environment-and-ci)).
 
 What makes any split correct is that **every test file runs on its
 own**, after the helper files. A definition that another test file
@@ -8535,7 +8543,7 @@ profile and the run). On Trillium and Nibi the gate has not run
 [TESTING.md](TESTING.md). A pull request and a push to `main` run the
 **quick** tier on Linux with `check_bounds: yes`, uninstrumented, in two
 jobs of at most ten minutes (a timeout of fifteen): the plain files in
-three processes, and the two files with subprocesses. What GitHub adds
+three processes, and the files with subprocesses. What GitHub adds
 to the local run and the gate is a clean environment resolved from the
 registry, and x86-64 Linux under forced bounds checks. The **scheduled**
 run is the gate tier: daily when `main` got a commit in the last day and

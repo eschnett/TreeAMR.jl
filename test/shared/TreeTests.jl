@@ -362,11 +362,20 @@ end
 The run's last line, the same in every Tree* suite and whether the run
 passed or not, for whatever reads a job's log:
 `TreeAMR tests, gate tier: passed in 412 s`.
+
+A process that `run_suite` started prints its group's label instead
+(`Group 3 of 5: passed in 98 s`), from `TREE_TEST_GROUP`. The parent
+copies each group's output into the log as the group ends, so with the
+package's prefix a run killed before its own last line would show a
+group's "passed" as the run's (eschnett/TreeAMR.jl#68); this way only the
+run's own line starts with the package, and a killed run has none.
 """
 function report_outcome(package::AbstractString, passed::Bool, seconds::Real;
                         io::IO=stdout)
-    println(io, "\n", package, " tests, ", TIER[], " tier: ",
-            passed ? "passed" : "FAILED", " in ", round(Int, seconds), " s")
+    group = get(ENV, "TREE_TEST_GROUP", "")
+    who = isempty(group) ? "$package tests, $(TIER[]) tier" : group
+    println(io, "\n", who, ": ", passed ? "passed" : "FAILED", " in ",
+            round(Int, seconds), " s")
     flush(io)
     return nothing
 end
@@ -490,12 +499,14 @@ end
 # (`Base.julia_cmd()` carries `--check-bounds` and `--code-coverage` but
 # not the threads), its project and `threads` threads. Its output goes to
 # a file the child writes directly, so that stdout and stderr interleave
-# as on a terminal.
+# as on a terminal. `TREE_TEST_GROUP` is its label, which `report_outcome`
+# prints in place of the package's prefix.
 function start_test_process(script, label, files, threads)
     project = Base.active_project()
     path, io = mktemp()
     counts = "$threads,$(Threads.nthreads(:interactive))"
-    cmd = `$(Base.julia_cmd()) --threads=$counts --project=$project $script $files`
+    julia = `$(Base.julia_cmd()) --threads=$counts --project=$project`
+    cmd = addenv(`$julia $script $files`, "TREE_TEST_GROUP" => label)
     proc = run(pipeline(cmd; stdout=io, stderr=io); wait=false)
     return (; label, files, proc, path, io, start=time())
 end

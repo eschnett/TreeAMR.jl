@@ -346,7 +346,10 @@ using .TreeTests
 
 - Every run prints the wall time of each test file, the total, the
   process count it used, and as its last line whether it passed and in
-  how many seconds (`TreeAMR tests, gate tier: passed in 412 s`).
+  how many seconds (`TreeAMR tests, gate tier: passed in 412 s`). The
+  processes a run starts print theirs under their group's label
+  (`Group 3 of 5: passed in 98 s`), so that the run's line is the only
+  one that starts with the package, and a run killed before it has none.
   `TREE_TEST_VERBOSE=1` prints every testset's time, which says what to
   move.
 - A job's timeout is one and a half times its budget: 15 minutes for a
