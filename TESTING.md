@@ -261,6 +261,23 @@ multi-node MPI where a repository has it.
 - Reported as a commit status, context `full`, where the commit is the
   head of a pull request the session opened. Otherwise the session
   reports the result to Erik.
+- **The weekly run** is the app's scheduled task `tree-weekly-full-run`
+  (`~/.claude/scheduled-tasks/tree-weekly-full-run/SKILL.md`) on the
+  laptop, set up 2026-12-09 with Erik's choices: all ten repositories,
+  each once in a week in which its `main` changed;
+  `jobs/full.toml` where there is one, the gate's specs otherwise, the
+  device specs beside them (TreeGRRMHD's `jobs/device-tests.toml` and
+  `jobs/device-mpi.toml`, TreeAMR's `jobs/mpi-gpu.toml`); TreeAMR's
+  downstream and companion suites left to the checks before a release.
+  It runs on `main`, so it reports to Erik and posts no status, and it
+  deletes the studies whose runs all passed and keeps the others. It
+  keeps its record in `~/.local/share/tree-full-runs/`: the commit
+  each repository last ran, and a report each run. A login to a
+  cluster that has expired needs Erik's second factor, and the logins
+  are often down: the task starts daily at 8:00, does nothing once the
+  week's runs are done, and when a site is unreachable it tells Erik at
+  once and waits up to six hours for the reconnect before leaving the
+  rest to the next day.
 
 ## Assigning a test to a tier
 
