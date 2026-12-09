@@ -8009,6 +8009,11 @@ has one such line, its last. No spec changed: the other repositories
 have the fix with the next TreeAMR release, TreeIOHDF5 once its
 `[compat]` lists that version.
 
+The local run's device half on Metal does not count against its five
+minutes (Erik, 2026-12-09). With it, TreeWaveOLDG's local run took
+about 6½ minutes against 4m35 for the CPU half, and TreeHydro's 294 s
+against 226 s; the CPU half is what the five minutes bound.
+
 **Cluster jobs** (2026-11-16, Erik's request). The hand-written
 `bench/symmetry_*.sh` jobs became SimLaunch specs in `jobs/`, following
 SimLaunch's `CONVERTING.md`. Each script had set up its own environment

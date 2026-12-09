@@ -178,7 +178,10 @@ anything is pushed or queued.
   `~/.julia/tree-tests.lock`, and waits for it, saying which process
   holds it. A CI runner and a Slurm job take none (`TREE_TEST_LOCK=0`
   elsewhere).
-- Five minutes from start to finish.
+- Five minutes from start to finish, for the quick tier on the CPU. The
+  device tests on Metal come after it and do not count against the five
+  minutes (Erik, 2026-12-09), though they run under the same budget of
+  cores and the same lock.
 - During development a session runs the test files of what it changed,
   under the same budget and the same lock.
 - Not on the laptop: the gate and full tiers, downstream and companion
