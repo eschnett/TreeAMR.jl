@@ -21,7 +21,9 @@ M24, variables declared as tensor components, is released in 0.3.6,
 ahead of TreeGRRMHD's AMR-16
 ([Variables and their symmetries](#variables-and-their-symmetries)).
 M25, chart components across sets and glues, which is AMR-16, is
-proposed (*Chart components and groups* in the same section).
+implemented on its pull request, eschnett/TreeAMR.jl#67, with
+TreeIOHDF5's side and the release to come (*Chart components and
+groups* in the same section).
 Next is visualization export
 (M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
 decided what and when, the alternatives tried, measurements that later
@@ -2101,8 +2103,8 @@ agree. A transfer multiplies by its column's factor only where the map
 changes the Cartesian axes or projects (`scaled`): a glue's turn of the
 chart axes alone copies, so that the sign of a zero is what it was. The
 action of any signed permutation on components, which derives the
-generators' and which a glue's transition will need (M25's chart
-components), is one function, `variable_action`; a consistent keyword
+generators' and a chart set's tables (`component_tables`), is one
+function, `act` on a map pair, and `variable_action` over a set; a consistent keyword
 declaration need not be any tensor's components, so a set declared by
 keywords alone has only its generators'. `interpolate!`'s derivatives at a folded point are the
 same action on a multi-index, a symmetric tuple of indices
@@ -2121,9 +2123,9 @@ B = TensorField(:B, 2; antisymmetric = (1, 2))      # B^x stored as B_yz
 U = FieldSet(forest, 5; G, components = [ρ[], S[1], S[2], S[3], B[2, 3]])
 ```
 
-The basis belongs to the field, as the keyword `basis`, so that M25
-adds `:chart` without changing the call. It defaults to `:cartesian`,
-the package's standing contract for components (Erik's decision).
+The basis belongs to the field, as the keyword `basis`: `:cartesian`,
+the default and the package's standing contract for components (Erik's
+decision), or `:chart` (M25), per index where they differ.
 
 **Every rank declares the same.** Building a schedule is collective,
 and the ranks compare a hash of what they were given before any search
@@ -2299,10 +2301,11 @@ component, interpolated across a kinked glue, cannot stand in for it.
   number, so the ranks compare the whole group and a schedule serves its
   own member only.
 - *Refused*: `interpolate` of a chart-basis set on a forest of patches,
-  whose values would be in no one patch's basis; and `basis = :chart`
-  itself until the release that delivers the rest, since TreeGRRMHD's
-  prerequisite probe takes its acceptance to mean that AMR-16 has
-  landed.
+  whose values would be in no one patch's basis. And no release accepts
+  `basis = :chart` before the one that delivers the rest, TreeIOHDF5's
+  side included, since TreeGRRMHD's prerequisite probe takes its
+  acceptance to mean that AMR-16 has landed: the branch accepts it, and
+  is released whole.
 
 *The code*: `src/tensors.jl` — `SignedPerm` with `mirror_map`,
 `quarter_turn`, `half_turn` and `fold_map`, `TensorField` and its
@@ -2596,8 +2599,9 @@ the same way. Every write to a block is made on the block's own rank, so each
 rank decides alone, from what it holds; ranks may decide differently,
 which the messages allow (see "Deadlock freedom and message matching").
 A group is permission, not obligation: its stages run one after another
-are the same fill, which is how a `RotationPair`'s merged stages still
-run, and the tests check it — a grouped fill against the same groups
+are the same fill, which is how the merged stages of a `RotationPair`
+and of a `SetGroup` (M25, `exchange_group!`) still run, one stage at a
+time and member by member within it, and the tests check it — a grouped fill against the same groups
 run in reverse level order and against every stage alone, from `NaN`
 ghosts, bit for bit. **(open)** Whether any mesh under the package's
 2:1 balance, which counts edge and corner neighbours, has a level that

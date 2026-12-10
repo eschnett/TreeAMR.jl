@@ -312,6 +312,23 @@ end
     @test act(TreeAMR.MapPair(Q, Q), A[1])[1].indices == act(Q, S[1])[1].indices
 end
 
+@testset "A field declared twice is one field: its components are equal and hash alike" begin
+    # A downstream declares a set's components in one call and compares
+    # them, or looks them up, with those of another; equality by identity
+    # of anything the declaration allocates, such as the basis of each
+    # index, would make the two declarations differ while printing alike.
+    for basis in (:cartesian, :chart, (:cartesian, :chart))
+        declare() = TensorField(:FS, 2; basis)
+        a, b = declare(), declare()
+        @test a == b && isequal(a, b) && hash(a) == hash(b)
+        @test [a[i, j] for i in 1:3 for j in 1:3] == [b[i, j] for i in 1:3 for j in 1:3]
+        @test hash(a[1, 2]) == hash(b[1, 2])
+        @test Dict(a[1, 2] => 1)[b[1, 2]] == 1
+    end
+    @test TensorField(:A, 1; basis=:chart) != TensorField(:A, 1)
+    @test TensorField(:A, 1; basis=:chart) == TensorField(:A, 1; basis=(:chart,))
+end
+
 @testset "A chart basis is refused where it cannot be, with the reason" begin
     # An index symmetry across two bases would not survive a map that turns
     # one kind and not the other; a set with a chart index has no keyword

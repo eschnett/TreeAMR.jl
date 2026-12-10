@@ -7825,6 +7825,44 @@ M12 was decided with Erik, after M7 and before M9b.
     and 95.2 s with 1748 for `main`, and prints what `main` prints; with
     `C2` it has 1878 roots, the group's fill, unify and regrid compiled
     once.
+  - *Step 8, documents and measurements.* `CODE.md`'s status, its
+    passages on `variable_action` and on the basis, the refusal of `basis
+    = :chart` restated as a rule for the release, and the stage groups'
+    passage naming `SetGroup`; `docs/src/index.md`'s *Chart components
+    and groups*, with a group's fill, unify and regrid. No launch path
+    changed after step 7, whose compile timing against `main` stands.
+  - *A field declared twice was two fields.* TreeGRRMHD's gate tier
+    compares the components of the sets it builds with a list declared
+    apart, and six of those comparisons failed, the two sides printing
+    alike: step 2 made a field's basis a vector, one entry per index, and
+    `==` still compared it by identity, so that every field, Cartesian
+    ones too, equalled only the declaration it came from. TreeAMR's own
+    tests had reused one declaration throughout. `==` compares the
+    bases' values now, and `tensor_tests` declares each kind of field
+    twice and compares the fields, their components, their hashes and a
+    `Dict` lookup, which fails without the fix.
+  - *The downstream spec.* `jobs/downstream.toml` had run each
+    downstream's quick tier on a budget of three cores: TreeWave,
+    TreeHydro and TreeGRRMHD have tiers of their own now, which the spec
+    did not name. It sets each one's tier variable to `gate` and
+    `TREE_TEST_CORES` to the node's 64, as TESTING.md asks; it pins Julia
+    1.13, since Symmetry's juliaup default had become 1.14.0-beta2, which
+    the first runs used; and its header copies a downstream from GitHub's
+    `main`, since a local checkout of TreeHydro eight commits behind
+    still took TreeAMR 0.2 and looked unable to run at all, and names
+    this checkout by a relative path, which SimLaunch requires.
+  - *Results.* The gate on Symmetry, on step 7's commit f60c242, before
+    the fix (jobs 632041 and 632083): bounds 425 s, threads 406 s, MPI
+    478 s, device `Float64` 451 s, `Float32` 495 s, device MPI 208 s.
+    Against the branch with the fix, each downstream's gate tier at 8
+    threads on Julia 1.13, on EPYC 7543 nodes: TreeWave 422 tests in
+    1m43 (job 632186), TreeHydro 12,725 in 4m23 with the registered
+    TreeIOHDF5 0.2.7 (632202), TreeGRRMHD 103,530, 30 of them marked
+    broken by the suite, in 11m13 (632227). TreeGRRMHD's step 28, which
+    the plan named, is TreeGRRMHD's own use of chart groups and does not
+    exist yet; its suite, the prerequisite probe included, stands in for
+    it. With the fix the local run passes (quick tier 269 s, `group_tests`
+    33 s and `tensor_tests` 26 s of it).
 
 ## Downstream checks
 
@@ -7844,6 +7882,8 @@ the suite runs slower than on the laptop. Nor did M20's step 4, the
 appendix and interpolated ghosts across a glue: 349 tests in 2m47 at 8
 threads against the M20 checkout (4fcba03, 2026-11-24), on Symmetry (job
 610628, cn110, EPYC 7543), the first run of `jobs/downstream.toml`.
+Nor did M25: its gate tier, 422 tests in 1m43 at 8 threads against the
+M25 branch with step 8's fix (2026-12-09, job 632186, cn108, EPYC 7543).
 
 **TreeHydro.** It is **implemented, not a sketch**: sixteen files in
 `src/`, fourteen test files, two viewers in `bin/`, its own CI and
@@ -7874,7 +7914,10 @@ checkout, at one thread (2026-10-02); nor did M12 (0.1.7), 12447 tests in
 did M20's step 4, 12713 tests in 11m28 at 8 threads against the M20
 checkout (4fcba03, 2026-11-24) on Symmetry (job 610629, cn103, EPYC
 7543, `jobs/downstream.toml`), with TreeIOHDF5 from its M20 branch
-(1a36b15), which saves the appendix. Its own MPI port
+(1a36b15), which saves the appendix. Nor did M25: its gate tier, 12,725
+tests in 4m23 at 8 threads against the M25 branch with step 8's fix
+(2026-12-09, job 632202, cn098, EPYC 7543), with the registered
+TreeIOHDF5 0.2.7. Its own MPI port
 (2026-10-02) found the one TreeAMR bug so far on a rank without blocks —
 the `AllVariables` boundary hook's length check, of which it is the only
 caller — so it needs TreeAMR 0.1.6, which has the fix.

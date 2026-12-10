@@ -617,6 +617,46 @@ plane back into the reduced domain, and [`interpolate!`](@ref) folds a
 point the same way. The reduced balls themselves are TreeMultiPatch's.
 See "Symmetries on patches" in the design document.
 
+### Chart components and groups
+
+On a forest of patches a number that belongs to a mesh element — the
+circulation of a one-form along an edge, a flux through a face — is a
+component in the patch's chart basis (M25): a [`TensorField`](@ref)
+declared with `basis = :chart`, or `basis = (:cartesian, :chart)` for
+the flux of a Cartesian vector through a chart face, one basis per
+index. A glue's axis map permutes and reverses the chart indices, a
+patch's mirror reverses the chart dimension its face is normal to, and
+a turn turns the Cartesian ones. A set with a chart index is declared
+by its `components` alone, since a mirror's action on it differs from
+patch to patch and no `parity` can say it.
+
+An edge or a face set holds the components along one axis, and a glue
+that exchanges two axes carries them onto another set's. Such sets are
+filled together, as a [`SetGroup`](@ref), with one schedule per member:
+
+```julia
+A = TensorField(:A, 1; basis = :chart)              # A_a, by chart axis
+ax = FieldSet(forest, 1; G = 1, centering = edgecentered(2, 1),
+              components = [A[1]], glue = :interpolate)
+ay = FieldSet(forest, 1; G = 1, centering = edgecentered(2, 2),
+              components = [A[2]], glue = :interpolate)
+group = SetGroup(ax, ay)
+schedules = GhostSchedule(group, ops)
+fill_ghosts!(group, schedules)
+unify!(u, (U, group), (UnifySchedule(U), UnifySchedule(group)))
+regrid!(forest, group => schedules; flags)
+```
+
+A group is refused, saying why, where a map carries a component onto
+one no member holds or a member's layout onto another's that does not
+match. Across a kinked glue an element on the glued face is averaged
+over its copies, whichever member holds each; a chart component's
+ghosts beyond the kink are not written, so the application writes them,
+or the set has none. Inside a tuple of sets a group stands for its
+members, in order, for the state functions, and a
+[`RotationPair`](@ref) is the group of two a brick's quarter turn makes.
+See "Chart components and groups" in the design document.
+
 ## Conservation at coarse-fine faces
 
 With one global timestep, a conservative scheme needs only that the flux

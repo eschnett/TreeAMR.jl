@@ -257,7 +257,7 @@ TreeWave is the cheap check; TreeHydro is the thorough one, worth it for
 anything that touches the exchange, the interface restriction or the
 operators, because it is the only place conservation at coarse-fine
 faces is exercised by a real scheme rather than by Burgers in `test/`.
-Until a downstream has tiers of its own its whole suite runs. What each
+Each downstream runs its gate tier, which the spec names. What each
 downstream calls is under "Downstream applications" in `CODE.md`.
 
 Companion checks, the same way. A pull request that changes the

@@ -204,7 +204,7 @@ index_groups(spec) = throw(ArgumentError(
     "got $(repr(spec))"))
 
 Base.:(==)(a::TensorField, b::TensorField) =
-    a.name === b.name && a.rank == b.rank && a.groups == b.groups && a.basis === b.basis
+    a.name === b.name && a.rank == b.rank && a.groups == b.groups && a.basis == b.basis
 Base.hash(f::TensorField, h::UInt) = hash((f.name, f.rank, f.groups, f.basis), h)
 
 function Base.show(io::IO, f::TensorField)

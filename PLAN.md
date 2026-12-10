@@ -650,7 +650,9 @@ their symmetries" in
 
 ### M25 — Chart components across sets and glues
 
-*(Proposed 2026-12-07, with Erik's decisions of that day. Requested by
+*(Implemented on eschnett/TreeAMR.jl#67 through its step 8, 2026-12-09:
+TreeIOHDF5's side, step 9, and the release remain. Proposed 2026-12-07,
+with Erik's decisions of that day. Requested by
 TreeGRRMHD as its AMR-16, restated on M24's terms in its `CODE.md` on
 eschnett/TreeGRRMHD.jl#31, with the symmetries on patches that its
 request lets land later taken in. The design is *Chart components and
