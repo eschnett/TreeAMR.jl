@@ -1955,7 +1955,15 @@ declared up front:
   On a forest of patches `forest.roots` and `forest.extents` are patch
   1's, and everything that needs a patch goes through the accessors
   (`patch_roots`, `patch_extents`, `patch_firstroot`, `npatches`,
-  `nroots`, `ispatched`). `root_position(forest, root)` is the position
+  `nroots`, `ispatched`), and the connectivity itself through
+  `patch_conn`, never `forest.conn` tested or asserted against
+  `Patches` or `Patches{D}`. The field is typed `Connectivity{D}`, and
+  against a `UnionAll` the test is a subtype check and the field read a
+  lookup by name at run time, about 100 ns each against under one for
+  the concrete `Patches{D,T}` the forest always holds, which the
+  per-point loops of a schedule's build pay millions of times
+  ([Finite differences across a glue](#finite-differences-across-a-glue),
+  *What the build costs*). `root_position(forest, root)` is the position
   within the root's own patch; `root_index(forest, pos)` refuses on more
   than one patch, where a position names a root in each of them, and
   `root_index(forest, p, pos)` names the patch; `block_origin` reads its
@@ -4814,6 +4822,35 @@ posts its receives before it waits. Nothing in that order comes from a
 test counts them). Over three ranks the kinked torus's fill sends 1299
 ghosts and comes out bit for bit the serial one, under MPI as over
 simulated ranks.
+
+**What the build costs.** The plan is built again with every schedule,
+so after every regrid ([Regridding](#regridding)), and on a large
+patched mesh it is most of a schedule's build. The location and the
+stencils run in threaded chunks of regions, stage A's search in
+threaded chunks of blocks, each chunk into its own buffer, concatenated
+in chunk order, so that the plan is the same at any thread count. Each
+chunk forms the forest's `PointGeometry` and patch table once and
+locates every ghost against them; `locate_point(forest, ::PatchPoint)`
+forms both for its one point, a scan of every leaf and every patch, and
+is not for a loop. Every read of the connectivity goes through
+`patch_conn` and `ispatched` ([Domain and
+boundaries](#domain-and-boundaries) says why). On the thirteen-patch ball with one
+root refined (1632 leaves, 3D vertex-centered, `G = 2`, `p = 4`, glue
+order 6, the CPU back end, Apple M3 Pro while other work ran):
+
+| `N` | threads | `GhostSchedule` | of it, stage A |
+|---|---|---|---|
+| 8 | 8 | 0.64 s | 0.05 s |
+| 12 | 8 | 0.99 s | 0.11 s |
+| 16 | 8 | 1.62 s | 0.17 s |
+| 16 | 1 | 2.97 s | 0.36 s |
+
+What is left is the location and the stencils, per ghost, at about
+`G·(N + 1 + 2G)²` ghosts a glued block face. Whether to carry the
+located ghosts over a regrid rather than locate them again is open
+([Open questions](#open-questions)); [HISTORY.md](HISTORY.md#what-the-ghost-fill-costs)
+has the downstream measurement that found the cost and the numbers
+before.
 
 **The kernel** sums the tensor product of `D` weight vectors, one
 dimension at a time, each loop as long as the stencil's width there:
@@ -8749,6 +8786,23 @@ Remaining, none blocking before their milestone:
   evaluations — went with the two-launch reduction: the norm is 7 % of
   an RHS evaluation on Metal and 10 % on the H200, measured under
   [Parallelism](#parallelism).
+- **(open)** *Carrying the glue plan over a regrid.* A schedule built
+  after a regrid locates every interpolated ghost again, though
+  `regrid!` keeps every block within reach of a kinked glue at its level
+  ("No refinement boundary at a glue" under
+  [Finite differences across a glue](#finite-differences-across-a-glue)),
+  so where the refined region stays away from the glue the located
+  ghosts, their stencils and stage A's members change only by the
+  renumbering of the blocks. On the thirteen-patch ball the build is
+  1.6 s at `N = 16` on eight threads (*What the build costs*, same
+  section). Carrying the plan over would key it by leaf rather than by
+  block index, and would have to be invalidated by a changed atlas,
+  layout, centering, ghost width or order, and by a change of owner
+  under MPI. Whether the remaining cost is worth that waits for the
+  downstream that measured it to measure again: TreeConformalGravity
+  regrids every 0.05 time units, and before the build was made cheaper
+  a move cost about 71 of its RK4 steps at `N = 16` (HISTORY.md, *What
+  the ghost fill costs*).
 - **Higher-order outflow.** An outflow face repeats the nearest owned
   row, which is first order at the face (see
   [Domain and boundaries](#domain-and-boundaries)). Linear or quadratic

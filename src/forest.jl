@@ -859,7 +859,7 @@ end
 # which is rebuilt from `forest.roots` and `seam_keywords`, as before M17.
 function patch_keywords(forest::Forest{D,T}) where {D,T}
     forest.conn isa OneBrick && return nothing
-    conn = forest.conn::Patches{D,T}
+    conn = patch_conn(forest)
     # A patch's own faces (M21) are those the forest-wide keywords do not
     # set; every patch gets the two fields when some patch has one, so the
     # list stays of one type, and none when no patch does, so a forest
@@ -900,13 +900,21 @@ function patch_keywords(forest::Forest{D,T}) where {D,T}
 end
 
 # Whether the forest is made of patches (M17), and how many it has.
-ispatched(forest::Forest) = forest.conn isa Patches
-npatches(forest::Forest) = forest.conn isa Patches ? length(forest.conn.roots) : 1
+# `patch_conn` is its connectivity there, as the concrete `Patches{D,T}` it
+# always is (the forest's own `T`, from `patch_connectivity`). Every read
+# goes through these two: a test or an assertion against `Patches` or
+# `Patches{D}`, which are `UnionAll`s, is a subtype check and a field read
+# by name at run time, about 100 ns each, which the per-point paths of a
+# schedule's build (location, stencils, stage A) pay millions of times.
+@inline ispatched(forest::Forest{D,T}) where {D,T} =
+    getfield(forest, :conn) isa Patches{D,T}
+@inline patch_conn(forest::Forest{D,T}) where {D,T} = getfield(forest, :conn)::Patches{D,T}
+npatches(forest::Forest) = ispatched(forest) ? length(patch_conn(forest).roots) : 1
 
 # The total number of roots, over every patch.
 nroots(forest::Forest{D}) where {D} =
-    forest.conn isa Patches ?
-    (conn = forest.conn::Patches{D}; last(conn.firstroot) + prod(last(conn.roots))) :
+    ispatched(forest) ?
+    (conn = patch_conn(forest); last(conn.firstroot) + prod(last(conn.roots))) :
     prod(forest.roots)
 
 """
@@ -921,20 +929,20 @@ position, that says which of the application's maps a block is under; see
 [`block_patches`](@ref) for every block at once.
 """
 patch(forest::Forest{D}, root::Integer) where {D} =
-    forest.conn isa Patches ?
-    searchsortedlast((forest.conn::Patches{D}).firstroot, Int(root)) : 1
+    ispatched(forest) ?
+    searchsortedlast(patch_conn(forest).firstroot, Int(root)) : 1
 patch(forest::Forest{D}, k::MortonKey{D}) where {D} = patch(forest, k.root)
 
 # The roots and extents of patch `p`: the forest's own on a forest of one
 # brick.
 patch_roots(forest::Forest{D}, p::Integer) where {D} =
-    forest.conn isa Patches ? (forest.conn::Patches{D}).roots[p] : forest.roots
+    ispatched(forest) ? patch_conn(forest).roots[p] : forest.roots
 patch_extents(forest::Forest{D,T}, p::Integer) where {D,T} =
-    forest.conn isa Patches ? (forest.conn::Patches{D,T}).extents[p] : forest.extents
+    ispatched(forest) ? patch_conn(forest).extents[p] : forest.extents
 
 # The first flat root index of patch `p`.
 patch_firstroot(forest::Forest{D}, p::Integer) where {D} =
-    forest.conn isa Patches ? (forest.conn::Patches{D}).firstroot[p] : 0
+    ispatched(forest) ? patch_conn(forest).firstroot[p] : 0
 
 # The `rotating` keyword, checked, as the forest stores it: `(0, 0)` for
 # none. Each refusal says why the seam cannot be glued that way (CODE.md,
@@ -1172,7 +1180,7 @@ end
 function glue_conformity(forest::Forest{D}, i::Int, k::MortonKey{D}, nb::MortonKey{D},
                          δ::NTuple{D,Int}, crossing) where {D}
     p, d, s = glue_face(crossing.glue, D)
-    entry = (forest.conn::Patches{D}).glue[crossing.glue]
+    entry = patch_conn(forest).glue[crossing.glue]
     side(s) = s == 1 ? "low" : "high"
     return "the leaves are not conforming at a glued face: leaf $i, $k, in patch $p, " *
            "touches $nb across the $(side(s)) face of dimension $d of patch $p, glued " *
@@ -1350,7 +1358,7 @@ end
 # The patches and the glue table as integers and strings, which hash the
 # same in every process.
 function connectivity_digest(forest::Forest{D,T}) where {D,T}
-    conn = forest.conn::Patches{D,T}
+    conn = patch_conn(forest)
     return (conn.roots, conn.extents,
             [(e.patch, e.face, Int.(e.perm), e.flip, e.offset, Int(e.turn))
              for e in conn.glue],
@@ -1607,7 +1615,7 @@ iscrossing(c::Crossing) = c.turns != 0 || c.glue != 0
 # gather form of `GlueEntry`: axis `a` beyond the glue is axis `perm[a]`
 # of the asking block, reversed where `flip[a]`.
 function glue_axes(forest::Forest{D}, c::Crossing) where {D}
-    conn = forest.conn::Patches{D}
+    conn = patch_conn(forest)
     entry = conn.glue[c.glue]
     c.glue2 == 0 && return entry.perm, entry.flip
     # Two faces crossed: axis `a` beyond the second is axis `perm2[a]`
@@ -1630,8 +1638,8 @@ crossing_patch(conn::Patches, c::Crossing) =
 # a forest whose only mirrors are the forest-wide keywords keeps the
 # brick's fold in chart coordinates.
 function symmetric_patches(forest::Forest{D}) where {D}
-    forest.conn isa Patches || return false
-    conn = forest.conn::Patches{D}
+    ispatched(forest) || return false
+    conn = patch_conn(forest)
     conn.turnplane != (0, 0) && return true
     faces = getfield(forest, :faces)
     for p in eachindex(conn.roots), d in 1:D, s in 1:2
@@ -1645,8 +1653,8 @@ end
 # two mirror labels, or `nothing` for none and on a brick, whose seam is
 # `rotating_dims` and `halfturn_dims`.
 function patch_turn(forest::Forest{D}) where {D}
-    forest.conn isa Patches || return nothing
-    conn = forest.conn::Patches{D}
+    ispatched(forest) || return nothing
+    conn = patch_conn(forest)
     conn.turnplane == (0, 0) && return nothing
     return (Int.(conn.turnplane), conn.half)
 end
@@ -1665,15 +1673,15 @@ end
 # the column of a field set's `rotvars` and of its factor table.
 crossing_turns(forest::Forest{D}, c::Crossing) where {D} =
     c.turns != 0 ? Int(c.turns) :
-    c.glue != 0 ? glue_turn(forest.conn::Patches{D}, c) : 0
+    c.glue != 0 ? glue_turn(patch_conn(forest), c) : 0
 
 # Whether a forest of patches has a kinked glue entry (M21): one with no
 # turn, which a set with `glue = :interpolate` interpolates across. A
 # forest whose glues are all turned has none, and such a set is filled
 # there as one that copies, with no glue plan, no atlas and no stage A.
 haskinked(forest::Forest{D}) where {D} =
-    forest.conn isa Patches &&
-    any(e -> e.patch != 0 && e.turn == 0, (forest.conn::Patches{D}).glue)
+    ispatched(forest) &&
+    any(e -> e.patch != 0 && e.turn == 0, patch_conn(forest).glue)
 
 # Whether a set with glue mode `glue` over `forest` is interpolated
 # across some glue: on a forest of patches with a kinked entry (M20, M21).
@@ -1685,7 +1693,7 @@ interpolates(forest::Forest, glue::Symbol) =
 # A turned entry is aligned, and copied for every set.
 function iskinked(forest::Forest{D}, c::Crossing) where {D}
     c.glue == 0 && return false
-    conn = forest.conn::Patches{D}
+    conn = patch_conn(forest)
     conn.glue[c.glue].turn == 0 && return true
     return c.glue2 != 0 && conn.glue[c.glue2].turn == 0
 end
@@ -1787,7 +1795,7 @@ end
 # and, through them, everything else go through it. On a forest of
 # patches (M17) the step is `glued_anchor`'s instead.
 function neighbor_anchor(forest::Forest{D}, k::MortonKey{D}, δ::NTuple{D,Int}) where {D}
-    forest.conn isa Patches && return glued_anchor(forest.conn::Patches{D}, k, δ)
+    ispatched(forest) && return glued_anchor(patch_conn(forest), k, δ)
     lvl = level(k)
     g, r = stepped_node(forest, k, δ)
     for d in 1:D
@@ -1935,7 +1943,7 @@ Base.propertynames(forest::Forest, private::Bool=false) =
 # whether a field set over it must declare a parity. An outflow face
 # needs none. On a forest of patches, any patch's (M21).
 hasreflecting(forest::Forest{D}) where {D} =
-    forest.conn isa Patches ? ReflectingFace in (forest.conn::Patches{D}).kinds :
+    ispatched(forest) ? ReflectingFace in patch_conn(forest).kinds :
     any(f -> ReflectingFace in f, forest.faces)
 
 # The kind and the mirror label of face `side` of dimension `d` of patch
@@ -1943,11 +1951,11 @@ hasreflecting(forest::Forest{D}) where {D} =
 # face, and on a forest of patches the patch's, which folds in the
 # forest-wide keywords. The label is 0 for a face that is no mirror.
 facekind(forest::Forest{D}, p::Integer, d::Integer, side::Integer) where {D} =
-    forest.conn isa Patches ? (forest.conn::Patches{D}).kinds[glue_slot(p, d, side, D)] :
+    ispatched(forest) ? patch_conn(forest).kinds[glue_slot(p, d, side, D)] :
     getfield(forest, :faces)[d][side]
 function mirror_label(forest::Forest{D}, p::Integer, d::Integer, side::Integer) where {D}
-    forest.conn isa Patches &&
-        return Int((forest.conn::Patches{D}).labels[glue_slot(p, d, side, D)])
+    ispatched(forest) &&
+        return Int(patch_conn(forest).labels[glue_slot(p, d, side, D)])
     return getfield(forest, :faces)[d][side] == ReflectingFace ? Int(d) : 0
 end
 
@@ -1955,8 +1963,8 @@ end
 # a reflecting face on a brick, the labels of the patches' mirror faces on
 # a forest of patches. A field set declares a parity under each.
 function mirrored_labels(forest::Forest{D}) where {D}
-    forest.conn isa Patches || return map(any, reflecting_faces(forest))
-    labels = (forest.conn::Patches{D}).labels
+    ispatched(forest) || return map(any, reflecting_faces(forest))
+    labels = patch_conn(forest).labels
     return ntuple(k -> Int8(k) in labels, D)
 end
 
