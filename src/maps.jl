@@ -158,7 +158,7 @@ function build_catalogue(forest::Forest{D}) where {D}
     walls = Vector{Vector{Tuple{Int,Int}}}()       # (dimension, label), by patch
     Q, H = forest_turns(forest)
     if ispatched(forest)
-        conn = forest.conn::Patches{D}
+        conn = patch_conn(forest)
         for p in eachindex(conn.roots)
             own = Tuple{Int,Int}[]
             for d in 1:D, side in 1:2

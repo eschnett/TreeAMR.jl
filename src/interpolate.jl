@@ -596,7 +596,7 @@ end
 
 # The folds of patch `p`'s faces, at `2(d - 1) + side`.
 function face_folds(::Type{T}, forest::Forest{D}, p::Int) where {T,D}
-    conn = forest.conn::Patches{D}
+    conn = patch_conn(forest)
     ext = conn.extents[p]
     w = (ext[1][2] - ext[1][1]) / conn.roots[p][1]
     return ntuple(2D) do i
@@ -879,8 +879,11 @@ belongs to the last leaf there. Along a periodic dimension `x` is wrapped into t
 domain first, beyond a reflecting face it is mirrored once, and beyond a
 rotating seam (M12) it is turned back into the quadrant by as many
 quarter turns as it lay away — which is where [`interpolate`](@ref)
-reads its value. `O(D·maxlevel + log nleaves)`:
-one binary search over the sorted leaves.
+reads its value. The search is `O(D·maxlevel + log nleaves)`, one
+binary search over the sorted leaves, but each call first forms the
+forest's geometry, which scans every leaf for the finest level (and on
+a forest of patches tabulates the patches): to locate many points, call
+[`locate`](@ref), which forms it once for all of them.
 
 On a forest of patches (M17) a point is a [`PatchPoint`](@ref)`(ξ, p)`,
 located in patch `p` alone; a plain position is refused there.
@@ -894,10 +897,17 @@ function locate_point(forest::Forest{D,R}, x) where {D,R}
     return locate_leaf(forest.leaves, g, xf)
 end
 
-function locate_point(forest::Forest{D,R}, x::PatchPoint) where {D,R}
+locate_point(forest::Forest{D,R}, x::PatchPoint) where {D,R} =
+    locate_point(forest, PointGeometry(R, forest), patch_table(R, forest), x)
+
+# `locate_point` of a `PatchPoint` with the forest's geometry and patch
+# table given: both depend on the forest alone, and building them is
+# `O(nleaves + npatches)`, so a caller locating many points builds them
+# once (`locate_glue_ghosts`, a schedule's ghost by ghost).
+function locate_point(forest::Forest{D}, g::PointGeometry, table, x::PatchPoint) where {D}
     pointdims(x) == D || throw(ArgumentError(
         "a point in a $D-dimensional forest has $D coordinates, got $(pointdims(x))"))
-    gp, ξ, p, known = point_geometry(PointGeometry(R, forest), patch_table(R, forest), x)
+    gp, ξ, p, known = point_geometry(g, table, x)
     known || throw(unknown_patch(forest, x, 1))
     xf, _, _, ok = fold_point(gp, ξ)
     ok || return nothing

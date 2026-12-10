@@ -989,7 +989,7 @@ end
 # stencils read, whatever asked for them, the application or the buffer.
 function keep_glued!(marks::Vector{RegridFlag}, forest::Forest{D},
                      read::Vector{Int}) where {D}
-    conn = forest.conn::Patches{D}
+    conn = patch_conn(forest)
     # A turned face (M21) is aligned, copied for every set, and regrids
     # freely: only a kinked one keeps its leaves.
     for (i, k) in enumerate(forest.leaves)
@@ -1005,7 +1005,7 @@ end
 # stencils read: what 2:1 balance carried there from a refinement nearby.
 function check_glue_kept(forest::Forest{D}, newleaves::Vector{MortonKey{D}},
                          read::Vector{Int}) where {D}
-    conn = forest.conn::Patches{D}
+    conn = patch_conn(forest)
     for i in read
         k = forest.leaves[i]
         insorted(k, newleaves) && continue

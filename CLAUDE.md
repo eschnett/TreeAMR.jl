@@ -106,8 +106,8 @@ JULIA_NUM_PRECOMPILE_TASKS=3 julia --project=. -e 'using Pkg; Pkg.test()'
 The local run's device half is `gpu_tests.jl` on Metal, on the device
 only, in a scratch environment that has Metal beside the test
 dependencies (the file's header says how to make one; the test
-environment must not gain a device package). It is not yet timed
-against the local budget:
+environment must not gain a device package). It does not count
+against the local run's five minutes (TESTING.md):
 
 ```bash
 TREEAMR_TEST_BACKEND=metal TREEAMR_TEST_DEVICE_ONLY=1 julia --project=<env> test/runtests.jl gpu_tests
@@ -490,7 +490,10 @@ the one that says why.
   **rotating seams are oriented transfers**; the boundary hook sees only
   outer faces ("Domain and boundaries", "Ghost filling"). The face kinds
   live in `forest.faces`; inside the package read them through
-  `reflecting_faces`, `outflow_faces` and `facekind`. `forest.reflecting`
+  `reflecting_faces`, `outflow_faces` and `facekind`, and a forest's
+  patches through `patch_conn` and `ispatched`, never `forest.conn`
+  tested against `Patches`, which costs 100 ns a read ("Domain and
+  boundaries"). `forest.reflecting`
   stays a property, through `getproperty`, because physics packages
   read it.
 - **Neighbor finding is asymmetric across levels**: ghost filling is

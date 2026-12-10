@@ -6,15 +6,13 @@ Tree* repository; each repository's `CLAUDE.md` links to this file and
 states only what is its own (see [What each repository
 records](#what-each-repository-records)).
 
-**In force in TreeAMR; a draft for the other repositories.** Until a
-repository has its tiers, its present rules hold
-([Transition](#transition)). [Status of this
-draft](#status-of-this-draft) says what Erik has decided and what is
-proposed.
+**In force in every Tree* repository** since 2026-12-09; how each
+changed over is in [HISTORY.md](HISTORY.md), "Development environment
+and CI", *Test tiers and budgets*, which also has what Erik decided
+and when; he accepted these rules as a whole on 2026-12-09.
 
 **Contents**
 
-- [Status of this draft](#status-of-this-draft)
 - [Principles](#principles)
 - [Tiers and runs](#tiers-and-runs)
   - [The three tiers](#the-three-tiers)
@@ -30,46 +28,6 @@ proposed.
 - [Budgets](#budgets)
 - [Keeping every tier green](#keeping-every-tier-green)
 - [What each repository records](#what-each-repository-records)
-- [Transition](#transition)
-
-## Status of this draft
-
-Erik decided (2026-12-02):
-
-- GitHub CI on a pull request finishes in 5 minutes, or in 10 where
-  installing and compiling make 5 infeasible.
-- A longer run on GitHub, about an hour, on a schedule.
-- A standing rule that certain tests run on a cluster (Symmetry, Fir,
-  Nibi or Trillium) before a pull request is merged: 5 to 10 minutes,
-  CPU and GPU, threads and MPI, one architecture. The wait in the queue
-  does not count.
-- A standing rule that certain tests run on the laptop (macOS, arm64,
-  Metal): 5 minutes, at most 3 cores, and a limit on total memory whose
-  number is not fixed.
-- An extensive suite on a cluster, which may take longer, before a major
-  new feature is accepted.
-- A session may post a commit status from a cluster run on a pull
-  request it opened.
-- The rules live in TreeAMR and the other Tree* repositories use them.
-
-And, on the draft's open questions, the same day:
-
-- The laptop's limit is 8 GB resident in total, which is three test
-  processes.
-- The scheduled run is daily when `main` changed and weekly regardless.
-- The full run is due before a milestone's pull request is merged and
-  before a release that breaks the API, and once a week, submitted by a
-  scheduled session.
-- A red scheduled run blocks releases, not merges: a macOS job that is
-  not assigned a runner turns the run red, and that must not stop work.
-- `main` requires the `gate` status through branch protection.
-- The laptop gets no tier of its own; a fourth tier is too complicated.
-- The shared test code lives in TreeAMR.
-- A suite whose test files depend on each other is split, so that every
-  file runs on its own.
-
-Everything else below is proposed. When the draft is accepted this
-section goes to `HISTORY.md`.
 
 ## Principles
 
@@ -179,7 +137,10 @@ anything is pushed or queued.
   `~/.julia/tree-tests.lock`, and waits for it, saying which process
   holds it. A CI runner and a Slurm job take none (`TREE_TEST_LOCK=0`
   elsewhere).
-- Five minutes from start to finish.
+- Five minutes from start to finish, for the quick tier on the CPU. The
+  device tests on Metal come after it and do not count against the five
+  minutes (Erik, 2026-12-09), though they run under the same budget of
+  cores and the same lock.
 - During development a session runs the test files of what it changed,
   under the same budget and the same lock.
 - Not on the laptop: the gate and full tiers, downstream and companion
@@ -262,6 +223,23 @@ multi-node MPI where a repository has it.
 - Reported as a commit status, context `full`, where the commit is the
   head of a pull request the session opened. Otherwise the session
   reports the result to Erik.
+- **The weekly run** is the app's scheduled task `tree-weekly-full-run`
+  (`~/.claude/scheduled-tasks/tree-weekly-full-run/SKILL.md`) on the
+  laptop, set up 2026-12-09 with Erik's choices: all ten repositories,
+  each once in a week in which its `main` changed;
+  `jobs/full.toml` where there is one, the gate's specs otherwise, the
+  device specs beside them (TreeGRRMHD's `jobs/device-tests.toml` and
+  `jobs/device-mpi.toml`, TreeAMR's `jobs/mpi-gpu.toml`); TreeAMR's
+  downstream and companion suites left to the checks before a release.
+  It runs on `main`, so it reports to Erik and posts no status, and it
+  deletes the studies whose runs all passed and keeps the others. It
+  keeps its record in `~/.local/share/tree-full-runs/`: the commit
+  each repository last ran, and a report each run. A login to a
+  cluster that has expired needs Erik's second factor, and the logins
+  are often down: the task starts daily at 8:00, does nothing once the
+  week's runs are done, and when a site is unreachable it tells Erik at
+  once and waits up to six hours for the reconnect before leaving the
+  rest to the next day.
 
 ## Assigning a test to a tier
 
@@ -290,7 +268,7 @@ multi-node MPI where a repository has it.
   tier, so that a suite splits over processes and over jobs. A
   definition that a second test file uses lives in a helper file, never
   in a test file. A suite that is one list of includes in a required
-  order is split this way as part of its changeover: on a budget of
+  order is split this way before it gets its tiers: on a budget of
   three cores one process compiles a third of what three do.
 
 ## Shared test code
@@ -347,7 +325,10 @@ using .TreeTests
 
 - Every run prints the wall time of each test file, the total, the
   process count it used, and as its last line whether it passed and in
-  how many seconds (`TreeAMR tests, gate tier: passed in 412 s`).
+  how many seconds (`TreeAMR tests, gate tier: passed in 412 s`). The
+  processes a run starts print theirs under their group's label
+  (`Group 3 of 5: passed in 98 s`), so that the run's line is the only
+  one that starts with the package, and a run killed before it has none.
   `TREE_TEST_VERBOSE=1` prints every testset's time, which says what to
   move.
 - A job's timeout is one and a half times its budget: 15 minutes for a
@@ -390,37 +371,3 @@ and the measured time of each run.
 
 The header comment of each `CI.yml` says which runs the workflow holds
 and points here.
-
-## Transition
-
-Until a repository has its tiers, its present rules hold, the full suite
-on the laptop before a pull request among them. TreeAMR has them
-(`CODE.md`, "Tests"); the four repositories furthest over the quick
-budget come next, then the rest, which mostly need the default tier,
-the core budget and a gate spec.
-
-Pull-request runs on GitHub as of 2026-12-02, slowest job, against the
-10-minute budget, before any repository had these tiers:
-
-| Repository | Now | Tiers today |
-|---|---|---|
-| TreeWaveOLDG | 71–125 min | none |
-| TreeAMR | 39–70 min | none |
-| TreeGeneralizedHarmonic | 20–54 min | `quick`, `full`, `mpi` |
-| TreeGRRMHD | 18–45 min | `quick`, `threaded`, `full`, `mpi` |
-| TreeHydro | 16–24 min | none |
-| TreeWave | 11–17 min | none |
-| TreeIOHDF5 | 11–14 min | none |
-| TreeBSSN | 8–12 min | none |
-| TreeWaveGR | 7 min | none |
-| TreeMultiPatch | 1–3 min | none |
-
-TreeGeneralizedHarmonic's and TreeGRRMHD's `quick` tiers were defined by
-what they leave out, not by a budget, and their default is `full`; both
-change. TreeGeneralizedHarmonic's files are included in an order they
-depend on (runs written once in a helper that later files build on), so
-its changeover starts by making each file run on its own, as TreeAMR's
-did on 2026-11-06 (`HISTORY.md`, "Parallel groups"). Their `ci/full-suite.sh` already posts a commit status from a
-cluster run and is the model for the gate's.
-
-When the transition is done this section goes to `HISTORY.md`.

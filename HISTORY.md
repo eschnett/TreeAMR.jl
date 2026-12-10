@@ -318,6 +318,25 @@ That the per-launch allocation is KernelAbstractions' corrected the downstream b
 
 The one-tap skip for a column with one nonzero weight was added in M13 step 1 (2026-10-19), for the same downstream report: every prolonged point summed the full `6³` tensor product, where a vertex-centered fine face slab has about 53 taps with a nonzero weight, so the plan expected about 4× on vertex-centered prolongation. It first ran on every backend. Measured on Symmetry on 2026-10-19 on the downstream's nested mesh, it made each prolongation stage 3.7× faster on one EPYC thread but 2.27× slower on an H200, so the same day the flat launch, a device's, was made to take the full sum, and the CPU's shaped launch kept the skip; the numbers and the likely causes, which were not profiled, are in [CODE.md](CODE.md#what-the-ghost-fill-costs) ("A column with one nonzero weight takes one tap"). Both forms compute the same bits for finite data, so no result changed.
 
+**The glue plan's build after a regrid** (2026-12-10). A downstream report from TreeConformalGravity measured a regrid on the thirteen-patch ball: 5³ roots a patch, one root of the central cube refined (1632 leaves), ten vertex-centered fields, `G = 2`, `p = 4`, glue order 6, the refined root moving between two interior positions every 0.05 time units with a collar of coarse roots between it and the patch faces. Run on Fir, one H100 and eight threads of an EPYC 9454 (jobs 9589913, 9590399 and 9590477; TreeAMR 0.3.7 at `5e598346`, TreeMultiPatch `eb9a3380`, TreeConformalGravity `03506a5`, Julia 1.13.4, CUDA.jl 6.4.2; the tables under `fir:/scratch/eschnett/claude/studies/treecg-repeat-regrid/`), rebuilding the `GhostSchedule` was almost all of a move, and a move cost 71–91 RK4 steps:
+
+| `N` | move | `GhostSchedule`, median [min, max] | share | `regrid!` |
+|---|---|---|---|---|
+| 8 | 5.07 s | 4.86 [4.74, 5.09] s | 96.0 % | 11.5 ms |
+| 12 | 9.51 s | 8.98 [8.96, 10.12] s | 94.3 % | 15.0 ms |
+| 16 | 17.41 s | 16.24 [16.00, 16.42] s | 93.2 % | 20.4 ms |
+
+The report suspected the location of the interpolated ghosts or stage A's search and proposed carrying the located ghosts over a regrid, which the M20 review had proposed too (M20 step 4 below). It was reproduced on the laptop's CPU with the same forest and set, and the profile named neither. Two things made a build of that mesh 8.66 s at `N = 16` on eight threads and 32.95 s on one. `locate_glue_ghosts` called `locate_point(forest, ::PatchPoint)` once per ghost, and each call formed the forest's `PointGeometry`, a scan of every leaf for `maxlevel`, and its patch table, an entry per patch. And every patch accessor (`patch`, `patch_roots`, `patch_firstroot`, `facekind`, …) tested `forest.conn isa Patches` and asserted `::Patches{D}`, `UnionAll`s, which cost 94 ns a call against 0.6 ns for the concrete `Patches{D,T}`. Stage A's search, serial then, was 0.76 s of the 32.95. The fix: the geometry and the table formed once per chunk, the connectivity read through `patch_conn` and `ispatched`, which assert the concrete type, a closure in `fold_patch_point` that boxed the reassigned point given a binding of its own, and stage A's search threaded by blocks. Measured the same way (Apple M3 Pro, while other work ran):
+
+| `N` | threads | before | after |
+|---|---|---|---|
+| 8 | 8 | 2.94 s | 0.64 s |
+| 12 | 8 | 5.38 s | 0.99 s |
+| 16 | 8 | 8.66 s | 1.62 s |
+| 16 | 1 | 32.95 s | 2.97 s |
+
+Every field of the schedule but the forest and its generation hashed the same before and after, at one and at eight threads, at `N = 8` and `12`. The Fir measurement has not been repeated with the fix, and whether to carry the plan over a regrid stayed open ([CODE.md](CODE.md#open-questions)).
+
 ### The copy kernels on a device
 
 Measured and changed 2026-10-05; released as 0.1.8, 2026-10-06.
@@ -8152,7 +8171,12 @@ session may post on a pull request it opened and which `main` requires
 through branch protection; the queue wait outside the budget, since it
 is not his to control; no tier of its own for the laptop, as too
 complicated; and the shared test code in TreeAMR, included by the
-others through `pkgdir(TreeAMR)`.
+others through `pkgdir(TreeAMR)`. He also decided that a suite whose
+test files depend on each other is split, so that every file runs on
+its own. `TESTING.md` kept these decisions in a section of its own,
+"Status of this draft", and marked everything else as proposed; Erik
+accepted the whole of it on 2026-12-09, once every repository had
+changed over, and the section left it.
 
 What was built in TreeAMR. Three nested tiers (`quick`, `gate`, `full`)
 chosen by `TREEAMR_TEST_TIER`, `quick` unless set, so that a bare
@@ -8319,6 +8343,73 @@ submitted the CPU spec as it is. The GPU half took two steps by hand:
   them. `Pkg.instantiate()` in the study's `envs/default-test+cuda` on
   the login node installed them, and the second precompile job
   (8344538) finished in 9 min 13. Why they were missing was not found.
+
+The other nine repositories changed over between 2026-12-03 and
+2026-12-09, one pull request each, in the order `TESTING.md` planned:
+those furthest over the quick budget first, then the rest, which mostly
+needed the default tier, the core budget and a gate spec. Until a
+repository had its tiers its old rules held, the full suite on the
+laptop before a pull request among them. The plan's table of
+pull-request runs on GitHub as of 2026-12-02 (slowest job, against the
+budget of ten minutes), with what each changeover brought: the whole
+time of each quick job on its pull request's run, and its gate, the CPU
+half (bounds-checked, threads, MPI) on the site named and the device
+half (`Float64`, `Float32`, and TreeAMR's device MPI test) on one GPU,
+mostly one of Symmetry's H200s:
+
+| Repository | Before | Tiers before | Its pull request | Quick jobs | Gate CPU (s) | Gate device (s) |
+|---|---|---|---|---|---|---|
+| TreeWaveOLDG | 71–125 min | none | #30, 12-08 | 6m07, 5m48, 2m34 | Fir: 488, 295, 174 | 362, 184 |
+| TreeAMR | 39–70 min | none | #59, 12-02 | 8m17, 5m22 | Symmetry: 478, 450, 439 | 551, 569, 253 |
+| TreeGeneralizedHarmonic | 20–54 min | `quick`, `full`, `mpi` | #47, 12-07 | 7m54, 6m41, 4m46 | Trillium: 465, 388, 373 | — |
+| TreeGRRMHD | 18–45 min | `quick`, `threaded`, `full`, `mpi` | #33, 12-09 | 7m03, 6m55, 6m34 | Trillium: 337, 202, 220 | 343, 318 |
+| TreeHydro | 16–24 min | none | #18, 12-06 | 6m24, 5m47 | Trillium: 185, 170, 73 | 172, 182 |
+| TreeWave | 11–17 min | none | #18, 12-03 | 5m49, 4m05 | Trillium: 194, 68 | 153 |
+| TreeIOHDF5 | 11–14 min | none | #21, 12-04 | 8m39, 5m42 | Trillium: 113, 100, 76 | 106 |
+| TreeBSSN | 8–12 min | none | #3, 12-08 | 6m56, 3m49 | Trillium: 132, 125 | — |
+| TreeWaveGR | 7 min | none | #5, 12-04 | 4m17, 4m13 | Trillium: 71, 66 | 148, 158 |
+| TreeMultiPatch | 1–3 min | none | #7, 12-04 | 3m48 | Trillium: 65, 59 | 69 |
+
+TreeGeneralizedHarmonic's and TreeGRRMHD's `quick` tiers had been
+defined by what they left out, not by a budget, and their default had
+been `full`; both now default to `quick`, and their `ci/full-suite.sh`,
+which had posted a commit status from a cluster run and was the model
+for `ci/gate.sh`, went with the change. TreeGeneralizedHarmonic's files
+had been included in an order they depended on (runs written once in a
+helper that later files built on), and so had TreeWaveOLDG's, so both
+changeovers began by making each file run on its own, as TreeAMR's had
+on 2026-11-06 ("Parallel groups"). TreeWaveOLDG's `main` had been red
+since its binary case joined the MPI workload (eschnett/TreeWaveOLDG.jl#24),
+which then took longer than its 1800 s deadline on macOS; its changeover
+moved the binary to the full tier. The five repositories that changed
+over last had no branch protection on `main`; on 2026-12-09 they got
+the rule the first five had, the `gate` status required, not strict,
+administrators exempt. The repositories without a GitHub remote
+(TreeElectroDynamicsOLDG, TreeExcision, TreeWFCG) were not part of the
+changeover.
+
+A run killed at its time limit was reported as passed
+(eschnett/TreeAMR.jl#68, 2026-12-09). In TreeGRRMHD's trial gate of
+2026-12-08 (Trillium job 3055741) a test file hung in type inference;
+Slurm killed the bounds-checked and the threaded run at 20 minutes, and
+`ci/gate.sh` reported them as "passed in 409 s" and "passed in 351 s". A
+suite's parent copies each group's output into the log as the group
+ends, every group ended with its own `report_outcome` line, and the
+`[after]` step takes the last line that starts with the package: with
+the parent's line missing, that was a group's. The state was still
+right, `failure`, since `simlaunch wait` saw the jobs unfinished, but
+the description named no run that failed. The groups now print their
+label in place of the package (`TREE_TEST_GROUP`, which
+`start_test_process` sets), so a killed run has no such line and is
+reported as unfinished; `runner_tests.jl` asserts that a suite's log
+has one such line, its last. No spec changed: the other repositories
+have the fix with the next TreeAMR release, TreeIOHDF5 once its
+`[compat]` lists that version.
+
+The local run's device half on Metal does not count against its five
+minutes (Erik, 2026-12-09). With it, TreeWaveOLDG's local run took
+about 6½ minutes against 4m35 for the CPU half, and TreeHydro's 294 s
+against 226 s; the CPU half is what the five minutes bound.
 
 **Cluster jobs** (2026-11-16, Erik's request). The hand-written
 `bench/symmetry_*.sh` jobs became SimLaunch specs in `jobs/`, following
@@ -8668,5 +8759,14 @@ unify schedule for a set that copies onto a patch corner's line, as the
 ghost fill already did ([Ghost filling](#ghost-filling)). 0.3.6
 (2026-12-06) lets a field set declare its variables as components of
 Cartesian tensors, from which its parities and turns follow (M24),
-opt-in and so a patch release. The repository keeps no changelog;
+opt-in and so a patch release. 0.3.7 (2026-12-09) changes nothing under
+`src/`: the processes of a suite report their outcome under their
+group's label, so that a gate run killed at its time limit is no longer
+read as passed (eschnett/TreeAMR.jl#68), and `TESTING.md`'s transition
+moved to this file. 0.3.8 (2026-12-10) makes a schedule's build on a
+forest of patches several times faster, with the same schedule: the
+interpolated ghosts are located against tables formed once rather than
+per ghost, the connectivity is read through its concrete type, and
+stage A's search is threaded ([What the ghost fill
+costs](#what-the-ghost-fill-costs)). The repository keeps no changelog;
 the release commit says what changed.

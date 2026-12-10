@@ -67,6 +67,7 @@ const TEST_FILES = [testfile("tree_tests", 18),
                     testfile("burgers_tests", 56),
                     testfile("imex_tests", 25, :gate),
                     testfile("type_tests", 115, :gate),
+                    testfile("runner_tests", 15; spawns=true),
                     testfile("thread_tests", 218; spawns=true),
                     testfile("mpi_tests", 45; spawns=true),
                     testfile("gpu_tests", 309, :gate)]
