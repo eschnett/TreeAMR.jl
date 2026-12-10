@@ -8390,5 +8390,10 @@ opt-in and so a patch release. 0.3.7 (2026-12-09) changes nothing under
 `src/`: the processes of a suite report their outcome under their
 group's label, so that a gate run killed at its time limit is no longer
 read as passed (eschnett/TreeAMR.jl#68), and `TESTING.md`'s transition
-moved to this file. The repository keeps no changelog;
+moved to this file. 0.3.8 (2026-12-10) makes a schedule's build on a
+forest of patches several times faster, with the same schedule: the
+interpolated ghosts are located against tables formed once rather than
+per ghost, the connectivity is read through its concrete type, and
+stage A's search is threaded ([What the ghost fill
+costs](#what-the-ghost-fill-costs)). The repository keeps no changelog;
 the release commit says what changed.
