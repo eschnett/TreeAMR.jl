@@ -21,9 +21,9 @@ M24, variables declared as tensor components, is released in 0.3.6,
 ahead of TreeGRRMHD's AMR-16
 ([Variables and their symmetries](#variables-and-their-symmetries)).
 M25, chart components across sets and glues, which is AMR-16, is
-implemented on its pull request, eschnett/TreeAMR.jl#67, with
-TreeIOHDF5's side and the release to come (*Chart components and
-groups* in the same section).
+implemented on its pull request, eschnett/TreeAMR.jl#67, and
+TreeIOHDF5's side on a branch of its own, with both releases to come
+(*Chart components and groups* in the same section).
 Next is visualization export
 (M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
 decided what and when, the alternatives tried, measurements that later
@@ -8231,12 +8231,14 @@ The names TreeIOHDF5 uses, all imported by name (`using TreeAMR: …`):
   with faces of its own (M21) carries `mirror` and `outflow` fields,
   every patch then, which TreeIOHDF5 must save under a new feature or
   refuse;
-- the components (M24), proposed for M25 to save: a `FieldSet`'s
-  `components`, and a `TensorField`'s name, rank, index groups and
-  basis. TreeIOHDF5 is to save them for every set declared by them, and
-  to list a feature only for a file holding a set with a chart index,
-  whose `parity`, `rotation` and `halfturn` are `nothing`, so that an
-  older reader refuses that file and still loads the others (*Chart
+- the components (M24): a `FieldSet`'s `components`, each a
+  `TensorComponent`'s `field` and `indices`, and a `TensorField`'s
+  `name`, `rank`, `groups` and `basis`, one symbol per index since M25.
+  TreeIOHDF5 saves them for every set declared by them, beside the
+  keyword declarations of a Cartesian set, and lists the feature
+  `chart_basis` only for a file holding a set with a chart index, whose
+  `parity`, `rotation` and `halfturn` are `nothing`, so that an older
+  reader refuses that file and still loads the others (*Chart
   components and groups* under
   [Variables and their symmetries](#variables-and-their-symmetries));
 - the partition and the threads: `equalsplit`, `equalsplit_part`,

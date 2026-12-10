@@ -7882,6 +7882,35 @@ M12 was decided with Erik, after M7 and before M9b.
     exist yet; its suite, the prerequisite probe included, stands in for
     it. With the fix the local run passes (quick tier 269 s, `group_tests`
     33 s and `tensor_tests` 26 s of it).
+  - *Step 9, TreeIOHDF5's side*, on its branch
+    `eschnett-claude/m25-chart-basis`. A set declared by components saves
+    them as plain arrays beside its other attributes: each distinct
+    field's name, rank, and per index its basis and index group, then
+    each variable's field and indices. A Cartesian set keeps its keyword
+    declarations beside them and lists nothing new; a chart set, which
+    has none, lists the feature `chart_basis`. The load passes the
+    components to the constructor and checks the keywords they derive
+    against those stored. Written by the branch, a Cartesian set's file
+    loads in TreeIOHDF5 0.2.7 with TreeAMR 0.3.6 as the same set, declared
+    by keywords, and a chart group's file is refused there by the feature.
+    Its `components_tests.jl` round-trips a Cartesian set of every kind
+    of index group and both chart groups on the half seven-patch ball,
+    which form a `SetGroup` again and unify to the same bits, and refuses
+    seven damaged files; losing the basis on the load, swapping the
+    symmetric and antisymmetric groups, or leaving out the feature each
+    fails it. The tests that compared `factors` and `rotvars` and counted
+    by `factorcol` compare and count by the tables, through copies of
+    `test/helpers/tables.jl` and `ball.jl`. TreeIOHDF5's local run passes
+    against the branch (275 s).
+  - *The merge of 0.3.8.* `main` had threaded stage A's target search
+    (`glue_targets!`, over chunks of blocks, eschnett/TreeAMR.jl#76) where
+    M25 had made it joint over a group's members; the merge searches
+    member by member in threaded chunks, concatenated in member and chunk
+    order, the order of the loop it replaces, and builds the map catalogue
+    the search reads before the threads start, since it is built on first
+    use. The local run passes on the merge (quick tier 259 s), and so does
+    the gate on 77ff1f3, on Trillium: bounds 265 s, threads 265 s, MPI
+    187 s, device `Float64` 392 s, `Float32` 416 s, device MPI 173 s.
 
 ## Downstream checks
 
