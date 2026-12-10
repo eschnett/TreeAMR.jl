@@ -1581,7 +1581,7 @@ function block_sources!(pairs::TransferPairs{D},
         isempty(region) && continue
         # Across a glue of a set interpolated there (M20): located through
         # the atlas once the search is done, not searched for here.
-        if interpolated && interpolated_region(forest.conn, k, δ)
+        if interpolated && interpolated_region(patch_conn(forest), k, δ)
             push!(glueregions, (b, δ, region))
             continue
         end
@@ -1845,7 +1845,7 @@ function piece_copies(t::NeighbourTable{D}, sub::NTuple{D,Int},
         across = ntuple(d -> δ[d] == 0 ? cls[d] : 2 - cls[d], D)
         lvl < t.level && continue                   # coarser: never the primary
         # Across a glue, the patch across and the glue's map.
-        there = via.glue == 0 ? own : crossing_patch(forest.conn::Patches{D}, via)
+        there = via.glue == 0 ? own : crossing_patch(patch_conn(forest), via)
         code = crossing_axes(forest, via)
         if lvl == t.level
             leaf, _, r = only(nbrs)
@@ -1918,7 +1918,7 @@ end
 function real_position(forest::Forest{D}, p::NTuple{D,Int}, r::Int, lvl::Int,
                        via::Crossing) where {D}
     via.glue == 0 && return real_position(forest, p, r, lvl)
-    conn = forest.conn::Patches{D}
+    conn = patch_conn(forest)
     step(q, entry) = ntuple(D) do a
         x = q[Int(entry.perm[a])]
         o = 4 * (entry.offset[a] << lvl)
@@ -2786,7 +2786,7 @@ end
 # face are searched.
 function patch_axis_points(forest::Forest{D}, G::NTuple{D,Int}, c::NTuple{D,Int},
                            backend; acrossglue::Bool=true) where {D}
-    conn = forest.conn::Patches{D}
+    conn = patch_conn(forest)
     turn = patch_turn(forest)
     turn === nothing && return nothing
     half = turn[2]

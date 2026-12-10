@@ -205,7 +205,7 @@ end
 # the interface in direction `δ` touches it unless `δ` points away from
 # it.
 function check_glue_levels(forest::Forest{D}, range) where {D}
-    conn = forest.conn::Patches{D}
+    conn = patch_conn(forest)
     for b in range
         k = forest.leaves[b]
         p = patch(forest, k)
@@ -392,6 +392,9 @@ end
 function locate_glue_ghosts(forest::Forest{D,R}, regions, G::NTuple{D,Int},
                             c::NTuple{D,Int}, atlas) where {D,R}
     out = GlueGhost{D,R}[]
+    # Once per call, not per ghost: building them scans every leaf and
+    # every patch, which per ghost was most of a patched schedule's build.
+    geometry, table = PointGeometry(R, forest), patch_table(R, forest)
     for (b, δ, region) in regions
         key = forest.leaves[b]
         p = patch(forest, key)
@@ -399,7 +402,7 @@ function locate_glue_ghosts(forest::Forest{D,R}, regions, G::NTuple{D,Int},
         # The faces of `p` the region leaves through that are outflow faces
         # (M21): a ghost beyond one and a kinked glue is located at its clamp
         # onto the face plane, the outflow condition taken before the glue.
-        ex = patch_exits(forest.conn::Patches{D}, key, δ)
+        ex = patch_exits(patch_conn(forest), key, δ)
         ext = patch_extents(forest, p)
         clampto = ntuple(D) do e
             ex[e] != 0 && facekind(forest, p, e, ex[e]) == OutflowFace || return nothing
@@ -434,7 +437,7 @@ function locate_glue_ghosts(forest::Forest{D,R}, regions, G::NTuple{D,Int},
             ξ′, q, fm, ft = folded
             mirrors = map(xor, mirrors, fm)
             turn = mod(turn + ft, 4)
-            s = locate_point(forest, PatchPoint(ξ′, q))
+            s = locate_point(forest, geometry, table, PatchPoint(ξ′, q))
             s === nothing && throw(ArgumentError(
                 "no leaf of patch $q holds $ξ′, where the atlas locates the ghost at $ξ " *
                 "of patch $p"))
@@ -478,12 +481,14 @@ has_symmetry(forest::Forest) =
 # that is neither. Exact up to the rounding of the reflection about the
 # face, both maps being signed permutations of chart coordinates.
 function fold_patch_point(forest::Forest{D,R}, ξ::NTuple{D,R}, q::Int) where {D,R}
-    conn = forest.conn::Patches{D}
+    conn = patch_conn(forest)
     mirrors = ntuple(_ -> false, D)
     turn = 0
     for _ in 1:(4D)
         ext = patch_extents(forest, q)
-        e = findfirst(a -> ξ[a] < ext[a][1] || ξ[a] > ext[a][2], 1:D)
+        # A binding of its own: the closure would box the reassigned `ξ`.
+        here = ξ
+        e = findfirst(a -> here[a] < ext[a][1] || here[a] > ext[a][2], 1:D)
         e === nothing && return ξ, q, mirrors, turn
         side = ξ[e] < ext[e][1] ? 1 : 2
         kind = facekind(forest, q, e, side)
@@ -577,7 +582,7 @@ function glue_stencil!(weights::Vector{T}, at::Int, cache, forest::Forest{D,R}, 
         hi = c[e] == 1 ? n : n - 1
         sym(side) = (kind = facekind(forest, q, e, side); kind == ReflectingFace ||
                      (kind == OuterFace &&
-                      (forest.conn::Patches{D}).glue[glue_slot(q, e, side, D)].turn != 0))
+                      patch_conn(forest).glue[glue_slot(q, e, side, D)].turn != 0))
         lowest = sym(1) ? -G[e] : 0
         highest = sym(2) ? hi + G[e] : hi
         if al[e]
@@ -1013,7 +1018,7 @@ end
 function patch_primary(forest::Forest{D}, q::Int, z::NTuple{D,Int}, lvl::Int,
                        G::NTuple{D,Int}, c::NTuple{D,Int}) where {D}
     N = forest.N
-    conn = forest.conn::Patches{D}
+    conn = patch_conn(forest)
     g = ntuple(e -> (c[e] == 1 && z[e] > 0 && z[e] % (2N) == 0) ? z[e] ÷ (2N) - 1 :
                     z[e] ÷ (2N), D)
     root, coords, _ = glued_node(conn, q, g, lvl, Crossing())
@@ -1038,7 +1043,7 @@ function glue_members(forest::Forest{D}, j::Int, idx::NTuple{D,Int}, G::NTuple{D
     k = forest.leaves[j]
     lvl = level(k)
     y = doubled_point(forest, k, idx, G, c)
-    copies = glue_copies(forest.conn::Patches{D}, patch(forest, k), y, lvl, forest.N, c)
+    copies = glue_copies(patch_conn(forest), patch(forest, k), y, lvl, forest.N, c)
     reps = Tuple{Int,NTuple{D,Int},Int}[]
     for cl in unique(x[4] for x in copies)
         q, z, t, _ = argmin(x -> (x[1], map(-, x[2])), filter(x -> x[4] == cl, copies))
@@ -1048,20 +1053,12 @@ function glue_members(forest::Forest{D}, j::Int, idx::NTuple{D,Int}, G::NTuple{D
     return [(q, z, patch_primary(forest, q, z, lvl, G, c)..., t) for (q, z, t) in reps]
 end
 
-# Stage A's plan for a set of ghost widths `G` and staggers `c` over a
-# forest of patches it is interpolated across, or `nothing` where no own
-# point lies on a glued face (a set cell-like along every glued normal).
-function glue_means(forest::Forest{D}, G::NTuple{D,Int}, c::NTuple{D,Int},
-                    backend) where {D}
-    conn = forest.conn::Patches{D}
+# Stage A's targets among global leaves `offset .+ range`, pushed onto
+# `targets` in block order (`glue_means`).
+function glue_targets!(targets, forest::Forest{D}, conn, offset::Int, range,
+                       G::NTuple{D,Int}, c::NTuple{D,Int}) where {D}
     N = forest.N
-    owned = blockrange(forest)
-    offset = first(owned) - 1
-    me = commrank(forest.comm)
-    # This rank's members: per block on a glued face, the pieces of its
-    # closed box on that face whose copy is the within-patch primary.
-    targets = Tuple{Int,NTuple{D,Int},Vector{Tuple{Int,NTuple{D,Int},Int,NTuple{D,Int},Int}}}[]
-    for b in eachindex(owned)
+    for b in range
         j = offset + b
         k = forest.leaves[j]
         # The kinked faces only (M21): a point on turned faces alone is no
@@ -1086,6 +1083,32 @@ function glue_means(forest::Forest{D}, G::NTuple{D,Int}, c::NTuple{D,Int},
             end
         end
     end
+    return targets
+end
+
+# Stage A's plan for a set of ghost widths `G` and staggers `c` over a
+# forest of patches it is interpolated across, or `nothing` where no own
+# point lies on a glued face (a set cell-like along every glued normal).
+function glue_means(forest::Forest{D}, G::NTuple{D,Int}, c::NTuple{D,Int},
+                    backend) where {D}
+    conn = patch_conn(forest)
+    N = forest.N
+    owned = blockrange(forest)
+    offset = first(owned) - 1
+    me = commrank(forest.comm)
+    # This rank's members: per block on a glued face, the pieces of its
+    # closed box on that face whose copy is the within-patch primary.
+    # Searched in threaded chunks of blocks, each into its own buffer,
+    # concatenated in chunk order, so the plan is the same at any thread
+    # count.
+    Member = Tuple{Int,NTuple{D,Int},Int,NTuple{D,Int},Int}
+    Target = Tuple{Int,NTuple{D,Int},Vector{Member}}
+    nb = length(owned)
+    parts = [Target[] for _ in threadchunks(nb)]
+    threaded_chunks(nb) do ci, range
+        glue_targets!(parts[ci], forest, conn, offset, range, G, c)
+    end
+    targets = isempty(parts) ? Target[] : reduce(vcat, parts)
     isempty(targets) && !isdistributed(forest) && return nothing
     # What is sent and received: a member held elsewhere, per pair of a
     # target and a member, keyed by both, so both ends sort alike.
@@ -1216,7 +1239,7 @@ end
 # piece, since a glue joins a whole face to a whole face.
 function glue_lowest_bits(forest::Forest{D}, j::Int, c::NTuple{D,Int}, G::NTuple{D,Int},
                           bits::UInt32) where {D}
-    conn = forest.conn::Patches{D}
+    conn = patch_conn(forest)
     k = forest.leaves[j]
     N = forest.N
     p = patch(forest, k)
