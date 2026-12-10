@@ -114,6 +114,9 @@ in a half, a quarter or an eighth of it (see [Forests of
 patches](@ref)). M24, released in 0.3.6, lets a field set
 name its variables as tensor components instead of declaring their
 parities and turns by hand (see [Variables as tensor components](@ref)).
+M25, released in 0.3.9, lets a component be taken in a patch's chart
+basis, and the sets that hold a field's components be filled together as
+a `SetGroup` (see [Chart components and groups](@ref)).
 Next is visualization export (M9b).
 
 This page is a guide to the package. The docstrings are in the API

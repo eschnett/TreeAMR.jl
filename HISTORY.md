@@ -7911,6 +7911,26 @@ M12 was decided with Erik, after M7 and before M9b.
     use. The local run passes on the merge (quick tier 259 s), and so does
     the gate on 77ff1f3, on Trillium: bounds 265 s, threads 265 s, MPI
     187 s, device `Float64` 392 s, `Float32` 416 s, device MPI 173 s.
+  - *The checks before the release*: the gate on the head d05e7a6, on
+    Trillium (bounds 269 s, threads 256 s, MPI 189 s, device `Float64`
+    400 s, `Float32` 412 s, device MPI 170 s); TreeIOHDF5's gate on its
+    branch against it, eschnett/TreeIOHDF5.jl#26 (bounds 120 s, threads
+    105 s, MPI 79 s, device 90 s); and the downstream gate tiers of step
+    8, TreeWave, TreeHydro and TreeGRRMHD, on step 7's code with the
+    equality fix.
+  - *The release*: merged as eschnett/TreeAMR.jl#67 and released as
+    0.3.9 on 2026-12-10, the first release that accepts `basis =
+    :chart`, which TreeGRRMHD's prerequisite probe takes to mean that
+    AMR-16 has landed; no release before it accepted it, so that the
+    probe could not report a half. TreeIOHDF5's side,
+    eschnett/TreeIOHDF5.jl#26, is released after it, with 0.3.9 appended
+    to its `[compat]`.
+  - *Left out, for later*: ghosts of a chart group beyond a kinked entry
+    (AMR-17); a group at a refinement boundary on a kinked glue;
+    `interpolate` of a chart-basis set on a forest of patches; index
+    variance and density weights, which only a Jacobian that is not a
+    signed permutation needs (AMR-17); and a map composed with an
+    internal symmetry.
 
 ## Downstream checks
 
@@ -8797,5 +8817,12 @@ forest of patches several times faster, with the same schedule: the
 interpolated ghosts are located against tables formed once rather than
 per ghost, the connectivity is read through its concrete type, and
 stage A's search is threaded ([What the ghost fill
-costs](#what-the-ghost-fill-costs)). The repository keeps no changelog;
+costs](#what-the-ghost-fill-costs)). 0.3.9 (2026-12-10) carries the
+chart components across sets and glues (M25, TreeGRRMHD's AMR-16): a
+component in a patch's chart basis, the `SetGroup` of the sets that hold
+a field's components, and one table layout over the forest's catalogue
+of maps for every set. It is opt-in, and a set declared as before fills
+as before, so it is a patch release; the tables' layout is a change of
+the companion interface, which TreeIOHDF5's next release follows. The
+repository keeps no changelog;
 the release commit says what changed.

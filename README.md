@@ -42,7 +42,11 @@ across a glue, for finite differences on a cubed sphere, came with
 `Lagrange` interpolate such a set at physical points on a forest of
 patches. M24, released in 0.3.6, lets a field set name
 its variables as components of Cartesian tensors (`TensorField`), from
-which what every mirror and turn does to them follows. M7 is measured on a
+which what every mirror and turn does to them follows. M25, released in
+0.3.9, lets a component be taken in a patch's chart basis, and the sets
+that hold a field's components be filled together as a `SetGroup`,
+which the forest's maps carry onto each other, as an edge's circulation
+or a face's flux on a ball of patches needs. M7 is measured on a
 cluster: weak scaling to four nodes, the distributed run on CUDA GPUs
 with and without a CUDA-aware MPI, and checkpoints. A first checkpoint,
 one shared file written through MPI-IO, lost data between nodes on the

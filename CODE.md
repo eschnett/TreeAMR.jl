@@ -21,9 +21,8 @@ M24, variables declared as tensor components, is released in 0.3.6,
 ahead of TreeGRRMHD's AMR-16
 ([Variables and their symmetries](#variables-and-their-symmetries)).
 M25, chart components across sets and glues, which is AMR-16, is
-implemented on its pull request, eschnett/TreeAMR.jl#67, and
-TreeIOHDF5's side on a branch of its own, with both releases to come
-(*Chart components and groups* in the same section).
+released in 0.3.9, and its checkpoints follow in TreeIOHDF5's next
+release (*Chart components and groups* in the same section).
 Next is visualization export
 (M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
 decided what and when, the alternatives tried, measurements that later
@@ -2144,10 +2143,10 @@ different signs, without an error. The number is `actionhash`, over the
 three generator actions, and `GhostSchedule`, `UnifySchedule`, `regrid!`
 and `interpolate` fold it into what they compare.
 
-*Chart components and groups* (M25, TreeGRRMHD's AMR-16; the plan is in
-[PLAN.md](PLAN.md#m25--chart-components-across-sets-and-glues), the
-decisions under "Domain and boundaries" in
-[HISTORY.md](HISTORY.md#domain-and-boundaries)). The chart basis, a
+*Chart components and groups* (M25, TreeGRRMHD's AMR-16, released in
+0.3.9; the decisions are under "Domain and boundaries" in
+[HISTORY.md](HISTORY.md#domain-and-boundaries), the record under
+[M25](HISTORY.md#m25--chart-components-across-sets-and-glues)). The chart basis, a
 chart set's tables and declaration fields, `actionhash` and the refusal
 of `interpolate` are built, and so are groups — `SetGroup`, its checks,
 its tables, its schedules, its fill and its `unify!`, its `regrid!`,
@@ -2309,11 +2308,7 @@ component, interpolated across a kinked glue, cannot stand in for it.
   number, so the ranks compare the whole group and a schedule serves its
   own member only.
 - *Refused*: `interpolate` of a chart-basis set on a forest of patches,
-  whose values would be in no one patch's basis. And no release accepts
-  `basis = :chart` before the one that delivers the rest, TreeIOHDF5's
-  side included, since TreeGRRMHD's prerequisite probe takes its
-  acceptance to mean that AMR-16 has landed: the branch accepts it, and
-  is released whole.
+  whose values would be in no one patch's basis.
 
 *The code*: `src/tensors.jl` — `SignedPerm` with `mirror_map`,
 `quarter_turn`, `half_turn` and `fold_map`, `TensorField` and its
