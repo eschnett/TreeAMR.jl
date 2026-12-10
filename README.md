@@ -170,7 +170,8 @@ fold their own blocks). If you allocate the state vector storage with
 on the device, and every kernel, the reductions included, runs on the
 device. Both Float64 and Float32 are supported, and
 the test suite passes both on CUDA (with both precisions) and on Metal
-(which does not support double precision). Some performance
+(which does not support double precision), and the device tests pass
+on AMD GPUs (an MI250X, in both precisions). Some performance
 measurements are listed in [CODE.md](CODE.md#parallelism).
 
 **Tests.** The test suite contains two small applications. The scalar

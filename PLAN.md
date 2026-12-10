@@ -148,7 +148,8 @@ cross-check of the device folds. The candidates for the owner launch
 are POCL's own threading, if it can be pinned to blocks, or a host
 loop through `threaded_chunks` with one launch per block. The device
 backends need releases that work with 0.10 (Metal 1.12 does; CUDA is
-not checked).
+not checked; AMDGPU 2.11 and later need it, and until then AMD runs on
+AMDGPU 2.8, as on Frontier: `HISTORY.md`, M6).
 
 *Done when* the suite passes on 0.10, thread scaling and the compile
 times of `test/mpi_workload.jl` are no worse than on 0.9, and TreeAMR,
