@@ -490,7 +490,10 @@ the one that says why.
   **rotating seams are oriented transfers**; the boundary hook sees only
   outer faces ("Domain and boundaries", "Ghost filling"). The face kinds
   live in `forest.faces`; inside the package read them through
-  `reflecting_faces`, `outflow_faces` and `facekind`. `forest.reflecting`
+  `reflecting_faces`, `outflow_faces` and `facekind`, and a forest's
+  patches through `patch_conn` and `ispatched`, never `forest.conn`
+  tested against `Patches`, which costs 100 ns a read ("Domain and
+  boundaries"). `forest.reflecting`
   stays a property, through `getproperty`, because physics packages
   read it.
 - **Neighbor finding is asymmetric across levels**: ghost filling is

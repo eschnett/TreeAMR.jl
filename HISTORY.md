@@ -313,6 +313,25 @@ That the per-launch allocation is KernelAbstractions' corrected the downstream b
 
 The one-tap skip for a column with one nonzero weight was added in M13 step 1 (2026-10-19), for the same downstream report: every prolonged point summed the full `6³` tensor product, where a vertex-centered fine face slab has about 53 taps with a nonzero weight, so the plan expected about 4× on vertex-centered prolongation. It first ran on every backend. Measured on Symmetry on 2026-10-19 on the downstream's nested mesh, it made each prolongation stage 3.7× faster on one EPYC thread but 2.27× slower on an H200, so the same day the flat launch, a device's, was made to take the full sum, and the CPU's shaped launch kept the skip; the numbers and the likely causes, which were not profiled, are in [CODE.md](CODE.md#what-the-ghost-fill-costs) ("A column with one nonzero weight takes one tap"). Both forms compute the same bits for finite data, so no result changed.
 
+**The glue plan's build after a regrid** (2026-12-10). A downstream report from TreeConformalGravity measured a regrid on the thirteen-patch ball: 5³ roots a patch, one root of the central cube refined (1632 leaves), ten vertex-centered fields, `G = 2`, `p = 4`, glue order 6, the refined root moving between two interior positions every 0.05 time units with a collar of coarse roots between it and the patch faces. Run on Fir, one H100 and eight threads of an EPYC 9454 (jobs 9589913, 9590399 and 9590477; TreeAMR 0.3.7 at `5e598346`, TreeMultiPatch `eb9a3380`, TreeConformalGravity `03506a5`, Julia 1.13.4, CUDA.jl 6.4.2; the tables under `fir:/scratch/eschnett/claude/studies/treecg-repeat-regrid/`), rebuilding the `GhostSchedule` was almost all of a move, and a move cost 71–91 RK4 steps:
+
+| `N` | move | `GhostSchedule`, median [min, max] | share | `regrid!` |
+|---|---|---|---|---|
+| 8 | 5.07 s | 4.86 [4.74, 5.09] s | 96.0 % | 11.5 ms |
+| 12 | 9.51 s | 8.98 [8.96, 10.12] s | 94.3 % | 15.0 ms |
+| 16 | 17.41 s | 16.24 [16.00, 16.42] s | 93.2 % | 20.4 ms |
+
+The report suspected the location of the interpolated ghosts or stage A's search and proposed carrying the located ghosts over a regrid, which the M20 review had proposed too (M20 step 4 below). It was reproduced on the laptop's CPU with the same forest and set, and the profile named neither. Two things made a build of that mesh 8.66 s at `N = 16` on eight threads and 32.95 s on one. `locate_glue_ghosts` called `locate_point(forest, ::PatchPoint)` once per ghost, and each call formed the forest's `PointGeometry`, a scan of every leaf for `maxlevel`, and its patch table, an entry per patch. And every patch accessor (`patch`, `patch_roots`, `patch_firstroot`, `facekind`, …) tested `forest.conn isa Patches` and asserted `::Patches{D}`, `UnionAll`s, which cost 94 ns a call against 0.6 ns for the concrete `Patches{D,T}`. Stage A's search, serial then, was 0.76 s of the 32.95. The fix: the geometry and the table formed once per chunk, the connectivity read through `patch_conn` and `ispatched`, which assert the concrete type, a closure in `fold_patch_point` that boxed the reassigned point given a binding of its own, and stage A's search threaded by blocks. Measured the same way (Apple M3 Pro, while other work ran):
+
+| `N` | threads | before | after |
+|---|---|---|---|
+| 8 | 8 | 2.94 s | 0.64 s |
+| 12 | 8 | 5.38 s | 0.99 s |
+| 16 | 8 | 8.66 s | 1.62 s |
+| 16 | 1 | 32.95 s | 2.97 s |
+
+Every field of the schedule but the forest and its generation hashed the same before and after, at one and at eight threads, at `N = 8` and `12`. The Fir measurement has not been repeated with the fix, and whether to carry the plan over a regrid stayed open ([CODE.md](CODE.md#open-questions)).
+
 ### The copy kernels on a device
 
 Measured and changed 2026-10-05; released as 0.1.8, 2026-10-06.
