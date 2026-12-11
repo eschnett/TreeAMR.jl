@@ -643,6 +643,46 @@ end
                        boundary=CellBoundary((x, v, δ) -> zero(eltype(x)))) === pair
 end
 
+@testset "A RotationPair brings its sets' hooks to regrid! in its own element" begin
+    # `pair => ((schedule_a, schedule_b), hooks)` (TreeGRRMHD's AMR-22, for
+    # the group of two a quarter turn makes): the pair is filled with its
+    # sets' hooks before the transfer, one hook for both being the call's
+    # `boundary`, bit for bit, and a tuple of the wrong length refused
+    # before anything moves.
+    ha = CellBoundary((x, v, δ) -> x[1] + 2x[2])
+    hb = CellBoundary((x, v, δ) -> x[1] * x[2])
+    function regridded(element, boundary)
+        forest = rotating_forest(Val(2); rotating=(1, 2))
+        Bx = FieldSet(forest, 1; G=(1, 2), centering=facecentered(2, 1), rotation=(-1,))
+        By = FieldSet(forest, 1; G=(2, 1), centering=facecentered(2, 2), rotation=(1,))
+        for (m, fs) in enumerate((Bx, By))
+            fs.work .= reshape(arbitrary_value.(Float64, m, 1:length(fs.work)),
+                               size(fs.work))
+        end
+        pair = RotationPair(Bx, By)
+        schedules = (GhostSchedule(Bx, ROT_OPS4), GhostSchedule(By, ROT_OPS4))
+        flags = [lowface_rule(forest, k) for k in forest.leaves]
+        @test regrid!(forest, element(pair, schedules); flags=flags, boundary=boundary)
+        return (copy(Bx.work), copy(By.work))
+    end
+    one = regridded((p, s) -> p => s, ha)
+    @test isequal(regridded((p, s) -> p => (s, ha), nothing), one)
+    @test isequal(regridded((p, s) -> p => (s, (ha, ha)), nothing), one)
+    two = regridded((p, s) -> p => (s, (ha, hb)), nothing)
+    @test isequal(regridded((p, s) -> p => (s, (nothing, hb)), ha), two)
+    forest = rotating_forest(Val(2); rotating=(1, 2))
+    Bx = FieldSet(forest, 1; G=(1, 2), centering=facecentered(2, 1), rotation=(-1,))
+    By = FieldSet(forest, 1; G=(2, 1), centering=facecentered(2, 2), rotation=(1,))
+    sx, sy = GhostSchedule(Bx, ROT_OPS4), GhostSchedule(By, ROT_OPS4)
+    keep = fill(Keep, nleaves(forest))
+    @test_throws "got a tuple of 3 for 2 members" regrid!(forest,
+                                                          RotationPair(Bx, By) =>
+                                                              ((sx, sy), (ha, ha, ha));
+                                                          flags=keep)
+    @test_throws "with its two schedules" regrid!(forest, RotationPair(Bx, By) => (sx, ha);
+                                                  flags=keep)
+end
+
 @testset "The initial-data cycle adapts a rotating quadrant, alone or as a pair" begin
     # The cycle fills ghosts before it flags, and a pair's ghosts across
     # the seam are each other's; it must converge to a conforming mesh

@@ -1038,6 +1038,158 @@ end
     end
 end
 
+# The flags that refine the leaf whose image in the brick has its low
+# corner at `corner`, in brick root units: every other leaf kept.
+function corner_flags(forest, place, corner)
+    return map(forest.leaves[blockrange(forest)]) do k
+        lo, hi = patch_leafbox(forest, k)
+        p = patch(forest, k)
+        return min.(place(p, lo), place(p, hi)) == corner ? Refine : Keep
+    end
+end
+
+@testset "A group regridded with its members' hooks holds the brick's values: $what" for what in
+                                                                                         ("edges of a one-form",
+                                                                                          "faces of a flux")
+    # `regrid!(forest, group => (schedules, hooks))` (TreeGRRMHD's AMR-22):
+    # the fill before the transfer runs each member's own hook, so that a
+    # block refined in a corner of the domain prolongates from its
+    # parent's outer ghosts as the hooks set them. Without the hooks those
+    # ghosts hold whatever the set held, here `NaN`, and the created
+    # block's own points would read it. On the brick cut in two with its
+    # second patch's axes swapped, where a member is filled only with its
+    # group, every stored point after the regrid and a fill must be the
+    # brick's, its members regridded alone with their own hooks: to
+    # rounding, the swapped patch's prolongation summing in its own order
+    # of dimensions. On the brick, the group with its hooks must be its
+    # members regridded alone with theirs, bit for bit.
+    roots, σs = (4, 3), ((1, 2), (2, 1))
+    D = length(roots)
+    image(p, m) = (abs(σs[p][m]), sign(σs[p][m]))
+    identity_image(p, m) = (m, 1)
+    brickplace(p, x) = x
+    # The corner of patch 2 at the brick's high x face and low y face,
+    # away from the cut at x = 2: both of its outer faces are prolongated
+    # across by one member's cell-like dimension or the other's.
+    corner = (3, 0)
+    pick(groups) = only(members for (w, members) in groups if w == what)
+
+    # The brick, its members regridded alone with their own hooks, and
+    # regridded as a group with the same hooks.
+    function brick_regrid(asgroup)
+        patched, place = laid_out(roots, σs)
+        brick = Forest(roots; N=4, leaves=laid_out_leaves(patched, place, roots))
+        sets = pick(chart_groups(brick, D))
+        foreach(fs -> fill!(fs.work, NaN), sets)
+        fill_group_arbitrary!(sets, brickplace, identity_image)
+        hooks = ntuple(m -> group_hook(brickplace, identity_image, m), D)
+        flags = corner_flags(brick, brickplace, corner)
+        if asgroup
+            group = SetGroup(sets...)
+            @test regrid!(brick, group => (GhostSchedule(group, PATCH_OPS), hooks);
+                          flags=flags)
+        else
+            @test regrid!(brick, map((fs, h) -> fs => (GhostSchedule(fs, PATCH_OPS), h),
+                                     sets, hooks); flags=flags)
+        end
+        return brick, sets, hooks
+    end
+    brick, bricksets, brickhooks = brick_regrid(false)
+    _, groupsets, _ = brick_regrid(true)
+    @test any(k -> level(k) == 1, brick.leaves)
+    @test all(m -> isequal(groupsets[m].work, bricksets[m].work), 1:D)
+    for (fs, h) in zip(bricksets, brickhooks)
+        fill_ghosts!(fs, GhostSchedule(fs, PATCH_OPS); boundary=h)
+    end
+
+    # The swapped layout, regridded as a group with its members' hooks
+    # and without them.
+    for hooked in (true, false)
+        patched, place = laid_out(roots, σs)
+        members = pick(chart_groups(patched, D))
+        group = SetGroup(members...)
+        foreach(fs -> fill!(fs.work, NaN), members)
+        fill_group_arbitrary!(members, place, image)
+        hooks = ntuple(m -> group_hook(place, image, m), D)
+        schedules = GhostSchedule(group, PATCH_OPS)
+        flags = corner_flags(patched, place, corner)
+        @test regrid!(patched, hooked ? group => (schedules, hooks) : group => schedules;
+                      flags=flags)
+        @test laid_out_leaves(patched, place, roots) == brick.leaves
+        fill_ghosts!(group, GhostSchedule(group, PATCH_OPS); boundary=hooks)
+        if hooked
+            result = compare_group_through_layout(members, bricksets, place, image)
+            @test result !== nothing
+            result === nothing && continue
+            worst, npoints = result
+            @test worst < 1e-14
+            @test npoints > 0
+            @test !any(fs -> any(isnan, fs.work), members)
+        else
+            # The negative control: the created block read its parent's
+            # outer ghosts unfilled.
+            @test any(fs -> any(isnan, fs.work), members)
+        end
+    end
+end
+
+@testset "A group's hooks in regrid! are one or one per member, a member without one taking `boundary`" begin
+    # The forms of AMR-22 against the fill they stand for: one hook for
+    # every member is that hook in a tuple, and a member whose hook is
+    # `nothing` is filled with the call's `boundary`, as a set alone
+    # without a hook of its own is. Each regrid of the same brick, from
+    # the same data, must write the same bits.
+    roots = (2, 2)
+    identity_image(p, m) = (m, 1)
+    brickplace(p, x) = x
+    h1 = group_hook(brickplace, identity_image, 1)
+    h2 = group_hook(brickplace, identity_image, 2)
+    function regridded(element, boundary)
+        forest = Forest(roots; N=4)
+        (_, sets), = chart_groups(forest, 2)
+        foreach(fs -> fill!(fs.work, NaN), sets)
+        fill_group_arbitrary!(sets, brickplace, identity_image)
+        group = SetGroup(sets...)
+        @test regrid!(forest, element(group, GhostSchedule(group, PATCH_OPS));
+                      flags=corner_flags(forest, brickplace, (1, 0)), boundary=boundary)
+        return map(fs -> copy(fs.work), sets)
+    end
+    both = regridded((g, s) -> g => (s, (h1, h2)), nothing)
+    @test !any(w -> any(isnan, w), both)
+    @test isequal(regridded((g, s) -> g => (s, (h1, nothing)), h2), both)
+    @test isequal(regridded((g, s) -> g => (s, (nothing, h2)), h1), both)
+    one = regridded((g, s) -> g => (s, h1), nothing)
+    @test isequal(regridded((g, s) -> g => (s, (h1, h1)), nothing), one)
+    @test isequal(regridded((g, s) -> g => s, h1), one)
+    @test isequal(regridded((g, s) -> g => (s, nothing), h1), one)
+end
+
+@testset "regrid! refuses a group's hooks where they cannot run or do not fit, with the reason" begin
+    # A hook that would never run, a tuple of hooks of the wrong length, or
+    # a tuple as the call's `boundary`, which every set without a hook of
+    # its own would be handed, must each be refused before anything moves,
+    # saying why.
+    forest = swapped_forest()
+    _, wx, wy = chart_edges(forest)
+    group = SetGroup(wx, wy)
+    schedules = GhostSchedule(group, PATCH_OPS)
+    h = CellBoundary((x, v, δ) -> zero(eltype(x)))
+    keep = fill(Keep, length(blockrange(forest)))
+    g = generation(forest)
+    @test_throws "the hooks would never run" regrid!(forest, group => (nothing, (h, h));
+                                                     flags=keep)
+    @test_throws "got a tuple of 1 for 2 members" regrid!(forest,
+                                                          group => (schedules, (h,));
+                                                          flags=keep)
+    @test_throws "`boundary` is one hook" regrid!(forest, group => schedules; flags=keep,
+                                                  boundary=(h, h))
+    @test_throws "`boundary` is one hook" regrid!(forest, wx => nothing; flags=keep,
+                                                  boundary=(h,))
+    @test generation(forest) == g
+    @test regrid!(forest, group => (schedules, (h, h)); flags=keep) == false
+    @test regrid!(forest, group => (schedules, h); flags=keep) == false
+end
+
 @testset "A group inside a tuple of sets is its members, for the state and unify!" begin
     # The state functions and `unify!` over a tuple holding a group (M25):
     # the group stands for its members, in order, a set index counting
