@@ -656,6 +656,43 @@ Ranks without blocks: one host-side step did not guard: the
 
 MPI+GPU was implemented in M7 step 8. The design had the pack and receive buffers allocated once per schedule (amended in step 2: and variable count), sent to MPI directly when MPI is device-aware, as `MPI.has_cuda()` says for CUDA, with a CUDA-aware MPICH opting in through `JULIA_MPI_HAS_CUDA`; step 8 amended it so that the caller decides, and recorded that Symmetry's MPI is CUDA-aware. A regrid stage was first built per regrid, its mirrors with it, CUDA unpinning them when they were collected; the buffer pool was added after step 8, on 2026-10-02.
 
+**The receive into a new device buffer** (2026-12-11). The first run of
+`jobs/mpi-gpu-frontier.toml` on Frontier (OLCF job 6158743, study
+`treeamr-frontier-3`; AMDGPU 2.8.0, Cray MPICH 9.1.0, ROCm 7.0.2, one
+node's eight MI250X GCDs) passed through host mirrors at 2, 4 and 8
+ranks. The direct path was silently wrong, the more so with more ranks: 1,
+9 and 26 lines of the workload differed from the serial run in `Float64`.
+A rerun gave the same wrong hashes. Turning Cray MPICH's GPU IPC off
+(`MPICH_GPU_IPC_ENABLED=0`), or setting OLCF's
+`HSA_ENABLE_IPC_MODE_LEGACY` and `GTL_ENABLE_HSA_IPC_SIGNAL_CACHE`, changed
+how many lines were wrong but did not fix it (job 6159908). A reproducer with
+MPI.jl and AMDGPU.jl alone (`~/src/jl/AMDGPUMPIRepro`, run through SimLaunch;
+its PLAN.md, "Filling a Frontier node", has the details) separated the
+suspects:
+- **Job 6160394:** every way of handing MPI a buffer that is ready
+  passed, element by element, at 2 and 8 ranks, with IPC on and off. That
+  covered allocations from AMDGPU.jl's pool, `hipMalloc` and other pools,
+  views at an offset, fresh and reused buffers, kernel writes, and
+  blocking and nonblocking calls.
+- **Job 6160439:** recreated TreeAMR's order. A new receive buffer zeroed on
+  the stream, `irecv` posted before a synchronization, and a peer that was
+  ahead gave every element as the zeroing's value in nearly every round.
+  The same with a synchronization before the receive passed.
+
+`new_stagebuffer` zeroes a new stage buffer with `fill!`, which on a device
+is queued on the stream (GPUArrays' kernel for `Float64`, a memset for
+`Float32`). `send_stages!` posts the receives into it before the pack's
+synchronization. The wrong lines were those after a regrid, which makes new
+stage buffers, and their count followed the IPC settings because those
+change the timing. `new_stagebuffer`, `glue_buffers!` and `mean_buffers!`
+now synchronize when they make a device buffer. With that, the acceptance
+run passed on Frontier through host mirrors and directly, at 2, 4 and 8
+ranks, in `Float64` and `Float32` (OLCF job 6160847, study
+`treeamr-frontier-4`, 23 minutes). CUDA has the same hazard,
+since CUDA.jl's `fill!` is queued too, and passed on Symmetry by timing. On
+Metal the direct path does not run: MPI.jl has no `MPI.Buffer` for an
+`MtlVector`.
+
 The design's example for an empty rank's partial said that `max` over negative data from `init = 0` is right serially, and would be wrong if an empty rank's `0` entered the fold; M7 step 3 found the example wrong and replaced it with the weighted one. The `Allreduce` that the `mesh_mapreduce` bullet had planned was superseded by the allgather of per-rank partials. The buffer's neighbour search was replicated until step 7. The regrid transfer's buffer was first specified as shaped like the new block's owned box; that was amended while specifying, since it is right for a copy and a prolongation, but a restriction's target is one child's part of it, and a coarsened block's children may have had up to `2^D` different owners. Until step 7 a rank classified every new leaf. The regrid's distribution was implemented in step 4, which also decided that the ghost fill's checks stay rank-local.
 
 Distributed interpolation was implemented in M7 step 5, which amended the design in two places: the design had the outside points agreed after the values returned, and said every rank throws the same `ArgumentError`.

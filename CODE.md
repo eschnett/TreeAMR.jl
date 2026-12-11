@@ -7259,7 +7259,16 @@ first use, for the reason the offsets are in points. They go to MPI
 directly when the communicator is device-aware (below). Otherwise they
 are staged through host buffers of the same layout, which is the path
 Metal always takes and the one the suite tests. The synchronization
-after the pack is what makes a device buffer safe to send.
+after the pack is what makes a device buffer safe to send. A new device
+buffer is synchronized once, when it is made (`new_stagebuffer`,
+`glue_buffers!`, `mean_buffers!`), and that is what makes it safe to
+receive into: its allocation and zeroing are queued on the backend's
+stream, the receives are posted before the pack's synchronization, and
+MPI writes a message that has already arrived outside the stream, so a
+zeroing still queued would land on it. Through host mirrors the device
+buffer is written by a copy ordered after the zeroing, which is why only
+the direct path can meet it ([HISTORY.md](HISTORY.md#distributed-meshes),
+*The receive into a new device buffer*).
 `MPI.has_cuda()` asks only Open MPI (and answers `true` for IBM
 Spectrum MPI); for any MPICH it is `false` unless the environment
 variable `JULIA_MPI_HAS_CUDA` says otherwise (MPI.jl 0.20.27's
@@ -7269,7 +7278,8 @@ paths pass there, and the direct one saves the two copies, 0.16–0.2 ms
 of a 2.5 ms fill on four H200s. On Frontier's MI250X GCDs the MPI is
 Cray MPICH, which reads ROCm device memory with
 `MPICH_GPU_SUPPORT_ENABLED=1`; `jobs/mpi-gpu-frontier.toml` runs both
-paths there at 2, 4 and 8 ranks, and has not run yet **(open)**.
+paths there at 2, 4 and 8 ranks, and both pass, the direct one since
+a new buffer is synchronized (OLCF job 6160847).
 
 - *Who decides*. The
   caller does, when it converts its communicator:

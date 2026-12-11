@@ -3,7 +3,10 @@
 # 2, 4 and 8 ranks, every rank count against the serial run on the same
 # backend, through host mirrors and with the device buffers handed to MPI
 # directly, in Float64 and in Float32. `jobs/mpi-gpu.toml` is the same run
-# on CUDA. Not run yet.
+# on CUDA. First run as OLCF job 6158743 (2026-12-11): staged right, direct
+# wrong, from a receive posted into a new buffer before its zeroing had run
+# (HISTORY.md, "Distributed meshes", *The receive into a new device buffer*).
+# With the fix both paths pass (job 6160847, 23 minutes).
 #
 #     simlaunch snapshot . --study <study>
 #     simlaunch prepare <study> --site frontier --spec jobs/mpi-gpu-frontier.toml

@@ -848,7 +848,11 @@ end
 # A fresh, zeroed stage buffer of `cap` elements. A host one (the CPU's)
 # is an `Array` over a `Memory` of its own, which a lease can wrap at a
 # shorter length; a device one is the backend's array, which a lease
-# views.
+# views. A device buffer's allocation and zeroing are queued on the
+# backend's stream, and a receive is posted into it before the next
+# synchronization, so it is synchronized here: MPI writes a message that
+# has already arrived outside the stream, and a fill still queued would
+# land on it (`CODE.md`, "Distributed meshes", *MPI+GPU*).
 function new_stagebuffer(::Type{BUF}, backend, cap::Int) where {BUF}
     T = eltype(BUF)
     if BUF <: Array
@@ -858,6 +862,7 @@ function new_stagebuffer(::Type{BUF}, backend, cap::Int) where {BUF}
     end
     full = allocate(backend, T, cap)
     fill!(full, zero(T))
+    synchronize(backend)
     return PooledBuffer(full, nothing)
 end
 
