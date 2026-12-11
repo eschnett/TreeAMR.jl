@@ -8885,6 +8885,10 @@ component in a patch's chart basis, the `SetGroup` of the sets that hold
 a field's components, and one table layout over the forest's catalogue
 of maps for every set. It is opt-in, and a set declared as before fills
 as before, so it is a patch release; the tables' layout is a change of
-the companion interface, which TreeIOHDF5's next release follows. The
+the companion interface, which TreeIOHDF5's next release follows.
+0.3.10 (2026-12-11) gives a group's and a pair's members their own
+boundary hooks in `regrid!`, `group => (schedules, hooks)` (TreeGRRMHD's
+AMR-22), and refuses a tuple as the call's `boundary`, which no release
+documented; it adds to the API, and so is a patch release. The
 repository keeps no changelog;
 the release commit says what changed.
