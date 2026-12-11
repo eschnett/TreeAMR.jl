@@ -19,15 +19,24 @@
 #     TREEAMR_TEST_BACKEND=metal mpiexec -n 3 julia --project=<env> \
 #         test/mpi_device_workload.jl mpi
 #
+# Where a batch system starts the ranks (Frontier, where each rank count
+# is an `srun` step of the job: `jobs/mpi-gpu-frontier.toml`), each run
+# writes its lines to a file of its own, and `mpi_device_tests.jl`
+# compares the files afterwards.
+#
 # Environment:
 #
-#     TREEAMR_TEST_BACKEND      cpu, metal or cuda (default cpu)
+#     TREEAMR_TEST_BACKEND      cpu, metal, cuda or amdgpu (default cpu)
 #     TREEAMR_TEST_T            Float64 or Float32 (default: Float64 where the
 #                               backend has hardware fp64, else Float32)
 #     TREEAMR_TEST_DEVICEAWARE  1 to build the forests over
 #                               `communicator(COMM_WORLD; deviceaware = true)`,
 #                               which hands MPI the device buffers; only for an
-#                               MPI that reads device memory
+#                               MPI that reads device memory: a CUDA-aware one
+#                               for cuda, Cray MPICH with
+#                               `MPICH_GPU_SUPPORT_ENABLED=1` for amdgpu
+#     TREEAMR_TEST_OUTPUT       a file for rank 0's lines (default: standard
+#                               output), which then hold nothing else
 #
 # As in `mpi_workload.jl`, rank 0 prints lines that must not depend on the
 # rank count — digests of the leaves and of the field data gathered to
@@ -61,8 +70,10 @@ if BNAME == "cuda"
     using CUDA
 elseif BNAME == "metal"
     using Metal
+elseif BNAME == "amdgpu"
+    using AMDGPU
 elseif BNAME != "cpu"
-    error("TREEAMR_TEST_BACKEND must be cpu, cuda or metal; got \"$BNAME\"")
+    error("TREEAMR_TEST_BACKEND must be cpu, cuda, metal or amdgpu; got \"$BNAME\"")
 end
 
 const USE_MPI = "mpi" in ARGS
@@ -72,18 +83,27 @@ const NRANKS = USE_MPI ? MPI.Comm_size(MPI.COMM_WORLD) : 1
 const DEVICEAWARE = get(ENV, "TREEAMR_TEST_DEVICEAWARE", "0") == "1"
 const COMM = USE_MPI ? communicator(MPI.COMM_WORLD; deviceaware=DEVICEAWARE) : nothing
 
-# One device per rank on a node with several: the ranks of a node are
-# numbered through a shared-memory split, and take the devices in turn.
+# One device per rank on a node with several. Under `mpiexec` every rank
+# sees all of the node's GPUs: the ranks of a node are numbered through a
+# shared-memory split, and take the devices in turn. Under Frontier's
+# `srun --gpus-per-task=k --gpu-bind=closest` each rank sees only its own
+# GCDs, so it takes the first of them. A rank that sees every GCD of the
+# node takes the first too, and so do all the others: they then share
+# one GCD, which changes nothing that is printed, only the time.
 const LOCALRANK = USE_MPI ?
                   MPI.Comm_rank(MPI.Comm_split_type(MPI.COMM_WORLD, MPI.COMM_TYPE_SHARED,
                                                     RANK)) : 0
 if BNAME == "cuda"
     CUDA.functional() || error("CUDA is not functional here")
     CUDA.device!(LOCALRANK % length(CUDA.devices()))
+elseif BNAME == "amdgpu"
+    AMDGPU.functional() || error("AMDGPU is not functional here")
+    AMDGPU.device!(first(AMDGPU.devices()))
 end
 const BACKEND = BNAME == "cuda" ? CUDABackend() :
                 BNAME == "metal" ? (Metal.functional() ? MetalBackend() :
                                     error("Metal is not functional here")) :
+                BNAME == "amdgpu" ? ROCBackend() :
                 CPU()
 const T = let want = get(ENV, "TREEAMR_TEST_T", "")
     isempty(want) ? (supports_float64(BACKEND) ? Float64 : Float32) :
@@ -91,7 +111,13 @@ const T = let want = get(ENV, "TREEAMR_TEST_T", "")
     error("TREEAMR_TEST_T must be Float64 or Float32, got \"$want\"")
 end
 
-const OUT = stdout
+# Rank 0's lines, on standard output or in the file `TREEAMR_TEST_OUTPUT`
+# names, which a run whose output is a log of everything the job printed
+# needs: there the lines would be mixed with every rank's warnings.
+const OUT = let path = get(ENV, "TREEAMR_TEST_OUTPUT", "")
+    isempty(path) || RANK != 0 ? stdout : open(path, "w")
+end
+OUT === stdout || atexit(() -> close(OUT))
 emit(words...) = (RANK == 0 && println(OUT, join(words, " ")); nothing)
 
 digest(bytes::AbstractVector{UInt8}) = bytes2hex(sha256(bytes))[1:32]

@@ -1,0 +1,139 @@
+# The MPI+GPU acceptance run of M7 step 8 on one node of Frontier, eight
+# MI250X GCDs, through SimLaunch's relay: the distributed mesh on AMDGPU at
+# 2, 4 and 8 ranks, every rank count against the serial run on the same
+# backend, through host mirrors and with the device buffers handed to MPI
+# directly, in Float64 and in Float32. `jobs/mpi-gpu.toml` is the same run
+# on CUDA. Not run yet.
+#
+#     simlaunch snapshot . --study <study>
+#     simlaunch prepare <study> --site frontier --spec jobs/mpi-gpu-frontier.toml
+#     simlaunch submit <study> jobs/mpi-gpu-frontier.toml --site frontier
+#
+# Not a [site.frontier] table in `jobs/mpi-gpu.toml`, because the runs
+# differ. There `test/mpi_device_tests.jl` starts its ranks itself, through
+# the recipe's mpiexec. On Frontier a run takes its GCDs from an `srun`
+# step, and a run with `ranks = R` is one step of R tasks, each with 8/R
+# GCDs and their cores (SimLaunch's SPEC.md, "MPI and placement"), so a
+# process inside a step cannot start the ranks of another. Each run of the
+# workload is therefore a run of the job, which writes its lines to
+# `workload.txt` in its job directory (`TREEAMR_TEST_OUTPUT`), and a last
+# run per type compares them, `test/mpi_device_tests.jl` given the runs'
+# directories: the same comparison and the same checks of the `#` lines.
+# Each rank uses the first GCD it sees (`test/mpi_device_workload.jl`), its
+# own; the serial run sees all eight and uses the first.
+#
+# Every run uses the site's default MPI recipe, `cray`: Cray MPICH through
+# MPIPreferences' `vendor = "cray"`, with `MPICH_GPU_SUPPORT_ENABLED=1`, which
+# the direct path needs (the GTL, `libmpi_gtl_hsa`, reads device memory).
+# The serial runs and the comparisons start no ranks, but use the recipe's
+# environment too, so that every run of the workload has the same packages
+# and compiles the same kernels. The recipe has not run on Frontier before
+# this spec: some Cray MPICH builds are MPICH-ABI-compatible and some are
+# not, so the bundle's prepare.log, which prints the ABI MPIPreferences
+# chose and `MPI.Get_library_version()`, is the first thing to read.
+#
+# 3 ranks are left out: they cannot share eight GCDs evenly.
+name = "mpi-gpu-frontier"
+site = "frontier"
+env = "test+amdgpu"                 # SHA and Test, for the device tests, and AMDGPU
+mpi = "default"                     # every run in the recipe's environment
+time = "1:30:00"
+resources = { gpus = 8 }            # the whole node, which is charged anyway
+threads = 1                         # as `mpi_device_tests.jl` starts its ranks
+vars = { TREEAMR_TEST_BACKEND = "amdgpu", TREEAMR_TEST_OUTPUT = "workload.txt" }
+
+[[run]]
+label = "serial-Float64"
+vars = { TREEAMR_TEST_T = "Float64" }
+cmd = "test/mpi_device_workload.jl"
+
+[[run]]
+label = "staged-2-Float64"
+ranks = 2
+vars = { TREEAMR_TEST_T = "Float64", TREEAMR_TEST_DEVICEAWARE = "0" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "staged-4-Float64"
+ranks = 4
+vars = { TREEAMR_TEST_T = "Float64", TREEAMR_TEST_DEVICEAWARE = "0" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "staged-8-Float64"
+ranks = 8
+vars = { TREEAMR_TEST_T = "Float64", TREEAMR_TEST_DEVICEAWARE = "0" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "direct-2-Float64"
+ranks = 2
+vars = { TREEAMR_TEST_T = "Float64", TREEAMR_TEST_DEVICEAWARE = "1" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "direct-4-Float64"
+ranks = 4
+vars = { TREEAMR_TEST_T = "Float64", TREEAMR_TEST_DEVICEAWARE = "1" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "direct-8-Float64"
+ranks = 8
+vars = { TREEAMR_TEST_T = "Float64", TREEAMR_TEST_DEVICEAWARE = "1" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+# Every run of Float64 against its serial one: each argument is a run's
+# directory, two levels up from this run's job directory.
+[[run]]
+label = "compare-Float64"
+cmd = "test/mpi_device_tests.jl ../../mpi-gpu-frontier-serial-Float64 ../../mpi-gpu-frontier-staged-2-Float64 ../../mpi-gpu-frontier-staged-4-Float64 ../../mpi-gpu-frontier-staged-8-Float64 ../../mpi-gpu-frontier-direct-2-Float64 ../../mpi-gpu-frontier-direct-4-Float64 ../../mpi-gpu-frontier-direct-8-Float64"
+
+# The same in Float32.
+
+[[run]]
+label = "serial-Float32"
+vars = { TREEAMR_TEST_T = "Float32" }
+cmd = "test/mpi_device_workload.jl"
+
+[[run]]
+label = "staged-2-Float32"
+ranks = 2
+vars = { TREEAMR_TEST_T = "Float32", TREEAMR_TEST_DEVICEAWARE = "0" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "staged-4-Float32"
+ranks = 4
+vars = { TREEAMR_TEST_T = "Float32", TREEAMR_TEST_DEVICEAWARE = "0" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "staged-8-Float32"
+ranks = 8
+vars = { TREEAMR_TEST_T = "Float32", TREEAMR_TEST_DEVICEAWARE = "0" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "direct-2-Float32"
+ranks = 2
+vars = { TREEAMR_TEST_T = "Float32", TREEAMR_TEST_DEVICEAWARE = "1" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "direct-4-Float32"
+ranks = 4
+vars = { TREEAMR_TEST_T = "Float32", TREEAMR_TEST_DEVICEAWARE = "1" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "direct-8-Float32"
+ranks = 8
+vars = { TREEAMR_TEST_T = "Float32", TREEAMR_TEST_DEVICEAWARE = "1" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+# Every run of Float32 against its serial one: each argument is a run's
+# directory, two levels up from this run's job directory.
+[[run]]
+label = "compare-Float32"
+cmd = "test/mpi_device_tests.jl ../../mpi-gpu-frontier-serial-Float32 ../../mpi-gpu-frontier-staged-2-Float32 ../../mpi-gpu-frontier-staged-4-Float32 ../../mpi-gpu-frontier-staged-8-Float32 ../../mpi-gpu-frontier-direct-2-Float32 ../../mpi-gpu-frontier-direct-4-Float32 ../../mpi-gpu-frontier-direct-8-Float32"

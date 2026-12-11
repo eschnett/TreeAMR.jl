@@ -1,0 +1,43 @@
+# TreeAMR's GPU tests on MI250X GCDs of Frontier, through SimLaunch's relay:
+# gpu_tests in the gate tier, on the device only, once in Float64 and once in
+# Float32, each in its own process, side by side, each on a GCD of its own.
+#
+# Run first as the hand-made bundle treeamr-gpu-1 (OLCF job 6145873,
+# 2026-12-10; HISTORY.md, M6, *AMD, on Frontier*), then from this spec with
+# the two runs one after the other on one GCD: OLCF job 6156150 on
+# 2026-12-11, TreeAMR at e96e49e (0.3.8, before the mean kernel's tables
+# became Int32), Julia 1.13.5, AMDGPU 2.8.0, KernelAbstractions 0.9.48, both
+# passed, Float64 with 1040 tests and Float32 with 1036, about 7 minutes each.
+#
+# Frontier charges a job for its whole node, eight GCDs, whatever it uses. The
+# runs therefore share one job side by side (`mode = "parallel"`): with
+# `resources = { gpus = 2 }` each run's srun step takes one GCD and its 7
+# cores, which needs SimLaunch's GPU shares for parallel runs (its SPEC.md,
+# `mode`). Not run in this form yet.
+#
+# jobs/gpu.toml cannot take a [site.frontier] table as it is: its runs set
+# TREEAMR_TEST_BACKEND = "cuda" themselves, which a site's `vars` do not
+# override, and its suite run asks for 8 threads where one GCD comes with 7
+# cores.
+#
+#     simlaunch snapshot . --study <study>
+#     simlaunch prepare <study> --site frontier --spec jobs/gpu-frontier.toml
+#     simlaunch submit <study> jobs/gpu-frontier.toml --site frontier
+name = "gpu-frontier"
+site = "frontier"
+env = "test+amdgpu"                 # the suite's dependencies, and AMDGPU
+time = "1:00:00"
+resources = { gpus = 2 }            # one GCD a run
+mode = "parallel"
+threads = 7                         # a GCD's cores
+vars = { TREEAMR_TEST_BACKEND = "amdgpu", TREEAMR_TEST_DEVICE_ONLY = "1", TREEAMR_TEST_TIER = "gate" }
+
+[[run]]
+label = "Float64"
+cmd = "test/runtests.jl gpu_tests"
+vars = { TREEAMR_TEST_T = "Float64" }
+
+[[run]]
+label = "Float32"
+cmd = "test/runtests.jl gpu_tests"
+vars = { TREEAMR_TEST_T = "Float32" }

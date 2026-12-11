@@ -7266,7 +7266,10 @@ variable `JULIA_MPI_HAS_CUDA` says otherwise (MPI.jl 0.20.27's
 `environment.jl`). The MPI on Symmetry's H200 nodes is CUDA-aware:
 HPC-X 2.20's Open MPI 4.1.7, for which `MPI.has_cuda()` is `true`; both
 paths pass there, and the direct one saves the two copies, 0.16–0.2 ms
-of a 2.5 ms fill on four H200s.
+of a 2.5 ms fill on four H200s. On Frontier's MI250X GCDs the MPI is
+Cray MPICH, which reads ROCm device memory with
+`MPICH_GPU_SUPPORT_ENABLED=1`; `jobs/mpi-gpu-frontier.toml` runs both
+paths there at 2, 4 and 8 ranks, and has not run yet **(open)**.
 
 - *Who decides*. The
   caller does, when it converts its communicator:
