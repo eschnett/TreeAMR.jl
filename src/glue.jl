@@ -1263,8 +1263,14 @@ end
 # which a member read through a column other than the identity's is read
 # through — across a turned entry (M21) or a glue that turns the chart
 # axes (M25); what is sent is packed as stored, the receiver turning it.
-# Over a forest that applies no map but the identity the means buffer
-# stands in for them, unread.
+# Over a forest that applies no map but the identity, tables of the right
+# types stand in for them, unread: the means buffer for the factors, and
+# the points' own member columns, `Int32` like a variable table, for the
+# variables. A stand-in of another element type would compile the kernel's
+# `Int` of a variable as a float conversion, whose `InexactError` boxes its
+# value: a device allocation on the throwing branch, which AMDGPU reports as
+# a malloc hostcall (`CODE.md`, "Rules that span several files", *One
+# kernel for every transfer*).
 function run_glue_means!(arrays::Tuple, nv::Integer, g::GlueMeans, backend, comm, tables;
                          state::Bool=false)
     T = eltype(first(arrays))
@@ -1276,11 +1282,12 @@ function run_glue_means!(arrays::Tuple, nv::Integer, g::GlueMeans, backend, comm
     sends = Any[]
     dummy = bufs.means
     factors = map(t -> t === nothing ? dummy : t.factors, tables)
-    vars = map(t -> t === nothing ? dummy : t.vars, tables)
+    vars = map(t -> t === nothing ? g.targets.mc : t.vars, tables)
     dummies = map(_ -> dummy, tables)
     if !isempty(g.sendpeers)
-        gather_means!(bufs.send, arrays, bufs.recv, g.sends, nv, dummies, dummies, backend;
-                      state=state)
+        sendvars = map(_ -> g.sends.mc, tables)
+        gather_means!(bufs.send, arrays, bufs.recv, g.sends, nv, dummies, sendvars,
+                      backend; state=state)
         synchronize(backend)
         bufs.wiresend === vec(bufs.send) || copyto!(bufs.wiresend, vec(bufs.send))
         for (peer, r) in zip(g.sendpeers, segment_ranges(g.sendcounts, nv))

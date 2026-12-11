@@ -659,8 +659,9 @@ run_phase!(fs::FieldSet{T,D}, groups, backend) where {T,D} =
         # as is every member of stage A on a kinked entry of a Cartesian
         # set. A member another rank sent is turned here too (M21: stage
         # A's members across a turned entry), its variables having come
-        # whole.
-        term(m) = mc[m, i] == 1 ?
+        # whole. (A closure's body is a function of its own, which the
+        # `@inbounds` around it does not reach.)
+        term(m) = @inbounds mc[m, i] == 1 ?
                   (mblock[m, i] == 0 ? recv[v, Int(mslot[m, i])] :
                    srcs[Int(mmember[m, i])][mpoint[m, i]..., v, Int(mblock[m, i])]) :
                   factors[v, Int(mc[m, i])] *

@@ -1035,12 +1035,44 @@ M12 was decided with Erik, after M7 and before M9b.
   KernelAbstractions 0.9.48; that version finds the system ROCm itself
   (`module load rocm/7.0.2`) and needs no ROCm artifacts. AMDGPU
   reports `gpu_mean_gather_kernel!` as starting "global hostcalls"
-  (`malloc_hostcall`, in 2D and 3D, both types): something in that
-  kernel allocates on the device, which costs on AMD and is not yet
-  explained **(open)**. Frontier is reached only through Erik, by a
+  (`malloc_hostcall`, in 2D and 3D, both types): the kernel allocates
+  on the device. Frontier is reached only through Erik, by a
   Globus relay of bundles (a code snapshot, a `prepare.sh` for the login
   node and batch scripts) that he submits; SimLaunch has no Frontier
   site yet.
+
+  *The allocation* (found the same day, from the laptop). The flagged
+  instances are exactly those of stage A on a forest that applies no
+  map but the identity, where `run_glue_means!` passed the means buffer,
+  a float matrix, as the unread variable table (the axis's instances,
+  with real `Int32` tables, were not flagged). The kernel's
+  `Int(vars[v, c])` then compiled as a float-to-integer conversion,
+  whose throwing branch builds an `InexactError` through its
+  `@nospecialize` vararg constructor, boxing the value: one
+  `gpu_gc_pool_alloc(16)`, a type tag and a double, which AMDGPU's
+  run-time library serves by a malloc hostcall. Reproduced without a
+  device by compiling the kernel through AMDGPU 2.8's compiler job for
+  `gfx90a` with libraries off (Julia's LLVM on macOS has no AMDGPU
+  back-end, so the datalayout given by hand): with a float table, the
+  optimized module calls a non-inlined `InexactError` constructor at 12
+  sites, and that constructor calls `gpu_gc_pool_alloc`; with an `Int32`
+  one, neither. Metal's compiler removes the dead
+  box itself, so its IR never showed it. The stand-in is now the
+  points' own member column table, `Int32` like a variable table and of
+  the same array type, so the glue and the axis share one instance where
+  they did not (three compiled instances in the Metal probe before, two
+  after); `CODE.md` states the rule. The `@inbounds` around the kernel's
+  body also did not reach its `term` closure, a function of its own, so
+  every read in it was bounds-checked: 108 exception sites in the GCN
+  module, which an `@inbounds` inside the closure removes. Metal's
+  `gpu_tests` pass on the device only (1053 tests in `Float32`, 325 s),
+  and the glue, group and MPI files on the CPU. The serial
+  `mpi_workload` under `--trace-compile-timing`, three alternating
+  rounds on the laptop: 89.0, 87.5 and 90.7 s with 1851 roots against
+  89.5, 89.6 and 89.7 s with 1853 for `main`, one CPU instance of the
+  kernel fewer (four before, three after), and the same output.
+  That AMDGPU no longer reports the hostcall is for the next Frontier
+  run to confirm **(open)**.
 
 ### M8 — Every centering, per-field-set ghost width, conservation, Burgers
 
