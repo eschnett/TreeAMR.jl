@@ -63,9 +63,9 @@ end
 # there, with host mirrors where the communicator stages (`buffers`). One
 # concrete type whether empty or not, so that a schedule's type does not
 # say whether it interpolates. `fold` and `sendfold` (M21) give per ghost
-# the symmetry a fold carried its point by: the factor column and the
-# variable table's column the value is read through, `(0, 1)` for a ghost
-# not folded; `folded` whether any is.
+# the symmetry a fold carried its point by: the catalogue column (M25) the
+# value is read through, 0 for a ghost not folded; `folded` whether any
+# is.
 struct GluePlan{T,D}
     k::Int
     target::Vector{Int32}
@@ -85,8 +85,8 @@ struct GluePlan{T,D}
     recvpeers::Vector{Int}
     recvcounts::Vector{Int}
     reads::Vector{Int}
-    fold::Vector{NTuple{2,Int32}}
-    sendfold::Vector{NTuple{2,Int32}}
+    fold::Vector{Int32}
+    sendfold::Vector{Int32}
     folded::Bool
     localruns::GlueRuns
     sendruns::GlueRuns
@@ -282,7 +282,7 @@ end
 # One interpolated ghost as the target block's rank locates it: the
 # target's global leaf, stored index and patch, the source's global leaf
 # and the position in the source's patch, and the symmetry a fold carried
-# the point by (M21; `fold_columns`), `(0, 1)` for none. Plain bits, so
+# the point by (M21; `fold_column`), 0 for none. Plain bits, so
 # that over a distributed forest the build's one `alltoallv` hands it to
 # the source's owner, who builds the stencil from it exactly as the
 # target's rank did, and applies the symmetry: the sender computes.
@@ -292,7 +292,7 @@ struct GlueGhost{D,R}
     from::Int32
     source::Int
     ξ::NTuple{D,R}
-    fold::NTuple{2,Int32}
+    fold::Int32
 end
 
 # The glue plan of one schedule: every interpolated region `(b, δ,
@@ -362,10 +362,10 @@ function glue_plan(::Type{T}, forest::Forest{D,R}, regions, G::NTuple{D,Int},
                          Int32[g.target - offset for g in asked],
                          NTuple{D,Int32}[g.index for g in asked],
                          nonzero(counts), filter(>(0), counts), reads,
-                         NTuple{2,Int32}[ghosts[i].fold for i in mine],
-                         NTuple{2,Int32}[g.fold for g in received],
-                         any(g -> g.fold[1] != 0, ghosts) ||
-                             any(g -> g.fold[1] != 0, received),
+                         Int32[ghosts[i].fold for i in mine],
+                         Int32[g.fold for g in received],
+                         any(g -> g.fold != 0, ghosts) ||
+                             any(g -> g.fold != 0, received),
                          GlueRuns(), GlueRuns(), GlueRuns(), nothing, GlueBuffers())
     if backend isa CPU
         nb = length(owned)
@@ -448,7 +448,7 @@ function locate_glue_ghosts(forest::Forest{D,R}, regions, G::NTuple{D,Int},
                 "every block within reach of the glue at one level"))
             push!(out, GlueGhost{D,R}(b, ntuple(d -> Int32(idx[d]), D), Int32(p), s,
                                       ntuple(d -> R(ξ′[d]), D),
-                                      fold_columns(mirrors, turn)))
+                                      fold_column(forest, mirrors, turn)))
         end
     end
     return out
@@ -515,13 +515,13 @@ function fold_patch_point(forest::Forest{D,R}, ξ::NTuple{D,R}, q::Int) where {D
     return nothing
 end
 
-# A symmetry's columns in a field set's tables: the factor column of the
-# labels mirrored and the turn, `mirror column + 3^D·turn`, and the variable
-# table's column, `turn + 1`; `(0, 1)` for none.
-function fold_columns(mirrors::NTuple{D,Bool}, turn::Int) where {D}
-    !any(mirrors) && turn == 0 && return (Int32(0), Int32(1))
-    state = ntuple(k -> mirrors[k] ? 1 : 0, D)
-    return (Int32(mirrorcolumn(state) + 3^D * turn), Int32(turn + 1))
+# A symmetry's column in a field set's tables (M25): the catalogue's column
+# of the turn after the mirrors of the labels, for a Cartesian set, which
+# is the only kind interpolated across a glue; 0 for none.
+function fold_column(forest::Forest{D}, mirrors::NTuple{D,Bool}, turn::Int) where {D}
+    !any(mirrors) && turn == 0 && return Int32(0)
+    mask = sum(ntuple(k -> mirrors[k] ? 1 << (k - 1) : 0, D))
+    return Int32(cartesian_column(forest, mask, turn))
 end
 
 # The stencils of the located ghosts `ghosts`: per ghost the stored index
@@ -692,17 +692,17 @@ end
 end
 
 # A ghost's value through the symmetry its fold collected (M21): the
-# stencil's for source variable `rotvars[v, rc]`, times the factor at
-# column `col`, where `fold[j] = (col, rc)` is not `(0, 1)`. `F` says
+# stencil's for source variable `vars[v, col]`, times the factor at column
+# `col = fold[j]`, where that is not 0. `F` says
 # whether the plan has a folded ghost at all, so that a plan without one
 # compiles the plain path only, the tables then unread.
-@inline function folded_value(work, s, f, w, weights, j, v, fold, factors, rotvars,
+@inline function folded_value(work, s, f, w, weights, j, v, fold, factors, vars,
                               ::Val{F}, ::Val{D}, ::Val{K}) where {F,D,K}
     if F
-        col, rc = fold[j]
+        col = Int(fold[j])
         col != 0 &&
-            return factors[v, Int(col)] *
-                   glue_value(work, s, f, w, weights, j, Int(rotvars[v, Int(rc)]), Val(D),
+            return factors[v, col] *
+                   glue_value(work, s, f, w, weights, j, Int(vars[v, col]), Val(D),
                               Val(K))
     end
     return glue_value(work, s, f, w, weights, j, v, Val(D), Val(K))
@@ -716,7 +716,7 @@ end
 @kernel function glue_owner_kernel!(work, @Const(order), @Const(start), @Const(target),
                                     @Const(index), @Const(source), @Const(firsts),
                                     @Const(widths), @Const(weights), @Const(fold),
-                                    @Const(factors), @Const(rotvars), nvars, ::Val{F},
+                                    @Const(factors), @Const(vars), nvars, ::Val{F},
                                     ::Val{D}, ::Val{K}) where {F,D,K}
     i, b = @index(Global, NTuple)
     @inbounds begin
@@ -727,7 +727,7 @@ end
             for v in 1:nvars
                 work[idx..., v, Int(target[j])] =
                     folded_value(work, Int(source[j]), firsts[j], widths[j], weights, j, v,
-                                 fold, factors, rotvars, Val(F), Val(D), Val(K))
+                                 fold, factors, vars, Val(F), Val(D), Val(K))
             end
         end
     end
@@ -735,7 +735,7 @@ end
 @kernel function glue_owner_pack_kernel!(buf, @Const(work), @Const(order), @Const(start),
                                          @Const(source), @Const(firsts), @Const(widths),
                                          @Const(weights), @Const(fold), @Const(factors),
-                                         @Const(rotvars), nvars, ::Val{F},
+                                         @Const(vars), nvars, ::Val{F},
                                          ::Val{D}, ::Val{K}) where {F,D,K}
     i, b = @index(Global, NTuple)
     @inbounds begin
@@ -745,7 +745,7 @@ end
             for v in 1:nvars
                 buf[(j - 1) * nvars + v] =
                     folded_value(work, Int(source[j]), firsts[j], widths[j], weights, j, v,
-                                 fold, factors, rotvars, Val(F), Val(D), Val(K))
+                                 fold, factors, vars, Val(F), Val(D), Val(K))
             end
         end
     end
@@ -771,12 +771,12 @@ end
 # variable, each writing its own slot.
 @kernel function glue_kernel!(work, @Const(target), @Const(index), @Const(source),
                               @Const(firsts), @Const(widths), @Const(weights),
-                              @Const(fold), @Const(factors), @Const(rotvars), ::Val{F},
+                              @Const(fold), @Const(factors), @Const(vars), ::Val{F},
                               ::Val{D}, ::Val{K}) where {F,D,K}
     j, v = @index(Global, NTuple)
     @inbounds begin
         acc = folded_value(work, Int(source[j]), firsts[j], widths[j], weights, j, v, fold,
-                           factors, rotvars, Val(F), Val(D), Val(K))
+                           factors, vars, Val(F), Val(D), Val(K))
         work[ntuple(d -> Int(index[j][d]), Val(D))..., v, Int(target[j])] = acc
     end
 end
@@ -785,12 +785,12 @@ end
 # variables of a point together.
 @kernel function glue_pack_kernel!(buf, @Const(work), @Const(source), @Const(firsts),
                                    @Const(widths), @Const(weights), @Const(fold),
-                                   @Const(factors), @Const(rotvars), nvars, ::Val{F},
+                                   @Const(factors), @Const(vars), nvars, ::Val{F},
                                    ::Val{D}, ::Val{K}) where {F,D,K}
     j, v = @index(Global, NTuple)
     @inbounds buf[(j - 1) * nvars + v] =
         folded_value(work, Int(source[j]), firsts[j], widths[j], weights, j, v, fold,
-                     factors, rotvars, Val(F), Val(D), Val(K))
+                     factors, vars, Val(F), Val(D), Val(K))
 end
 
 # A received ghost, copied into place.
@@ -807,15 +807,29 @@ end
 # copied in. Its sends are waited for here, so that the fill's other
 # stages see nothing of this one; every rank posts its receives before it
 # waits, so the wait cannot deadlock.
-function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{T,D}, backend, comm) where {T,D}
+function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{T,D}, backend, comm;
+                   maptables=fs.tables) where {T,D}
     isempty(plan) && return nothing
     tables = plan.device === nothing ? plan : plan.device
-    run_glue!(fs, plan, tables, backend, comm)
+    run_glue!(fs, plan, tables, backend, comm; maptables=maptables)
+    return nothing
+end
+
+# The glue stage of a fill, behind a barrier, so that a set without one
+# compiles none of it. A set with a chart index (M25) has none of its
+# ghosts beyond a kinked entry written: a chart component is not a scalar
+# across the kink, and its interpolation there, through both charts'
+# Jacobians, is TreeGRRMHD's AMR-17, not this ("Chart components and
+# groups" in CODE.md). `tables` are the set's, or its group's.
+function run_glue_stage!(fs::FieldSet, plan, backend, comm; tables=fs.tables)
+    isempty(plan) && return nothing
+    ischartset(fs) && return nothing
+    Base.inferencebarrier(run_glue!)(fs, plan, backend, comm; maptables=tables)
     return nothing
 end
 
 function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{T,D}, tables, backend,
-                   comm) where {T,D}
+                   comm; maptables=fs.tables) where {T,D}
     nv = fs.nvars
     bufs = glue_buffers!(plan, backend, comm, nv)
     recvs = Any[]
@@ -827,20 +841,21 @@ function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{T,D}, tables, backend,
     # A folded ghost (M21) reads the set's tables; without one the plan's
     # weights stand in for them, unread.
     F = plan.folded
-    factors, rotvars = F ? (fs.factors, fs.rotvars) : (tables.weights, tables.weights)
+    factors, vars = F ? (maptables.factors, maptables.vars) :
+                    (tables.weights, tables.weights)
     if !isempty(plan.sendpeers)
         if backend isa CPU
             runs = plan.sendruns
             launch_by_owner!(glue_owner_pack_kernel!, backend, bufs.send, fs.work,
                              runs.order, runs.start, plan.sendsource, plan.sendfirst,
                              plan.sendwidth, plan.sendweights, plan.sendfold, factors,
-                             rotvars, nv, Val(F), Val(D), Val(plan.k);
+                             vars, nv, Val(F), Val(D), Val(plan.k);
                              ndrange=(runs.longest, nb))
         else
             glue_pack_kernel!(backend)(bufs.send, fs.work, tables.sendsource,
                                        tables.sendfirst, tables.sendwidth,
                                        tables.sendweights, tables.sendfold, factors,
-                                       rotvars, nv, Val(F), Val(D), Val(plan.k);
+                                       vars, nv, Val(F), Val(D), Val(plan.k);
                                        ndrange=(length(plan.sendsource), nv))
         end
         synchronize(backend)
@@ -854,12 +869,12 @@ function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{T,D}, tables, backend,
             runs = plan.localruns
             launch_by_owner!(glue_owner_kernel!, backend, fs.work, runs.order, runs.start,
                              plan.target, plan.index, plan.source, plan.first, plan.width,
-                             plan.weights, plan.fold, factors, rotvars, nv, Val(F), Val(D),
+                             plan.weights, plan.fold, factors, vars, nv, Val(F), Val(D),
                              Val(plan.k); ndrange=(runs.longest, nb))
         else
             glue_kernel!(backend)(fs.work, tables.target, tables.index, tables.source,
                                   tables.first, tables.width, tables.weights, tables.fold,
-                                  factors, rotvars, Val(F), Val(D), Val(plan.k);
+                                  factors, vars, Val(F), Val(D), Val(plan.k);
                                   ndrange=(length(plan.target), nv))
         end
     end
@@ -891,10 +906,12 @@ end
 # Every copy of the point at doubled coordinates `y` of patch `p` (twice
 # its position in spacings of level `lvl`, so that a cell center is odd
 # and never on a face), following each glued face it lies on, as
-# `(patch, y, turn, class)`, itself first. A glue that turns the axes may
-# carry the point onto a dimension of the other patch with another
-# centering, where no point of the set lies (`c` the staggers): that image
-# is no copy.
+# `(patch, y, turn, class, chart)`, itself first. A glue that turns the
+# axes may carry the point onto a dimension of the other patch with
+# another centering, where no point of the set lies but, in a group
+# (M25), a point of the member the map names: `keep(q, z, turn, chart)`
+# says whether an image is a copy (`copy_filter`), and one that is not is
+# neither kept nor followed.
 #
 # Beside a symmetry (M21) a patch may hold several copies that are exact
 # images of each other through a turned entry. `turn` is the quarter turns
@@ -904,15 +921,19 @@ end
 # exact copies, the copies joined by turned entries, which a kinked entry
 # separates: a class is one copy of the full domain, and stage A's members
 # are the classes ("Stage A beside a symmetry" in CODE.md). Without a
-# turned entry every copy is its own class, turn 0.
+# turned entry every copy is its own class, turn 0. `chart` is the map of
+# the chart axes from the first copy's frame to this one's, the glues'
+# axis maps composed along the way in the form a schedule's key holds
+# (`glue_axes`), so that a component along a chart axis is read through
+# it (M25).
 function glue_copies(conn::Patches{D}, p::Int, y::NTuple{D,Int}, lvl::Int, N::Int,
-                     c::NTuple{D,Int}) where {D}
-    copies = [(p, y, 0, 1)]
+                     keep) where {D}
+    copies = [(p, y, 0, 1, identity_map())]
     parent = [1]                                 # the classes, as a union-find
     find(x) = (while parent[x] != x; x = parent[x]; end; x)
     i = 1
     while i <= length(copies)
-        q, z, tq, cq = copies[i]
+        q, z, tq, cq, Pq = copies[i]
         n = conn.roots[q]
         for e in 1:D, side in 1:2
             z[e] == (side == 1 ? 0 : 2N * (n[e] << lvl)) || continue
@@ -923,15 +944,16 @@ function glue_copies(conn::Patches{D}, p::Int, y::NTuple{D,Int}, lvl::Int, N::In
                 o = 2N * (entry.offset[a] << lvl)
                 return entry.flip[a] ? o - x : x + o
             end
-            all(a -> iseven(there[a]) == (c[a] == 1), 1:D) || continue
             exact = entry.turn != 0
+            P = Pq ∘ gather_map(entry.perm, entry.flip)
+            keep(entry.patch, there, mod(tq + Int(entry.turn), 4), P) || continue
             at = findfirst(x -> x[1] == entry.patch && x[2] == there, copies)
             if at === nothing
                 if exact
-                    push!(copies, (entry.patch, there, mod(tq + Int(entry.turn), 4), cq))
+                    push!(copies, (entry.patch, there, mod(tq + Int(entry.turn), 4), cq, P))
                 else
                     push!(parent, length(parent) + 1)
-                    push!(copies, (entry.patch, there, tq, length(parent)))
+                    push!(copies, (entry.patch, there, tq, length(parent), P))
                 end
             elseif exact
                 a, b = find(cq), find(copies[at][4])
@@ -940,7 +962,7 @@ function glue_copies(conn::Patches{D}, p::Int, y::NTuple{D,Int}, lvl::Int, N::In
         end
         i += 1
     end
-    return [(q, z, t, find(k)) for (q, z, t, k) in copies]
+    return [(q, z, t, find(k), P) for (q, z, t, k, P) in copies]
 end
 
 # --- Stage A: the copies of a point on a kinked glue (M22) -------------------
@@ -1031,33 +1053,70 @@ function patch_primary(forest::Forest{D}, q::Int, z::NTuple{D,Int}, lvl::Int,
     return j, idx
 end
 
-# The members of the point at stored index `idx` of global leaf `j`: per
-# class of exact copies (M21; without a turned entry, per patch) its
-# within-class primary — the copy on the lowest patch, at the greatest
-# position there, and the leaf holding it there as `piece_primary` decides
-# — as `(patch, doubled point, leaf, stored index, turn)`, `turn` the
-# orientation the member is read in from `j`'s frame, by patch and then by
-# position.
-function glue_members(forest::Forest{D}, j::Int, idx::NTuple{D,Int}, G::NTuple{D,Int},
-                      c::NTuple{D,Int}) where {D}
-    k = forest.leaves[j]
-    lvl = level(k)
-    y = doubled_point(forest, k, idx, G, c)
-    copies = glue_copies(patch_conn(forest), patch(forest, k), y, lvl, forest.N, c)
-    reps = Tuple{Int,NTuple{D,Int},Int}[]
-    for cl in unique(x[4] for x in copies)
-        q, z, t, _ = argmin(x -> (x[1], map(-, x[2])), filter(x -> x[4] == cl, copies))
-        push!(reps, (q, z, t))
+# Whether an image of a point of member `m` of a group of layouts
+# `layouts`, at doubled coordinates `z`, reached with `turn` turns and the
+# chart map `P`, is a copy: a point of the member the map's column names
+# (`memberof(m, column)`), in that member's layout. For a set alone, the
+# one member itself: an image with another centering is no copy.
+function copy_filter(forest::Forest{D}, layouts::Vector, memberof, m::Int) where {D}
+    cat = map_catalogue(forest)
+    return function (q, z, t, P)
+        col = mapindex(cat, MapPair(P, turn_map(forest, t)))
+        n = memberof(m, col)
+        n == 0 && return false
+        c = layouts[n][2]
+        return all(a -> iseven(z[a]) == (c[a] == 1), 1:D)
     end
-    sort!(reps)
-    return [(q, z, patch_primary(forest, q, z, lvl, G, c)..., t) for (q, z, t) in reps]
 end
 
-# Stage A's targets among global leaves `offset .+ range`, pushed onto
+# The members of the point at stored index `idx` of global leaf `j`, in
+# member `m` of a group of layouts `layouts` (`(G, c)` per member; one for
+# a set alone): per class of exact copies (M21; without a turned entry,
+# per patch) its within-class primary — the copy on the lowest patch, at
+# the greatest position there, and the leaf holding it there as
+# `piece_primary` decides — as `(patch, doubled point, member, leaf,
+# stored index, column)`, by patch and then by position. `column` is the
+# catalogue entry the member is read through from `j`'s frame, the chart
+# map of the way there with the turn's Cartesian map, and `member` the
+# member of the group it names (`memberof(m, column)`), whose layout the
+# leaf and index are found in.
+function glue_members(forest::Forest{D}, j::Int, idx::NTuple{D,Int}, m::Int,
+                      layouts::Vector, memberof) where {D}
+    k = forest.leaves[j]
+    lvl = level(k)
+    G, c = layouts[m]
+    y = doubled_point(forest, k, idx, G, c)
+    copies = glue_copies(patch_conn(forest), patch(forest, k), y, lvl, forest.N,
+                         copy_filter(forest, layouts, memberof, m))
+    reps = Tuple{Int,NTuple{D,Int},Int,SignedPerm}[]
+    for cl in unique(x[4] for x in copies)
+        q, z, t, _, P = argmin(x -> (x[1], map(-, x[2])), filter(x -> x[4] == cl, copies))
+        push!(reps, (q, z, t, P))
+    end
+    sort!(reps; by=r -> (r[1], r[2]))
+    cat = map_catalogue(forest)
+    return map(reps) do (q, z, t, P)
+        col = mapindex(cat, ispatched(forest) ?
+                            MapPair(P, turn_map(forest, t)) : MapPair(P, P))
+        n = memberof(m, col)                     # a copy: `copy_filter`
+        Gn, cn = layouts[n]
+        return (q, z, n, patch_primary(forest, q, z, lvl, Gn, cn)..., col)
+    end
+end
+
+# Stage A's plan for a set of ghost widths `G` and staggers `c` over a
+# forest of patches it is interpolated across, or `nothing` where no own
+# point lies on a glued face (a set cell-like along every glued normal).
+glue_means(forest::Forest{D}, G::NTuple{D,Int}, c::NTuple{D,Int}, backend) where {D} =
+    glue_means(forest, [(G, c)], (m, col) -> 1, backend)
+
+# Stage A's targets of member `m` of a group of layouts `layouts` (one for
+# a set alone) among global leaves `offset .+ range`, pushed onto
 # `targets` in block order (`glue_means`).
-function glue_targets!(targets, forest::Forest{D}, conn, offset::Int, range,
-                       G::NTuple{D,Int}, c::NTuple{D,Int}) where {D}
+function glue_targets!(targets, forest::Forest{D}, conn, offset::Int, range, m::Int,
+                       layouts::Vector, memberof) where {D}
     N = forest.N
+    G, c = layouts[m]
     for b in range
         j = offset + b
         k = forest.leaves[j]
@@ -1074,82 +1133,97 @@ function glue_targets!(targets, forest::Forest{D}, conn, offset::Int, range,
             rng = ntuple(d -> piece_range(N, G[d], c[d], piece_span(cls[d])), D)
             for I in CartesianIndices(rng)
                 idx = Tuple(I)
-                members = glue_members(forest, j, idx, G, c)
+                members = glue_members(forest, j, idx, m, layouts, memberof)
                 length(members) > 1 || continue
-                any(m -> m[3] == j && m[4] == idx, members) || error(
+                any(x -> x[3] == m && x[4] == j && x[5] == idx, members) || error(
                     "the within-patch primary at $idx of leaf $j is not among the " *
                     "members of its point on a kinked glue; this is a bug")
-                push!(targets, (j, idx, members))
+                push!(targets, (m, j, idx, members))
             end
         end
     end
     return targets
 end
 
-# Stage A's plan for a set of ghost widths `G` and staggers `c` over a
-# forest of patches it is interpolated across, or `nothing` where no own
-# point lies on a glued face (a set cell-like along every glued normal).
-function glue_means(forest::Forest{D}, G::NTuple{D,Int}, c::NTuple{D,Int},
-                    backend) where {D}
+# The same, joint over the members of a group (M25), whose layouts are
+# `layouts` and whose tables say which member a column reads
+# (`memberof(m, col)`): a point on a kinked glue has its copies in the
+# members its maps carry it to, whichever member it is a point of, and is
+# averaged over all of them, every block holding one writing the same
+# mean. One plan for the group, one message round: a value sent is a
+# member's, and both ends key it by the target's member and the sender's.
+function glue_means(forest::Forest{D}, layouts::Vector, memberof, backend) where {D}
     conn = patch_conn(forest)
     N = forest.N
     owned = blockrange(forest)
     offset = first(owned) - 1
     me = commrank(forest.comm)
-    # This rank's members: per block on a glued face, the pieces of its
-    # closed box on that face whose copy is the within-patch primary.
-    # Searched in threaded chunks of blocks, each into its own buffer,
-    # concatenated in chunk order, so the plan is the same at any thread
-    # count.
-    Member = Tuple{Int,NTuple{D,Int},Int,NTuple{D,Int},Int}
-    Target = Tuple{Int,NTuple{D,Int},Vector{Member}}
+    # This rank's targets: per member and block on a glued face, the pieces
+    # of its closed box on that face whose copy is the within-patch primary.
+    # Searched member by member in threaded chunks of blocks, each into its
+    # own buffer, concatenated in member and chunk order, so the plan is the
+    # same at any thread count. The catalogue the search reads is built
+    # first, since it is built on first use.
+    map_catalogue(forest)
+    Member = Tuple{Int,NTuple{D,Int},Int,Int,NTuple{D,Int},Int}
+    Target = Tuple{Int,Int,NTuple{D,Int},Vector{Member}}
     nb = length(owned)
-    parts = [Target[] for _ in threadchunks(nb)]
-    threaded_chunks(nb) do ci, range
-        glue_targets!(parts[ci], forest, conn, offset, range, G, c)
+    targets = Target[]
+    for m in eachindex(layouts)
+        parts = [Target[] for _ in threadchunks(nb)]
+        threaded_chunks(nb) do ci, range
+            glue_targets!(parts[ci], forest, conn, offset, range, m, layouts, memberof)
+        end
+        foreach(part -> append!(targets, part), parts)
     end
-    targets = isempty(parts) ? Target[] : reduce(vcat, parts)
     isempty(targets) && !isdistributed(forest) && return nothing
     # What is sent and received: a member held elsewhere, per pair of a
-    # target and a member, keyed by both, so both ends sort alike.
-    Key = Tuple{Int,Int,NTuple{D,Int},Int,NTuple{D,Int}}
+    # target and a member, keyed by both with their members, so both ends
+    # sort alike.
+    Key = Tuple{Int,Int,Int,NTuple{D,Int},Int,Int,NTuple{D,Int}}
     recv = Key[]
     send = Key[]
-    for (j, idx, members) in targets, (_, _, mj, midx, _) in members
-        (mj == j && midx == idx) && continue
+    for (m, j, idx, members) in targets, (_, _, n, mj, midx, _) in members
+        (n == m && mj == j && midx == idx) && continue
         o = leafowner(forest, mj)
         o == me && continue
-        # Received: member `(mj, midx)` of target `(j, idx)`, from `o`.
-        push!(recv, (o, j, idx, mj, midx))
-        # Sent: this target's value to `o`, for its target `(mj, midx)`,
+        # Received: member `(n, mj, midx)` of target `(m, j, idx)`, from `o`.
+        push!(recv, (o, m, j, idx, n, mj, midx))
+        # Sent: this target's value to `o`, for its target `(n, mj, midx)`,
         # keyed as `o` keys the receive, so that both sort alike.
-        push!(send, (o, mj, midx, j, idx))
+        push!(send, (o, n, mj, midx, m, j, idx))
     end
     sort!(recv)
     sort!(send)
-    M = isempty(targets) ? 1 : maximum(t -> length(t[3]), targets)
+    M = isempty(targets) ? 1 : maximum(t -> length(t[4]), targets)
     host = host_means(Val(D), length(targets), M, false)
-    slot = Dict{Tuple{Int,NTuple{D,Int},Int,NTuple{D,Int}},Int}(
-        (r[2], r[3], r[4], r[5]) => i for (i, r) in enumerate(recv))
-    for (i, (j, idx, members)) in enumerate(targets)
+    slot = Dict{Tuple{Int,Int,NTuple{D,Int},Int,Int,NTuple{D,Int}},Int}(
+        r[2:end] => i for (i, r) in enumerate(recv))
+    for (i, (m, j, idx, members)) in enumerate(targets)
+        G = layouts[m][1]
+        host.members[i] = Int32(m)
         host.blocks[i] = Int32(j - offset)
         host.points[i] = map(Int32, idx)
         host.statepoints[i] = ntuple(d -> Int32(idx[d] - G[d]), D)
         host.mcount[i] = Int32(length(members))
-        for (m, (_, _, mj, midx, mt)) in enumerate(members)
-            host.mr[m, i] = Int8(mt)
+        for (x, (_, _, n, mj, midx, col)) in enumerate(members)
+            Gn = layouts[n][1]
+            host.mc[x, i] = Int32(col)
+            host.mmember[x, i] = Int32(n)
             if leafowner(forest, mj) == me
-                host.mblock[m, i] = Int32(mj - offset)
-                host.mpoint[m, i] = map(Int32, midx)
-                host.mstatepoint[m, i] = ntuple(d -> Int32(midx[d] - G[d]), D)
+                host.mblock[x, i] = Int32(mj - offset)
+                host.mpoint[x, i] = map(Int32, midx)
+                host.mstatepoint[x, i] = ntuple(d -> Int32(midx[d] - Gn[d]), D)
             else
-                host.mslot[m, i] = Int32(slot[(j, idx, mj, midx)])
+                host.mslot[x, i] = Int32(slot[(m, j, idx, n, mj, midx)])
             end
         end
     end
     sends = host_means(Val(D), length(send), 1, false)
-    for (i, (_, _, _, j, idx)) in enumerate(send)
+    for (i, (_, _, _, _, m, j, idx)) in enumerate(send)
+        G = layouts[m][1]
         sends.mcount[i] = Int32(1)
+        sends.mmember[1, i] = Int32(m)
         sends.mblock[1, i] = Int32(j - offset)
         sends.mpoint[1, i] = map(Int32, idx)
         sends.mstatepoint[1, i] = ntuple(d -> Int32(idx[d] - G[d]), D)
@@ -1181,29 +1255,31 @@ function mean_buffers!(g::GlueMeans, ::Type{T}, backend, comm, nv::Int) where {T
     return bufs
 end
 
-# Stage A on `A`, `fs`'s working array or, with `state`, a state-shaped
-# one: the receives posted, this rank's members packed and sent, the
-# means formed once the receives are in and written back. Its sends are
-# waited for here, so the stages after it see nothing of this one.
-function run_glue_means!(A::AbstractArray{T}, fs::FieldSet, g::GlueMeans, backend, comm;
-                         state::Bool=false) where {T}
-    nv = fs.nvars
-    bufs = mean_buffers!(g, T, backend, comm, nv)
+# Stage A on `arrays`, the working arrays of a set alone or of a group's
+# members (M25) or, with `state`, state-shaped ones: the receives posted,
+# this rank's members packed and sent, the means formed once the receives
+# are in and written back. Its sends are waited for here, so the stages
+# after it see nothing of this one. `tables` holds each member's tables,
+# which a member read through a column other than the identity's is read
+# through — across a turned entry (M21) or a glue that turns the chart
+# axes (M25); what is sent is packed as stored, the receiver turning it.
+# Over a forest that applies no map but the identity the means buffer
+# stands in for them, unread.
+function run_glue_means!(arrays::Tuple, nv::Integer, g::GlueMeans, backend, comm, tables;
+                         state::Bool=false)
+    T = eltype(first(arrays))
+    bufs = mean_buffers!(g, T, backend, comm, Int(nv))
     recvs = Any[]
     for (peer, r) in zip(g.recvpeers, segment_ranges(g.recvcounts, nv))
         push!(recvs, irecv(comm, view(bufs.wirerecv, r), peer, GLUE_MEAN_TAG))
     end
     sends = Any[]
-    # A member is read as stored (orientation 0), so the set's sign and
-    # variable tables are not read, unless it lies across a turned entry
-    # (M21), when its turn's tables are; a set over a forest without a
-    # turn has none, and the means buffer stands in for them. What is sent
-    # is packed as stored, the receiver turning it.
     dummy = bufs.means
-    turned = patch_turn(fs.forest) !== nothing
-    factors, rotvars = turned ? (fs.factors, fs.rotvars) : (dummy, dummy)
+    factors = map(t -> t === nothing ? dummy : t.factors, tables)
+    vars = map(t -> t === nothing ? dummy : t.vars, tables)
+    dummies = map(_ -> dummy, tables)
     if !isempty(g.sendpeers)
-        gather_means!(bufs.send, A, bufs.recv, g.sends, nv, dummy, dummy, backend;
+        gather_means!(bufs.send, arrays, bufs.recv, g.sends, nv, dummies, dummies, backend;
                       state=state)
         synchronize(backend)
         bufs.wiresend === vec(bufs.send) || copyto!(bufs.wiresend, vec(bufs.send))
@@ -1215,19 +1291,66 @@ function run_glue_means!(A::AbstractArray{T}, fs::FieldSet, g::GlueMeans, backen
         waitall(comm, recvs)
         bufs.wirerecv === vec(bufs.recv) || copyto!(vec(bufs.recv), bufs.wirerecv)
     end
-    gather_means!(bufs.means, A, bufs.recv, g.targets, nv, factors, rotvars, backend;
+    gather_means!(bufs.means, arrays, bufs.recv, g.targets, nv, factors, vars, backend;
                   state=state)
-    write_means!(A, bufs.means, g.targets, nv, backend; state=state)
+    write_means!(arrays, bufs.means, g.targets, nv, backend; state=state)
     synchronize(backend)
     isempty(sends) || waitall(comm, sends)
     return nothing
 end
 
+# The mark a group member's schedule holds for stage A (M25): the plan is
+# the group's, joint over its members (`group_means`).
+struct GroupStageA end
+const GROUP_STAGE_A = GroupStageA()
+
+run_stage_a!(A, fs::FieldSet, ::GroupStageA, backend, comm; kwargs...) =
+    throw(ArgumentError(
+        "this schedule was built for a member of a SetGroup, whose stage A averages the " *
+        "copies of a point on a kinked glue over every member holding one: fill and " *
+        "unify the member with its group, `fill_ghosts!(group, schedules)`"))
+
+# The layouts of a group's members and the member a column names, as
+# `glue_copies` asks them for member `m`.
+group_copies(group, m::Int) =
+    (; layouts=[(fs.G, staggers(fs)) for fs in group.sets],
+     memberof=(k, col) -> group.tables[k] === nothing ? k : Int(group.tables[k].member[col]),
+     m=m)
+
+# A group's stage A over the forest as it is (M25), or `nothing` where its
+# members' schedules have none: built on the first fill after a change of
+# the forest and kept with the group, since it depends on the members'
+# layouts and the group's tables, which no one member's schedule holds.
+function group_means(group::SetGroup, schedules::Tuple, backend)
+    any(s -> s.means isa GroupStageA, schedules) || return nothing
+    forest = first(group.sets).forest
+    cached = group.means[]
+    cached !== nothing && cached[1] == generation(forest) && return cached[2]
+    member = group_copies(group, 1)
+    plan = Base.inferencebarrier(glue_means)(forest, member.layouts, member.memberof,
+                                             backend)
+    group.means[] = (generation(forest), plan)
+    return plan
+end
+
 # Stage A where a schedule has one, behind a barrier, so that a forest
 # without a kinked glue compiles none of it.
-function run_stage_a!(A, fs::FieldSet, means, backend, comm; state::Bool=false)
+function run_stage_a!(A, fs::FieldSet, means, backend, comm; state::Bool=false,
+                      tables=fs.tables)
     means === nothing && return nothing
-    Base.inferencebarrier(run_glue_means!)(A, fs, means, backend, comm; state=state)
+    Base.inferencebarrier(run_glue_means!)((A,), fs.nvars, means, backend, comm,
+                                           (tables,); state=state)
+    return nothing
+end
+
+# A group's stage A on its members' `arrays`, through the group's tables.
+function run_group_stage_a!(arrays::Tuple, group::SetGroup, schedules::Tuple, backend;
+                            state::Bool=false)
+    plan = group_means(group, schedules, backend)
+    plan === nothing && return nothing
+    Base.inferencebarrier(run_glue_means!)(arrays, first(group.sets).nvars, plan, backend,
+                                           first(group.sets).forest.comm, group.tables;
+                                           state=state)
     return nothing
 end
 
@@ -1236,9 +1359,13 @@ end
 # face only where the block's copy is the member on the lowest patch,
 # then at the greatest position within it, which is the primary the
 # reductions count once. The patches holding a point are the same along a
-# piece, since a glue joins a whole face to a whole face.
+# piece, since a glue joins a whole face to a whole face. A member `m` of a
+# group (M25) counts the copies its group's other members hold too
+# (`layouts`, `memberof`), so that over the group an element is counted
+# once.
 function glue_lowest_bits(forest::Forest{D}, j::Int, c::NTuple{D,Int}, G::NTuple{D,Int},
-                          bits::UInt32) where {D}
+                          bits::UInt32; layouts=[(G, c)], memberof=(m, col) -> 1,
+                          m::Int=1) where {D}
     conn = patch_conn(forest)
     k = forest.leaves[j]
     N = forest.N
@@ -1251,9 +1378,14 @@ function glue_lowest_bits(forest::Forest{D}, j::Int, c::NTuple{D,Int}, G::NTuple
         any(((e, s),) -> cls[e] == (s == 1 ? 0 : 2), faces) || continue
         idx = ntuple(d -> c[d] == 0 || cls[d] == 0 ? G[d] + 1 :
                           cls[d] == 2 ? G[d] + N + 1 : G[d] + 1 + N ÷ 2, D)
-        members = glue_members(forest, j, idx, G, c)
-        _, _, mj, midx, _ = argmin(m -> (m[1], map(-, m[2])), members)
-        mj == j && midx == idx || (bits &= ~(UInt32(1) << piece_index(cls)))
+        # The lowest copy, by patch and then position, whichever member of
+        # a group holds it (M25): its patch and point say whether it is
+        # this one, without the layout of the member holding it.
+        y = doubled_point(forest, k, idx, G, c)
+        q, z = argmin(x -> (x[1], map(-, x[2])),
+                      glue_copies(conn, p, y, level(k), N,
+                                  copy_filter(forest, layouts, memberof, m)))[1:2]
+        q == p && z == y || (bits &= ~(UInt32(1) << piece_index(cls)))
     end
     return bits
 end

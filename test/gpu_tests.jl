@@ -901,7 +901,7 @@ end
     launch(dest, group; flat) = begin
         fill!(dest, 0)
         TreeAMR.run_group!(dest, data, group, fs.nvars, TreeAMR.CPU(); flat=flat,
-                           factors=fs.factors, rotvars=fs.rotvars)
+                           tables=fs.tables)
         copy(reinterpret(UInt64, vec(dest)))
     end
     nsingle = nmirror = 0
@@ -917,7 +917,7 @@ end
         dest = similar(data, size(data)[1:(D + 1)]...,
                        max(maximum(g.targetblocks), size(data, D + 2)))
         nsingle += any(s -> any(!iszero, s.single), g.stencils)
-        nmirror += g.factorcol != 0
+        nmirror += scales(forest, g)
         full = launch(dest, full_sum(g); flat=false)
         @test launch(dest, g; flat=false) == full
         @test launch(dest, g; flat=true) == full
@@ -1321,4 +1321,57 @@ end
         Array(r.values)
     end
     @test maximum(abs, out[1] - out[2]) <= 64 * gputol(T) * maximum(abs, out[1])
+end
+
+@testset "$bname: a group fills and unifies on the device as on the host: $name, T=$T" for
+        (bname, backend, types) in BACKENDS, T in types,
+        (name, make, glue) in (("a swapped glue", () -> laid_out((4, 3), ((1, 2), (2, 1)))[1],
+                                :copy),
+                               ("the five-patch disk", () -> ball_forest(five_disk(2, 1); N=4),
+                                :interpolate))
+    # M25. The edge sets of a chart one-form as a group: across a glue that
+    # exchanges axes a turned transfer reads the other member's array,
+    # which the device's flat launch takes from the tuple of the members'
+    # arrays as the CPU's shaped one does; across the disk's kinked glues
+    # stage A averages the copies over the members in one plan, its
+    # kernels taking the tuples of the members' arrays and tables. Filled
+    # and then unified as a state, every stored point must be the CPU's,
+    # the ghosts beyond a kinked glue left unwritten alike.
+    A = TensorField(:A, 1; basis=:chart)
+    function members(bk)
+        forest = make()
+        return [FieldSet{T}(forest, 1; G=1, centering=edgecentered(2, a), components=[A[a]],
+                            glue=glue, backend=bk) for a in 1:2]
+    end
+    host = members(CPU())
+    for (a, fs) in enumerate(host), b in 1:nblocks(fs)
+        c = staggers(fs)
+        for I in CartesianIndices(size(fs.work)[1:2])
+            own = all(d -> fs.G[d] < I[d] <= fs.G[d] + fs.forest.N + c[d], 1:2)
+            fs.work[I, 1, b] = own ? T(arbitrary_value(Float64, (a, b, Tuple(I)), 1)) :
+                               T(NaN)
+        end
+    end
+    out = map((CPU(), backend)) do bk
+        sets = members(bk)
+        foreach((fs, h) -> copyto!(fs.work, h.work), sets, host)
+        group = SetGroup(sets...)
+        fill_ghosts!(group, GhostSchedule(group, PATCH_OPS))
+        u = statevector((group,))
+        gather!(u, (group,))
+        u .+= T(1 // 1000)
+        us = UnifySchedule(group)
+        unify!(u, (group,), (us,))
+        return map(fs -> Array(fs.work), sets), Array(u), isunified(u, (group,), (us,))
+    end
+    (wh, uh, okh), (wd, ud, okd) = out
+    @test okh && okd
+    for a in 1:2
+        @test isnan.(wd[a]) == isnan.(wh[a])
+        good = .!isnan.(wh[a])
+        @test any(good)
+        @test maximum(abs, wd[a][good] - wh[a][good]) <=
+              gputol(T) * maximum(abs, wh[a][good])
+    end
+    @test maximum(abs, ud - uh) <= gputol(T) * maximum(abs, uh)
 end

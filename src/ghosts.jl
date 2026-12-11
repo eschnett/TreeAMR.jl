@@ -237,10 +237,10 @@ end
 # The accessor of a turned group's real source `src`. The axis map was
 # computed when the group was built (`group_axes`); `perm` goes to the
 # kernel as `Int`s, which `tuplepick` compares against a dimension.
-function rotated_source(group::TransferGroup{T,D}, src, rotvars) where {T,D}
+function rotated_source(group::TransferGroup{T,D}, src, vars) where {T,D}
     perm = ntuple(e -> Int(group.perm[e]), Val(D))
     return (src=src, perm=perm, flip=group.flip, len=ntuple(d -> size(src, d), Val(D)),
-            vars=rotvars, col=Int(group.orientation) + 1)
+            vars=vars, col=Int(group.mapcol))
 end
 
 # `dest` and `src` are the same array for ghost filling (targets are
@@ -407,32 +407,31 @@ end
 # that is what lets a phase be one parallel loop over slices rather than
 # a nest of parallel loops.
 #
-# `factors` is the field set's factor table, or `nothing`; only a
-# mirrored or rotated group reads it (see `scaled`). A turned group —
-# rotated across a seam (M12), or across a glued face whose axis map is
-# not the identity (M17) — reads its real source through
-# `rotated_source`, from `src` for an even orientation and from `altsrc`
-# for an odd one — the partner's working array in a `RotationPair`, the
-# set's own otherwise — with the variable table `rotvars`; an ordinary
-# group, and one glued with the identity, launches exactly as before.
+# `tables` are the field set's or the pair's `MapTables` (M25), or
+# `nothing` over a forest that applies no map but the identity; a group
+# reads its column `mapcol` there. Only a group whose map changes the
+# Cartesian axes or projects multiplies by the column's factor (see
+# `scaled`), and only with `scale`: a pack (M7) leaves the factor to its
+# unpack. A turned group — rotated across a seam (M12), or across a glued
+# face whose axis map is not the identity (M17) — reads its real source
+# through `rotated_source`, from the member of `srcs` the column names —
+# the partner's working array in a `RotationPair`, the set's own otherwise
+# — with the column's variables; an ordinary group, and one glued with the
+# identity, launches exactly as before.
 # `flat` is the launch's form, flat on a device and shaped on the CPU
 # unless a test asks otherwise (see `launch_shape`).
 function run_group!(dest, src, group::TransferGroup{T,D}, nvars::Integer, backend;
                     range=1:ntransfers(group), single::Bool=false,
-                    factors=nothing, altsrc=src, rotvars=nothing,
+                    tables=nothing, srcs=(src,), scale::Bool=true,
                     flat::Bool=flatlaunch(backend)) where {T,D}
     n = length(range)
     n == 0 && return nothing
-    group.factorcol == 0 || factors !== nothing || throw(ArgumentError(
+    group.mapcol == 1 || tables !== nothing || throw(ArgumentError(
         "this schedule mirrors ghosts across a reflecting face or turns them across " *
-        "a rotating seam, but the field set has no factor table to do it with. " *
-        "Build the field set over the same forest as the schedule, with `parity` " *
-        "or `rotation`."))
-    !group.turned || rotvars !== nothing || throw(ArgumentError(
-        "this schedule turns ghosts across a rotating seam or a glued face, but the " *
-        "field set has no variable table to turn them with. Build the field set over " *
-        "the same forest as the schedule, with `rotation` for a seam."))
-    gfactors = group.factorcol == 0 ? nothing : factors
+        "a rotating seam or a glued face, but the field set has no tables to do it " *
+        "with. Build the field set over the same forest as the schedule, with " *
+        "`parity` or `rotation`."))
+    gfactors, fcol = scale ? launch_factors(tables, group.mapcol) : (nothing, 0)
     blen = boxsize(group)
     prod(blen) == 0 && return nothing
     tfirst = ntuple(d -> group.stencils[d].targetfirst, Val(D))
@@ -484,19 +483,35 @@ function run_group!(dest, src, group::TransferGroup{T,D}, nvars::Integer, backen
     # stays type-stable and allocates no more than it did.
     extents = (blen..., Int(nvars), n)
     if group.turned
-        rsrc = rotated_source(group, isodd(group.orientation) ? altsrc : src, rotvars)
+        rsrc = rotated_source(group, srcs[turned_member(tables, group.mapcol)],
+                              tables.vars)
         launch_transfer!(backend, flat, extents, single, kdest, rsrc, group.targetblocks,
                          group.sourceblocks, srcstarts, weights, singles, unit, tfirst,
-                         first(range) - 1, gfactors, Int(group.factorcol), bounded,
-                         Val(orders), Val(D))
+                         first(range) - 1, gfactors, fcol, bounded, Val(orders), Val(D))
         return nothing
     end
     launch_transfer!(backend, flat, extents, single, kdest, ksrc, group.targetblocks,
                      group.sourceblocks, srcstarts, weights, singles, unit, tfirst,
-                     first(range) - 1, gfactors, Int(group.factorcol), bounded,
-                     Val(orders), Val(D))
+                     first(range) - 1, gfactors, fcol, bounded, Val(orders), Val(D))
     return nothing
 end
+
+# The member of `srcs` a turned group of column `col` reads: refused where
+# the map carries the set onto none of its own variables, an asymmetric
+# set alone across a seam, whose partner holds its image.
+function turned_member(tables::MapTables, col::Integer)
+    m = Int(tables.member[col])
+    m == 0 && throw(ArgumentError(
+        "this schedule turns ghosts across a rotating seam into this field set from " *
+        "a set whose layout is its own with the seam's dimensions exchanged: its " *
+        "variables turn into another set's, so fill it in a RotationPair with that " *
+        "set"))
+    return m
+end
+turned_member(::Nothing, col::Integer) = throw(ArgumentError(
+    "this schedule turns ghosts across a rotating seam or a glued face, but the " *
+    "field set has no tables to turn them with. Build the field set over the same " *
+    "forest as the schedule, with `rotation` for a seam."))
 
 # The launch itself, in its two forms (see above). Each branch makes its
 # own call, so that the shaped one stays type-stable; a closure over the
@@ -521,8 +536,7 @@ end
 end
 
 run_group!(fs::FieldSet{T,D}, group::TransferGroup{T,D}, backend) where {T,D} =
-    run_group!(fs.work, fs.work, group, fs.nvars, backend; factors=fs.factors,
-               rotvars=fs.rotvars)
+    run_group!(fs.work, fs.work, group, fs.nvars, backend; tables=fs.tables)
 
 # One phase of the exchange — all the copies and restrictions, or all
 # the prolongations onto one level — as a single parallel loop.
@@ -560,22 +574,21 @@ ownerblocks(group, ::PackedSlots) = group.sourceblocks
 ownercount(dest, src) = size(dest, ndims(dest))
 ownercount(::PackedSlots, src) = size(src, ndims(src))
 
-function run_phase!(dest, src, groups, nvars::Integer, backend; factors=nothing,
-                    altsrc=src, rotvars=nothing)
+function run_phase!(dest, src, groups, nvars::Integer, backend; tables=nothing,
+                    srcs=(src,), scale::Bool=true)
     for group in groups
-        run_group!(dest, src, group, nvars, backend; factors=factors, altsrc=altsrc,
-                   rotvars=rotvars)
+        run_group!(dest, src, group, nvars, backend; tables=tables, srcs=srcs, scale=scale)
     end
     return nothing
 end
 
 function run_phase!(dest, src, groups, nvars::Integer, backend::CPU;
-                    factors=nothing, altsrc=src, rotvars=nothing)
+                    tables=nothing, srcs=(src,), scale::Bool=true)
     nb = ownercount(dest, src)
     if length(threadchunks(nb)) <= 1
         for group in groups
-            run_group!(dest, src, group, nvars, backend; factors=factors, altsrc=altsrc,
-                       rotvars=rotvars)
+            run_group!(dest, src, group, nvars, backend; tables=tables, srcs=srcs,
+                       scale=scale)
         end
         return nothing
     end
@@ -585,16 +598,15 @@ function run_phase!(dest, src, groups, nvars::Integer, backend::CPU;
             lo = searchsortedfirst(owners, first(owned))
             hi = searchsortedlast(owners, last(owned))
             lo <= hi && run_group!(dest, src, group, nvars, backend;
-                                   range=lo:hi, single=true, factors=factors,
-                                   altsrc=altsrc, rotvars=rotvars)
+                                   range=lo:hi, single=true, tables=tables, srcs=srcs,
+                                   scale=scale)
         end
     end
     return nothing
 end
 
 run_phase!(fs::FieldSet{T,D}, groups, backend) where {T,D} =
-    run_phase!(fs.work, fs.work, groups, fs.nvars, backend; factors=fs.factors,
-               rotvars=fs.rotvars)
+    run_phase!(fs.work, fs.work, groups, fs.nvars, backend; tables=fs.tables)
 
 # --- Means over a point's members: the axis and stage A (M22) ----------------
 #
@@ -612,11 +624,14 @@ run_phase!(fs::FieldSet{T,D}, groups, backend) where {T,D} =
 # barrier, so that a forest without an axis or a kinked glue compiles none
 # of it.
 #
-# A target `i` has `mcount[i]` members, column `i` of the member tables: a
-# member is the stored point `mpoint[m, i]` of local block `mblock[m, i]`,
-# read through the set's tables in orientation `mr[m, i]` (`rotvars[v, r +
-# 1]` and the sign at column `1 + 3^D·r`, as a turned transfer reads; in
-# orientation 0 as stored, the tables then unread), or,
+# A target `i` is a point of member `members[i]` of a group (M25; 1 for a
+# set alone), and has `mcount[i]` members, column `i` of the member
+# tables: a member is the stored point `mpoint[m, i]` of local block
+# `mblock[m, i]` of member `mmember[m, i]`'s array of `srcs`, read through
+# the target member's tables at catalogue column `mc[m, i]` (M25; the
+# variable `vars[v, c]` and the factor `factors[v, c]`, as a turned
+# transfer reads; at column 1, the identity, as stored, the tables then
+# unread), or,
 # where `mblock` is 0, the value another rank sent, at column `mslot[m, i]`
 # of `recv`. Two rules of summation, one per use:
 #
@@ -630,25 +645,30 @@ run_phase!(fs::FieldSet{T,D}, groups, backend) where {T,D} =
 #   whatever their count, so that a second fill changes no bit; a mean of
 #   one member is the member itself, which is how a value is packed for
 #   another rank (`-0` kept).
-@kernel function mean_gather_kernel!(buf, @Const(src), @Const(recv), @Const(mblock),
-                                     @Const(mpoint), @Const(mslot), @Const(mr),
-                                     @Const(mcount), @Const(factors), @Const(rotvars),
-                                     ncol::Int, paired::Bool)
+@kernel function mean_gather_kernel!(buf, srcs, @Const(recv), @Const(members),
+                                     @Const(mblock), @Const(mpoint), @Const(mslot),
+                                     @Const(mc), @Const(mmember), @Const(mcount),
+                                     factorss, varss, paired::Bool)
     i, v = @index(Global, NTuple)
     @inbounds begin
         M = Int(mcount[i])
-        # A member read in its own orientation (`mr` 0) is the stored
-        # value, whose sign column is one, as is every member of stage A.
-        # A member another rank sent is turned here too (M21: stage A's
-        # members across a turned entry), its variables having come whole.
-        term(m) = mr[m, i] == 0 ?
+        tm = Int(members[i])
+        factors = factorss[tm]
+        vars = varss[tm]
+        # A member read at the identity's column (1) is the stored value,
+        # as is every member of stage A on a kinked entry of a Cartesian
+        # set. A member another rank sent is turned here too (M21: stage
+        # A's members across a turned entry), its variables having come
+        # whole.
+        term(m) = mc[m, i] == 1 ?
                   (mblock[m, i] == 0 ? recv[v, Int(mslot[m, i])] :
-                   src[mpoint[m, i]..., v, Int(mblock[m, i])]) :
-                  factors[v, 1 + ncol * Int(mr[m, i])] *
-                  (mblock[m, i] == 0 ? recv[Int(rotvars[v, Int(mr[m, i]) + 1]),
+                   srcs[Int(mmember[m, i])][mpoint[m, i]..., v, Int(mblock[m, i])]) :
+                  factors[v, Int(mc[m, i])] *
+                  (mblock[m, i] == 0 ? recv[Int(vars[v, Int(mc[m, i])]),
                                             Int(mslot[m, i])] :
-                   src[mpoint[m, i]..., Int(rotvars[v, Int(mr[m, i]) + 1]),
-                       Int(mblock[m, i])])
+                   srcs[Int(mmember[m, i])][mpoint[m, i]...,
+                                            Int(vars[v, Int(mc[m, i])]),
+                                            Int(mblock[m, i])])
         if paired
             acc = term(1) + term(2)
             M == 4 && (acc += term(3) + term(4))
@@ -668,9 +688,10 @@ run_phase!(fs::FieldSet{T,D}, groups, backend) where {T,D} =
     end
 end
 
-@kernel function mean_write_kernel!(dest, @Const(buf), @Const(blocks), @Const(points))
+@kernel function mean_write_kernel!(dests, @Const(buf), @Const(members), @Const(blocks),
+                                    @Const(points))
     i, v = @index(Global, NTuple)
-    @inbounds dest[points[i]..., v, Int(blocks[i])] = buf[v, i]
+    @inbounds dests[Int(members[i])][points[i]..., v, Int(blocks[i])] = buf[v, i]
 end
 
 # The members of a set of targets, as `mean_gather_kernel!` reads them, on
@@ -679,7 +700,8 @@ end
 # (`statepoints`, `mstatepoint`). `buffer` holds the means, `nvars × n`,
 # made on the first use and kept, remade only when the variable count or
 # the element type changes, as stage A's buffers are kept with its plan.
-struct MeanPoints{VB,VP,MB,MP,MR}
+struct MeanPoints{VB,VP,MB,MP}
+    members::VB
     blocks::VB
     points::VP
     statepoints::VP
@@ -687,7 +709,8 @@ struct MeanPoints{VB,VP,MB,MP,MR}
     mpoint::MP
     mstatepoint::MP
     mslot::MB
-    mr::MR
+    mc::MB
+    mmember::MB
     mcount::VB
     paired::Bool
     buffer::Base.RefValue{Any}
@@ -707,35 +730,39 @@ end
 # by the builder; then moved to `backend`.
 function host_means(::Val{D}, n::Int, M::Int, paired::Bool) where {D}
     z = ntuple(_ -> Int32(1), D)
-    return MeanPoints(zeros(Int32, n), fill(z, n), fill(z, n), zeros(Int32, M, n),
-                      fill(z, M, n), fill(z, M, n), zeros(Int32, M, n), zeros(Int8, M, n),
-                      zeros(Int32, n), paired, Ref{Any}(nothing))
+    return MeanPoints(ones(Int32, n), zeros(Int32, n), fill(z, n), fill(z, n),
+                      zeros(Int32, M, n), fill(z, M, n), fill(z, M, n), zeros(Int32, M, n),
+                      ones(Int32, M, n), ones(Int32, M, n), zeros(Int32, n), paired,
+                      Ref{Any}(nothing))
 end
 todevice(backend, p::MeanPoints) =
-    MeanPoints(todevice(backend, p.blocks), todevice(backend, p.points),
-               todevice(backend, p.statepoints), todevice(backend, p.mblock),
-               todevice(backend, p.mpoint), todevice(backend, p.mstatepoint),
-               todevice(backend, p.mslot), todevice(backend, p.mr),
+    MeanPoints(todevice(backend, p.members), todevice(backend, p.blocks),
+               todevice(backend, p.points), todevice(backend, p.statepoints),
+               todevice(backend, p.mblock), todevice(backend, p.mpoint),
+               todevice(backend, p.mstatepoint), todevice(backend, p.mslot),
+               todevice(backend, p.mc), todevice(backend, p.mmember),
                todevice(backend, p.mcount), p.paired, Ref{Any}(nothing))
 
-# The means of `p`'s targets in `A`, a working array or, with `state`, a
-# state-shaped one, into `buf` (`nvars × length(p)`), `recv` holding what
-# other ranks sent; and their write back.
-function gather_means!(buf, A, recv, p::MeanPoints, nvars::Integer, factors, rotvars,
-                       backend; state::Bool=false)
+# The means of `p`'s targets in `arrays`, the working arrays of a set alone
+# or of a group's members or, with `state`, state-shaped ones, into `buf`
+# (`nvars × length(p)`), `recv` holding what other ranks sent, through each
+# member's `factors` and `vars`; and their write back.
+function gather_means!(buf, arrays::Tuple, recv, p::MeanPoints, nvars::Integer,
+                       factors::Tuple, vars::Tuple, backend; state::Bool=false)
     n = length(p)
     n == 0 && return nothing
-    ncol = 3^(ndims(A) - 2)
-    mean_gather_kernel!(backend)(buf, A, recv, p.mblock, state ? p.mstatepoint : p.mpoint,
-                                 p.mslot, p.mr, p.mcount, factors, rotvars, ncol,
-                                 p.paired; ndrange=(n, Int(nvars)))
+    mean_gather_kernel!(backend)(buf, arrays, recv, p.members, p.mblock,
+                                 state ? p.mstatepoint : p.mpoint, p.mslot, p.mc,
+                                 p.mmember, p.mcount, factors, vars, p.paired;
+                                 ndrange=(n, Int(nvars)))
     return nothing
 end
-function write_means!(A, buf, p::MeanPoints, nvars::Integer, backend; state::Bool=false)
+function write_means!(arrays::Tuple, buf, p::MeanPoints, nvars::Integer, backend;
+                      state::Bool=false)
     n = length(p)
     n == 0 && return nothing
-    mean_write_kernel!(backend)(A, buf, p.blocks, state ? p.statepoints : p.points;
-                                ndrange=(n, Int(nvars)))
+    mean_write_kernel!(backend)(arrays, buf, p.members, p.blocks,
+                                state ? p.statepoints : p.points; ndrange=(n, Int(nvars)))
     return nothing
 end
 
@@ -743,13 +770,14 @@ end
 # `state`, a state-shaped one, through the means buffer the points keep;
 # nothing is received, so the buffer stands in for `recv`, which no member
 # reads.
-function axis_project!(A::AbstractArray{T}, axis::MeanPoints, nvars::Integer, factors,
-                       rotvars, backend; state::Bool=false) where {T}
+function axis_project!(A::AbstractArray{T}, axis::MeanPoints, nvars::Integer,
+                       tables::MapTables, backend; state::Bool=false) where {T}
     n = length(axis)
     n == 0 && return nothing
     buf = means_buffer!(axis, T, nvars, backend)
-    gather_means!(buf, A, buf, axis, nvars, factors, rotvars, backend; state=state)
-    write_means!(A, buf, axis, nvars, backend; state=state)
+    gather_means!(buf, (A,), buf, axis, nvars, (tables.factors,), (tables.vars,), backend;
+                  state=state)
+    write_means!((A,), buf, axis, nvars, backend; state=state)
     synchronize(backend)
     return nothing
 end
@@ -757,6 +785,10 @@ end
 # Whether `fs`'s map across its forest's seam turns any variable: where it
 # does not, the axis projection is the identity and is not launched.
 function turns_variables(fs::FieldSet)
+    # A set with a chart index (M25) has no keyword map to tell by: its
+    # axis is projected, which leaves a point the turn does not change as
+    # it is, bit for bit (the paired sum of four equal values).
+    ischartset(fs) && return true
     pt = patch_turn(fs.forest)                   # a turn on patches (M21)
     half = ishalfturn(fs.forest) || (pt !== nothing && pt[2])
     map = half ? fs.halfturn : fs.rotation
@@ -765,11 +797,12 @@ end
 
 # Stage P's axis part on `A` (`fs`'s working array, or a state with
 # `state`), for a schedule's axis points `axis`.
-function run_axis!(A, fs::FieldSet, axis, backend; state::Bool=false)
+function run_axis!(A, fs::FieldSet, axis, backend; state::Bool=false,
+                   tables=fs.tables)
     axis === nothing && return nothing
     turns_variables(fs) || return nothing
-    Base.inferencebarrier(axis_project!)(A, axis, fs.nvars, fs.factors, fs.rotvars,
-                                         backend; state=state)
+    Base.inferencebarrier(axis_project!)(A, axis, fs.nvars, tables, backend;
+                                         state=state)
     return nothing
 end
 
@@ -903,32 +936,33 @@ end
 # buffer, then synchronize: a device buffer is safe to hand to MPI only
 # once the kernels writing it have finished. `src` is the array the
 # transfers read: a field set's working array in an exchange, the old
-# mesh's in the regrid transfer. A rotated pack (M12) reads through the
-# variable table `rotvars`, from `altsrc` for an odd orientation (the
+# mesh's in the regrid transfer. A rotated pack (M12) reads through its
+# column of `tables`, from the member of `srcs` the column names (the
 # partner's array in a `RotationPair`), and computes the unscaled sum.
 # A group of stages packs them all and synchronizes once (`sync=false`
 # and a `synchronize` of its own; see `run_stages!`).
 function pack_stage!(src::AbstractArray, remote::RemoteStage, bufs, nvars::Integer,
-                     backend; altsrc=src, rotvars=nothing, sync::Bool=true)
+                     backend; tables=nothing, srcs=(src,), sync::Bool=true)
     run_phase!((buf=bufs[1], offsets=remote.sendoffsets), src, remote.packs, nvars,
-               backend; altsrc=altsrc, rotvars=rotvars)
+               backend; tables=tables, srcs=srcs, scale=false)
     sync && synchronize(backend)
     return nothing
 end
 pack_stage!(fs::FieldSet, remote::RemoteStage, bufs, backend) =
-    pack_stage!(fs.work, remote, bufs, fs.nvars, backend; rotvars=fs.rotvars)
+    pack_stage!(fs.work, remote, bufs, fs.nvars, backend; tables=fs.tables)
 
 # Copy every received slot into its target box in `dest`, applying the
 # parity factor of a mirrored transfer, or the sign of a rotated one,
-# here, where the serial kernel applies it.
+# here, where the serial kernel applies it: its column's factor in
+# `tables`.
 function unpack_stage!(dest::AbstractArray, remote::RemoteStage, bufs, nvars::Integer,
-                       factors, backend)
+                       tables, backend)
     run_phase!(dest, (buf=bufs[2], offsets=remote.recvoffsets), remote.unpacks, nvars,
-               backend; factors=factors)
+               backend; tables=tables)
     return nothing
 end
 unpack_stage!(fs::FieldSet, remote::RemoteStage, bufs, backend) =
-    unpack_stage!(fs.work, remote, bufs, fs.nvars, fs.factors, backend)
+    unpack_stage!(fs.work, remote, bufs, fs.nvars, fs.tables, backend)
 
 # Run the stages `stages[range]` on this rank as one group through the
 # forest's communicator (a run of `GhostSchedule`'s `stagegroups`, or a
@@ -987,35 +1021,33 @@ unpack_stage!(fs::FieldSet, remote::RemoteStage, bufs, backend) =
 # and a container of them would hand every launch below an abstract
 # type.
 #
-# `altsrc` and `rotvars` are what a rotated transfer (M12) reads through:
-# the array its odd orientations read — the partner's in a
-# `RotationPair`, `src` itself otherwise — and the variable table. The
+# `tables` and `srcs` are what a transfer reads through (M25): the set's or
+# the pair's `MapTables`, and the arrays a turned transfer's column may
+# name — the pair's two in a `RotationPair`, `src` alone otherwise. The
 # packs read them as the local groups do; an unpack is a plain copy with
-# the factor column, so it needs neither.
+# its column's factor, so it needs only the tables.
 Base.@nospecializeinfer function run_stages!(dest::AbstractArray, src::AbstractArray,
-                                             nvars::Integer, factors,
+                                             nvars::Integer, tables,
                                              stages::Vector{<:ExchangeStage},
                                              range::UnitRange{Int},
                                              locals::Vector{<:TransferGroup},
                                              forest::Forest, backend, @nospecialize(sends),
-                                             altsrc::AbstractArray, rotvars)
+                                             srcs::Tuple)
     if !anyremote(stages, range)
-        run_phase!(dest, src, locals, nvars, backend; factors=factors, altsrc=altsrc,
-                   rotvars=rotvars)
+        run_phase!(dest, src, locals, nvars, backend; tables=tables, srcs=srcs)
         synchronize(backend)
         return sends::Union{Nothing,Vector{Any}}
     end
-    recvs, out = send_stages!(src, stages, range, nvars, forest, backend, sends, altsrc,
-                              rotvars)
-    run_phase!(dest, src, locals, nvars, backend; factors=factors, altsrc=altsrc,
-               rotvars=rotvars)
-    receive_stages!(dest, stages, range, nvars, factors, forest, backend, recvs)
+    recvs, out = send_stages!(src, stages, range, nvars, forest, backend, sends, tables,
+                              srcs)
+    run_phase!(dest, src, locals, nvars, backend; tables=tables, srcs=srcs)
+    receive_stages!(dest, stages, range, nvars, tables, forest, backend, recvs)
     return out
 end
 run_stages!(fs::FieldSet, stages, range::UnitRange{Int}, locals, forest::Forest, backend,
             sends) =
-    run_stages!(fs.work, fs.work, fs.nvars, fs.factors, stages, range, locals, forest,
-                backend, sends, fs.work, fs.rotvars)
+    run_stages!(fs.work, fs.work, fs.nvars, fs.tables, stages, range, locals, forest,
+                backend, sends, (fs.work,))
 
 # The message steps of `run_stages!`, each a function of only what it
 # reads, so that the larger part of the driver is compiled once per
@@ -1029,7 +1061,7 @@ Base.@nospecializeinfer function send_stages!(src::AbstractArray,
                                               stages::Vector{<:ExchangeStage},
                                               range::UnitRange{Int}, nvars::Integer,
                                               forest::Forest, backend, @nospecialize(sends),
-                                              altsrc::AbstractArray, rotvars)
+                                              tables, srcs::Tuple)
     comm = forest.comm
     recvs = Any[]
     for i in range
@@ -1046,7 +1078,7 @@ Base.@nospecializeinfer function send_stages!(src::AbstractArray,
         remote = stages[i].remote
         remote === nothing && continue
         pack_stage!(src, remote, stagebuffers(remote, nvars, backend, forest), nvars,
-                    backend; altsrc=altsrc, rotvars=rotvars, sync=false)
+                    backend; tables=tables, srcs=srcs, sync=false)
     end
     synchronize(backend)
     out = sends === nothing ? Any[] : sends::Vector{Any}
@@ -1066,7 +1098,7 @@ end
 
 # The wait for the receives, the unpacks, and the closing synchronization.
 function receive_stages!(dest::AbstractArray, stages::Vector{<:ExchangeStage},
-                         range::UnitRange{Int}, nvars::Integer, factors, forest::Forest,
+                         range::UnitRange{Int}, nvars::Integer, tables, forest::Forest,
                          backend, recvs::Vector{Any})
     comm = forest.comm
     waitall(comm, recvs)
@@ -1076,7 +1108,7 @@ function receive_stages!(dest::AbstractArray, stages::Vector{<:ExchangeStage},
         bufs = stagebuffers(remote, nvars, backend, forest)
         staged = hoststaging(comm, bufs[1])
         staged && copyto!(bufs[2], stagemirrors(remote, nvars, backend, forest)[2])
-        unpack_stage!(dest, remote, bufs, nvars, factors, backend)
+        unpack_stage!(dest, remote, bufs, nvars, tables, backend)
     end
     synchronize(backend)
     return nothing
@@ -1146,8 +1178,7 @@ function exchange_ghosts!(fs::FieldSet, schedule::GhostSchedule, boundary, backe
     # hook, whose points the stencils read, and before phase 2, which never
     # reads these ghosts. Behind a barrier, so that a set without them
     # compiles none of it.
-    isempty(schedule.glueplan) ||
-        Base.inferencebarrier(run_glue!)(fs, schedule.glueplan, backend, forest.comm)
+    run_glue_stage!(fs, schedule.glueplan, backend, forest.comm)
 
     # Phase 2: prolongations, coarsest targets first. A prolongation may
     # read its coarse source's ghosts, which the earlier sweeps filled;
@@ -1695,6 +1726,7 @@ end
 """
     fill_ghosts!(fs::FieldSet, schedule::GhostSchedule; boundary=nothing)
     fill_ghosts!(pair::RotationPair, (schedule_a, schedule_b); boundary=nothing)
+    fill_ghosts!(group::SetGroup, schedules::Tuple; boundary=nothing)
 
 Fill every ghost cell of every block, by replaying `schedule`.
 
@@ -1735,9 +1767,21 @@ then both hooks, then each prolongation level of one set and of the
 other, so that a prolongation may read its partner's coarser ghosts.
 Its `boundary` is one hook for both sets, or a tuple of two.
 
+The third form fills a [`SetGroup`](@ref) (M25), whose members a glue
+that exchanges axes carries onto each other: a pair is the group of two
+a seam makes, and is filled by the same merge of the members' schedules,
+one per member as `GhostSchedule(group, operators)` builds them, the
+members' stages run in turn within each stage. Its `boundary` is one
+hook for every member, or a tuple of one per member. A member with a
+chart index interpolated across its glues has its ghosts beyond a kinked
+entry left unwritten, as a set alone with one does: a chart component is
+not a scalar across the kink (see [`TensorField`](@ref)).
+
 A glued face of a forest of patches (M17) needs nothing either: its
 ghosts are copies from the patch across, read through the glue's axis
-map, each variable onto itself.
+map, each Cartesian component onto itself, each chart component onto the
+component the axis map carries it to (M25), which for a set staggered by
+axis lies in another member of its group.
 
 `boundary` is called once per ghost region facing outside the domain
 through an *outer* face — neither periodic nor reflecting — as
@@ -1851,8 +1895,10 @@ prescribed wall (`CellBoundary(g; wall = :prescribed)`) write `du` there
 first, the hook's time derivative, since `unify!` runs no hook.
 [`isunified`](@ref) checks the rule without a second state vector. The
 tuple forms run each set with its own schedule, a state's segments as
-[`stateview`](@ref) lays them out; a [`RotationPair`](@ref) has a form of
-its own.
+[`stateview`](@ref) lays them out; a [`RotationPair`](@ref) and a
+[`SetGroup`](@ref) have a form of their own, and inside the tuple (M25)
+each takes its tuple of schedules and is unified as a whole, its members'
+segments in order.
 
 `unify!` is idempotent: unifying a unified vector changes no bit.
 
@@ -1863,14 +1909,14 @@ fill is.
 function unify!(fs::FieldSet, schedule::GhostSchedule)
     backend = check_fill(fs, schedule)
     check_unpartnered(fs, "unify!")
-    unify_arrays!(fs.work, fs.work, fs, fs.factors, fs.rotvars, schedule, backend)
+    unify_arrays!(fs.work, (fs.work,), fs, fs.tables, schedule, backend)
     return fs
 end
 
 function unify!(fs::FieldSet, schedule::UnifySchedule)
     backend = check_unify(fs, schedule)
     check_unpartnered(fs, "unify!")
-    unify_arrays!(fs.work, fs.work, fs, fs.factors, fs.rotvars, schedule, backend)
+    unify_arrays!(fs.work, (fs.work,), fs, fs.tables, schedule, backend)
     return fs
 end
 
@@ -1880,53 +1926,53 @@ function unify!(v::AbstractVector, fs::FieldSet,
               check_unify(fs, schedule)
     check_unpartnered(fs, "unify!")
     A = statearray(v, fs)
-    unify_arrays!(A, A, fs, fs.factors, fs.rotvars, schedule, backend; state=true)
+    unify_arrays!(A, (A,), fs, fs.tables, schedule, backend; state=true)
     return v
 end
 
 # Stages P and 0 of `schedule` on `A`, `fs`'s working array or, with
-# `state`, a state-shaped one, through the tables `factors` and `rotvars`,
-# a turned transfer of odd orientation reading `alt`: the set's own array,
-# or a `RotationPair`'s partner's (M12).
-function unify_arrays!(A, alt, fs::FieldSet, factors, rotvars, schedule, backend;
+# `state`, a state-shaped one, through `tables` (M25), a turned transfer
+# reading the member of `srcs` its column names: the set's own array, or a
+# `RotationPair`'s partner's (M12).
+function unify_arrays!(A, srcs::Tuple, fs::FieldSet, tables, schedule, backend;
                        state::Bool=false)
-    unify_stage_p!(A, fs, factors, rotvars, schedule, backend; state=state)
-    unify_stage_0!(A, alt, fs, factors, rotvars, schedule, backend; state=state)
+    unify_stage_p!(A, fs, tables, schedule, backend; state=state)
+    unify_stage_0!(A, srcs, fs, tables, schedule, backend; state=state)
     return nothing
 end
 
 # Stages A and P alone: a kinked glue's means and the wall planes' and the
 # axis's projections, on the primaries.
-function unify_stage_p!(A, fs::FieldSet, factors, rotvars, schedule, backend;
-                        state::Bool=false)
-    run_stage_a!(A, fs, schedule.means, backend, schedule.forest.comm; state=state)
+function unify_stage_p!(A, fs::FieldSet, tables, schedule, backend; state::Bool=false,
+                        stagea::Bool=true)
+    stagea && run_stage_a!(A, fs, schedule.means, backend, schedule.forest.comm;
+                           state=state, tables=tables)
     selfimage = state ? schedule.stateselfimage : schedule.selfimage
-    isempty(selfimage) ||
-        run_phase!(A, A, selfimage, fs.nvars, backend; factors=factors, rotvars=rotvars)
-    run_axis!(A, fs, schedule.axis, backend; state=state)
+    isempty(selfimage) || run_phase!(A, A, selfimage, fs.nvars, backend; tables=tables)
+    run_axis!(A, fs, schedule.axis, backend; state=state, tables=tables)
     return nothing
 end
 
 # Stage 0 alone: every secondary takes its primary's value, which stage P
 # has projected, a partner's included.
-function unify_stage_0!(A, alt, fs::FieldSet, factors, rotvars, schedule, backend;
+function unify_stage_0!(A, srcs::Tuple, fs::FieldSet, tables, schedule, backend;
                         state::Bool=false)
     forest = schedule.forest
     sends = nothing
     if state
         stages = schedule.stateunify
         isempty(stages) && return nothing
-        sends = run_stages!(A, A, fs.nvars, factors, stages, 1:1, stages[1].locals, forest,
-                            backend, nothing, alt, rotvars)
+        sends = run_stages!(A, A, fs.nvars, tables, stages, 1:1, stages[1].locals, forest,
+                            backend, nothing, srcs)
     elseif schedule isa GhostSchedule
         for k in 1:(schedule.phase1group - 1)
-            sends = run_stages!(A, A, fs.nvars, factors, schedule.stages,
+            sends = run_stages!(A, A, fs.nvars, tables, schedule.stages,
                                 schedule.stagegroups[k], schedule.grouplocals[k], forest,
-                                backend, sends, alt, rotvars)
+                                backend, sends, srcs)
         end
     else
-        sends = run_stages!(A, A, fs.nvars, factors, schedule.stages, 1:1, schedule.unify,
-                            forest, backend, nothing, alt, rotvars)
+        sends = run_stages!(A, A, fs.nvars, tables, schedule.stages, 1:1, schedule.unify,
+                            forest, backend, nothing, srcs)
     end
     sends === nothing || waitall(forest.comm, sends)
     return nothing
@@ -1935,53 +1981,89 @@ end
 """
     unify!(pair::RotationPair, (schedule_a, schedule_b))
     unify!(v::AbstractVector, pair::RotationPair, (schedule_a, schedule_b))
+    unify!(group::SetGroup, schedules::Tuple)
+    unify!(v::AbstractVector, group::SetGroup, schedules::Tuple)
 
-`unify!` for the two sets of a [`RotationPair`](@ref): a member's copies of
-a point on its seam plane are its partner's turned (M22 rule 2), and the
-primary among them may be the partner's, so the two are unified
-together, as the paired fill does: stage P of both members, so that a
-primary on a reflecting wall plane is projected before any copy reads it,
-then `a`'s stage 0 and `b`'s, each reading the other through the pair's
-tables. The result does not depend on which member is `a`. The second
-form unifies a state-shaped vector of the two sets, laid out as
-[`stateview`](@ref) lays out `(a, b)`.
+`unify!` for the sets of a [`RotationPair`](@ref) or a
+[`SetGroup`](@ref) (M25): a member's copies of a shared point may be
+another member's, turned across a seam (M22 rule 2) or carried across a
+glue that exchanges axes, and the primary among them may be that
+member's, so the members are unified together, as their fill does:
+stage A and P of every member, so that a primary on a reflecting wall
+plane is projected before any copy reads it, then each member's stage 0
+in turn, each reading the others through the group's tables. The result
+does not depend on the order of the members. The forms with `v` unify a
+state-shaped vector of the members, laid out as [`stateview`](@ref) lays
+out the tuple of them. `schedules` holds one per member, a
+[`GhostSchedule`](@ref) or a [`UnifySchedule`](@ref).
 """
 function unify!(pair::RotationPair, schedules::Tuple)
-    a, b = pair.a, pair.b
-    sa, sb = check_pair_unify(pair, schedules)
-    backend = get_backend(a.work)
-    unify_stage_p!(a.work, a, pair.afactors, pair.arotvars, sa, backend)
-    unify_stage_p!(b.work, b, pair.bfactors, pair.brotvars, sb, backend)
-    unify_stage_0!(a.work, b.work, a, pair.afactors, pair.arotvars, sa, backend)
-    unify_stage_0!(b.work, a.work, b, pair.bfactors, pair.brotvars, sb, backend)
+    check_pair_unify(pair, schedules)
+    unify!(pair.group, schedules)
     return pair
 end
 
 function unify!(v::AbstractVector, pair::RotationPair, schedules::Tuple)
-    a, b = pair.a, pair.b
-    sa, sb = check_pair_unify(pair, schedules)
-    check_statelength(v, (a, b))
-    backend = get_backend(a.work)
-    A = statearray(stateview(v, (a, b), 1), a)
-    B = statearray(stateview(v, (a, b), 2), b)
-    unify_stage_p!(A, a, pair.afactors, pair.arotvars, sa, backend; state=true)
-    unify_stage_p!(B, b, pair.bfactors, pair.brotvars, sb, backend; state=true)
-    unify_stage_0!(A, B, a, pair.afactors, pair.arotvars, sa, backend; state=true)
-    unify_stage_0!(B, A, b, pair.bfactors, pair.brotvars, sb, backend; state=true)
+    check_pair_unify(pair, schedules)
+    unify!(v, pair.group, schedules)
     return v
 end
+
+function unify!(group::SetGroup, schedules::Tuple)
+    check_group_unify(group, schedules)
+    unify_group!(map(fs -> fs.work, group.sets), group, schedules; state=false)
+    return group
+end
+
+function unify!(v::AbstractVector, group::SetGroup, schedules::Tuple)
+    check_group_unify(group, schedules)
+    sets = group.sets
+    check_statelength(v, sets)
+    arrays = ntuple(m -> statearray(stateview(v, sets, m), sets[m]), length(sets))
+    unify_group!(arrays, group, schedules; state=true)
+    return v
+end
+
+# Stage A, joint over the members, then stage P of every member on its
+# array of `arrays`, then each member's stage 0, reading the members'
+# arrays.
+# Each member's step a function of its own, not inlined, as in
+# `exchange_group!`.
+function unify_group!(arrays::Tuple, group::SetGroup, schedules::Tuple; state::Bool)
+    backend = get_backend(first(group.sets).work)
+    run_group_stage_a!(arrays, group, schedules, backend; state=state)
+    for m in eachindex(group.sets)
+        member_unify_p!(arrays, group, schedules, m, backend, state)
+    end
+    for m in eachindex(group.sets)
+        member_unify_0!(arrays, group, schedules, m, backend, state)
+    end
+    return nothing
+end
+
+@noinline member_unify_p!(arrays, group, schedules, m::Int, backend, state::Bool) =
+    unify_stage_p!(arrays[m], group.sets[m], group.tables[m], schedules[m], backend;
+                   state=state, stagea=false)
+
+@noinline member_unify_0!(arrays, group, schedules, m::Int, backend, state::Bool) =
+    unify_stage_0!(arrays[m], arrays, group.sets[m], group.tables[m], schedules[m],
+                   backend; state=state)
 
 function check_pair_unify(pair::RotationPair, schedules::Tuple)
     length(schedules) == 2 || throw(ArgumentError(
         "unify! of a RotationPair takes a tuple of two schedules, one per set; got " *
         "$(length(schedules))"))
-    sa, sb = schedules
-    for (fs, s) in ((pair.a, sa), (pair.b, sb))
+    return nothing
+end
+
+function check_group_unify(group::SetGroup, schedules)
+    check_group_schedules(group, schedules, "unify!")
+    for (fs, s) in zip(group.sets, schedules)
         s isa GhostSchedule ? check_fill(fs, s) : s isa UnifySchedule ? check_unify(fs, s) :
         throw(ArgumentError("unify! takes a GhostSchedule or a UnifySchedule per set; " *
                             "got $(typeof(s))"))
     end
-    return sa, sb
+    return nothing
 end
 
 # A set whose layout is not symmetric in a rotating seam's plane has its
@@ -2021,6 +2103,36 @@ function unify!(v::AbstractVector, sets::Tuple{Vararg{FieldSet}}, schedules::Tup
     check_statelength(v, sets)
     for i in eachindex(sets)
         unify!(stateview(v, sets, i), sets[i], schedules[i])
+    end
+    return v
+end
+
+# A group or a pair in the tuple (M25), with its tuple of schedules, one
+# per member, unified as a whole; the state's segments are the members'.
+function unify!(sets::SetsAndGroups, schedules::Tuple)
+    check_unify_tuple(sets, schedules)
+    foreach(unify!, sets, schedules)
+    return sets
+end
+
+function unify!(v::AbstractVector, sets::SetsAndGroups, schedules::Tuple)
+    check_unify_tuple(sets, schedules)
+    flat = member_sets(sets)
+    check_statelength(v, flat)
+    i = 0
+    for (x, s) in zip(sets, schedules)
+        if x isa FieldSet
+            i += 1
+            unify!(stateview(v, flat, i), x, s)
+        else
+            g = group_of(x)
+            x isa RotationPair && check_pair_unify(x, s)
+            check_group_unify(g, s)
+            arrays = ntuple(m -> statearray(stateview(v, flat, i + m), g.sets[m]),
+                            length(g))
+            unify_group!(arrays, g, s; state=true)
+            i += length(g)
+        end
     end
     return v
 end
@@ -2111,6 +2223,13 @@ function check_fill(fs::FieldSet{T,D}, schedule::GhostSchedule{T,D}) where {T,D}
             "the field set's variables have the parities $(fs.parity) but this " *
             "schedule was built for $(schedule.parities); its stage P projects the wall " *
             "planes by them. Build one with `GhostSchedule(fs, operators)`."))
+    schedule.chart == (ischartset(fs) && interpolates(fs.forest, fs.glue)) ||
+        throw(ArgumentError(
+            "this schedule was built for a set $(schedule.chart ? "with" : "without") a " *
+            "chart index and this field set $(schedule.chart ? "has none" : "has one"): " *
+            "across a kinked glue a set with a chart index leaves its ghosts unwritten " *
+            "and a Cartesian set interpolates them, so the two schedules differ. Build " *
+            "one with `GhostSchedule(fs, operators; atlas)`."))
     fs.glue === schedule.glue || throw(ArgumentError(
         "the field set has glue = :$(fs.glue) but this schedule was built for " *
         ":$(schedule.glue); the ghosts across a glued face are copied under one and " *
@@ -2143,73 +2262,130 @@ end
 
 function fill_ghosts!(pair::RotationPair, schedules::Tuple{GhostSchedule,GhostSchedule};
                       boundary=nothing)
-    a, b = pair.a, pair.b
-    sa, sb = schedules
-    backend = check_fill(a, sa)
-    check_fill(b, sb)
     hooks = boundary isa Tuple ? boundary : (boundary, boundary)
     length(hooks) == 2 || throw(ArgumentError(
         "boundary for a RotationPair is one hook for both sets or a tuple of two, " *
         "one per set; got a tuple of $(length(hooks))"))
-    return exchange_pair!(pair, sa, sb, hooks, backend)
+    fill_ghosts!(pair.group, schedules; boundary=hooks)
+    return pair
 end
 
-# The paired fill (M12), once its checks have passed: the two schedules'
-# stages merged by (stage, member). Stages W and P of each (M22), then
-# stage 0 and phase 1 of `a` and then of `b`, then the two hooks, then
-# each phase-2 target level of `a` and then of `b`, a stage that only one
-# member has running alone. A rotated
-# prolongation of one member may read its partner's coarser ghosts,
-# which the partner's earlier stages, phase 1 or a coarser level, have
-# filled by then, as its own coarser ghosts are in a single fill. Under
-# MPI each stage completes its receives before the next starts, so the
-# two members share a stage's tag: messages between two ranks with one
-# tag are matched in the order they were sent.
-function exchange_pair!(pair::RotationPair, sa::GhostSchedule, sb::GhostSchedule, hooks,
-                        backend)
-    a, b = pair.a, pair.b
-    forest = sa.forest
-    runa(i, sends) = run_stages!(a.work, a.work, a.nvars, pair.afactors, sa.stages, i:i,
-                                 sa.stages[i].locals, forest, backend, sends, b.work,
-                                 pair.arotvars)
-    runb(i, sends) = run_stages!(b.work, b.work, b.nvars, pair.bfactors, sb.stages, i:i,
-                                 sb.stages[i].locals, forest, backend, sends, a.work,
-                                 pair.brotvars)
-    # Stages W and P (M22) on each member's own primaries; the axis is a
-    # symmetric layout's alone, and a pair's members are not symmetric.
-    hooks[1] === nothing || wall_boundary!(a, hooks[1], sa, backend)
-    hooks[2] === nothing || wall_boundary!(b, hooks[2], sb, backend)
-    isempty(sa.selfimage) ||
-        run_phase!(a.work, a.work, sa.selfimage, a.nvars, backend; factors=pair.afactors,
-                   rotvars=pair.arotvars)
-    isempty(sb.selfimage) ||
-        run_phase!(b.work, b.work, sb.selfimage, b.nvars, backend; factors=pair.bfactors,
-                   rotvars=pair.brotvars)
-    # Then stage 0 and phase 1 of each, in that order, merged by member: a
-    # member's secondaries on its seam plane are its partner's primaries
-    # turned, which stage 0 reads where they are final; then the hooks,
-    # and the prolongations level by level.
+function fill_ghosts!(group::SetGroup, schedules::Tuple; boundary=nothing)
+    check_group_schedules(group, schedules, "fill_ghosts!")
+    backend = get_backend(first(group.sets).work)
+    for (fs, s) in zip(group.sets, schedules)
+        s isa GhostSchedule || throw(ArgumentError(
+            "fill_ghosts! of a group takes a GhostSchedule per member; got $(typeof(s))"))
+        check_fill(fs, s)
+    end
+    M = length(group)
+    hooks = boundary isa Tuple ? boundary : ntuple(_ -> boundary, M)
+    length(hooks) == M || throw(ArgumentError(
+        "boundary for a group is one hook for every member or a tuple of one per " *
+        "member, $M; got a tuple of $(length(hooks))"))
+    return exchange_group!(group, schedules, hooks, backend)
+end
+
+check_group_schedules(group::SetGroup, schedules::Tuple, what::AbstractString) =
+    length(schedules) == length(group) || throw(ArgumentError(
+        "$what of a group takes a tuple of one schedule per member, in the members' " *
+        "order, as `GhostSchedule(group, operators)` builds it: got " *
+        "$(length(schedules)) for $(length(group)) members"))
+check_group_schedules(group::SetGroup, schedules, what::AbstractString) =
+    throw(ArgumentError(
+        "$what of a group takes a tuple of one schedule per member, as " *
+        "`GhostSchedule(group, operators)` builds it; got a $(typeof(schedules))"))
+
+# The fill of a group (M25; a `RotationPair`'s since M12), once its checks
+# have passed: the members' schedules merged by (stage, member). Stage A,
+# W and P and the axis of every member, on its own primaries; then stage 0
+# and phase 1 of each member in turn, then the hooks, then the glue stage
+# of each member interpolated across its glues, then each phase-2 target
+# level of each member in turn, a stage that only some members have
+# running for those alone. A transfer into a member reads the member its
+# map names, through the group's tables, from the members' arrays: a
+# member's secondaries and its ghosts across a seam or a glue that
+# exchanges axes are another member's data, which that member's earlier
+# stages, phase 1 or a coarser level, have filled by then, as its own
+# coarser ghosts are in a single fill. Under MPI each stage completes its
+# receives before the next starts, so the members share a stage's tag:
+# messages between two ranks with one tag are matched in the order they
+# were sent.
+#
+# Each step of one member is a function of its own, not inlined: the
+# fill's body, written over the members with everything inlined into it,
+# took most of a pair's first fill to compile, four times the pair's old
+# fill (HISTORY.md, M25 step 4).
+function exchange_group!(group::SetGroup, schedules::Tuple, hooks, backend)
+    sets = group.sets
+    comm = first(schedules).forest.comm
+    srcs = map(fs -> fs.work, sets)
+    run_group_stage_a!(srcs, group, schedules, backend)
+    for m in eachindex(sets)
+        member_walls!(group, schedules, hooks, m, srcs, backend)
+    end
     sends = nothing
-    for tag in (UNIFY_TAG, PHASE1_TAG)
-        i = findfirst(st -> st.tag == tag, sa.stages)
-        i === nothing || (sends = runa(i, sends))
-        j = findfirst(st -> st.tag == tag, sb.stages)
-        j === nothing || (sends = runb(j, sends))
+    for tag in (UNIFY_TAG, PHASE1_TAG), m in eachindex(sets)
+        sends = member_stage!(group, schedules, m, tag, srcs, backend, sends)
     end
-    hooks[1] === nothing || apply_boundary!(a, hooks[1], sa, backend)
-    hooks[2] === nothing || apply_boundary!(b, hooks[2], sb, backend)
-    tags = sort!(unique!(filter(>(PHASE1_TAG), [[st.tag for st in sa.stages];
-                                                [st.tag for st in sb.stages]])))
-    for tag in tags
-        i = findfirst(st -> st.tag == tag, sa.stages)
-        i === nothing || (sends = runa(i, sends))
-        j = findfirst(st -> st.tag == tag, sb.stages)
-        j === nothing || (sends = runb(j, sends))
-        hooks[1] === nothing || boundary_after_stage!(a, hooks[1], sa, backend, tag)
-        hooks[2] === nothing || boundary_after_stage!(b, hooks[2], sb, backend, tag)
+    for m in eachindex(sets)
+        member_hook!(group, schedules, hooks, m, backend)
     end
-    sends === nothing || waitall(forest.comm, sends)
-    return pair
+    for m in eachindex(sets)
+        run_glue_stage!(sets[m], schedules[m].glueplan, backend, comm;
+                        tables=group.tables[m])
+    end
+    for tag in phase2_tags(schedules)
+        for m in eachindex(sets)
+            sends = member_stage!(group, schedules, m, tag, srcs, backend, sends)
+        end
+        for m in eachindex(sets)
+            member_hook_after!(group, schedules, hooks, m, backend, tag)
+        end
+    end
+    sends === nothing || waitall(comm, sends)
+    return group
+end
+
+# Stages W, P and the axis of member `m`, on its own primaries.
+@noinline function member_walls!(group, schedules, hooks, m::Int, srcs, backend)
+    fs, s, tables = group.sets[m], schedules[m], group.tables[m]
+    hooks[m] === nothing || wall_boundary!(fs, hooks[m], s, backend)
+    isempty(s.selfimage) ||
+        run_phase!(fs.work, fs.work, s.selfimage, fs.nvars, backend; tables=tables,
+                   srcs=srcs)
+    run_axis!(fs.work, fs, s.axis, backend; tables=tables)
+    return nothing
+end
+
+# Member `m`'s stage of tag `tag`, if it has one, reading the members'
+# arrays `srcs`.
+@noinline function member_stage!(group, schedules, m::Int, tag, srcs, backend, sends)
+    fs, s = group.sets[m], schedules[m]
+    i = findfirst(st -> st.tag == tag, s.stages)
+    i === nothing && return sends
+    return run_stages!(fs.work, fs.work, fs.nvars, group.tables[m], s.stages, i:i,
+                       s.stages[i].locals, s.forest, backend, sends, srcs)
+end
+
+@noinline function member_hook!(group, schedules, hooks, m::Int, backend)
+    hooks[m] === nothing || apply_boundary!(group.sets[m], hooks[m], schedules[m], backend)
+    return nothing
+end
+
+@noinline function member_hook_after!(group, schedules, hooks, m::Int, backend, tag)
+    hooks[m] === nothing ||
+        boundary_after_stage!(group.sets[m], hooks[m], schedules[m], backend, tag)
+    return nothing
+end
+
+# The phase-2 tags of any member, in order.
+function phase2_tags(schedules::Tuple)
+    tags = Int[]
+    for s in schedules, st in s.stages
+        st.tag > PHASE1_TAG && !(st.tag in tags) && push!(tags, st.tag)
+    end
+    return sort!(tags)
 end
 
 """

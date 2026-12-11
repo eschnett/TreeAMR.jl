@@ -6,17 +6,8 @@
 # rendezvous communicator (`helpers/regrid_exchange.jl`), whose collective
 # rounds count the collective calls; the forests and atlases are in
 # `helpers/glue.jl` and `helpers/ball.jl`. The claim is the serial fill,
-# bit for bit, whatever the split.
-
-# The forest of patches `serial` as a rank holds it, over `comm`.
-function glue_rank_forest(serial::Forest{D,T}, comm) where {D,T}
-    kw = TreeAMR.patch_keywords(serial)
-    # The forest-wide faces and a turn's plane (M21), beside the patches.
-    turn = haskey(kw, :rotating) ? (rotating=kw.rotating,) :
-           haskey(kw, :halfturn) ? (halfturn=kw.halfturn,) : (;)
-    return Forest{T}(kw.patches; N=serial.N, glue=kw.glue, leaves=serial.leaves,
-                     comm=comm, reflecting=TreeAMR.reflecting_faces(serial), turn...)
-end
+# bit for bit, whatever the split. `glue_rank_forest` is in
+# `helpers/glue.jl`, which `group_tests.jl` shares.
 
 # The layouts: the kinked torus in 2D, the seven-patch ball in 3D with two
 # variables, so that a message's slots cannot mix them up, each with its

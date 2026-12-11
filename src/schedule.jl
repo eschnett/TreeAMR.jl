@@ -106,18 +106,19 @@ part of every group whose target blocks it owns (see
 is **non-decreasing**, which every builder guarantees by collecting
 transfers in block order, so that a thread's part is one contiguous run.
 
-`factorcol` is nonzero for the mirrored transfers at a reflecting face
-(M10) and the rotated ones across a rotating seam (M12): the column of
-the field set's factor table the kernel multiplies each variable's
-result by. Zero means an ordinary transfer, which the kernel leaves
-unscaled.
+`mapcol` is the entry of the forest's catalogue of map pairs the
+transfers apply (M25, `map_catalogue`): a mirror at a reflecting face
+(M10), a turn across a seam (M12) or a turned glue (M21), a glue's axis
+map (M17), stage P's projection (M22), or the identity, entry 1. The
+field set's or the group's `MapTables` say what it does to the
+variables: the variable and the set each target variable reads, and the
+factor, which a transfer that moves only the chart axes does not apply.
 
 `orientation` is the number of quarter turns `r` that carry a rotated
 transfer's real source to where the target sees it, across a rotating
 seam (M12; see "Rotating seams" in `CODE.md`); a half-turn seam (M14) has
-orientation 2 only. It picks the field set's variable table column and,
-odd, the partner's array in a [`RotationPair`](@ref). Zero off a seam,
-across a glued face (M17) too.
+orientation 2 only. On a brick it gives the axis map (`group_axes`).
+Zero off a seam, across a glued face (M17) too.
 
 `perm` and `flip` are the axis map the kernel reads a turned source by,
 in the gather form of `RotatedSource`: virtual stored index `k` reads the
@@ -141,7 +142,7 @@ the target's bracket (see "Bounded prolongation" and "Bounded point
 values" in `CODE.md`).
 
 Before M17 the small fields — `orientation`, the seam's plane as two
-bytes, and `bounded` — shared the eight bytes `factorcol` had alone. The
+bytes, and `bounded` — shared the eight bytes the column had alone. The
 axis map takes `2D + 1` bytes in the plane's place, so a group is larger
 than it was. It does not matter: a schedule holds groups by the hundred,
 not by the block, and the struct never reaches a kernel whole (see
@@ -152,7 +153,7 @@ struct TransferGroup{T,D,S<:Stencil1D{T},VB<:AbstractVector{Int32}}
     stencils::NTuple{D,S}
     targetblocks::VB
     sourceblocks::VB
-    factorcol::Int32                  # 0, or the factor-table column
+    mapcol::Int32                     # the catalogue entry it applies, 1 the identity
     orientation::Int8                 # 0, or the seam's quarter turns of the source
     perm::NTuple{D,Int8}              # the axis map of a turned source,
     flip::NTuple{D,Bool}              # the identity for any other
@@ -162,12 +163,12 @@ end
 
 # `axes` is `(perm, flip)`, as `group_axes` gives it.
 TransferGroup{T,D}(kind::Symbol, stencils::NTuple{D,S},
-                   targetblocks::VB, sourceblocks::VB, factorcol::Integer=0,
+                   targetblocks::VB, sourceblocks::VB, mapcol::Integer=1,
                    orientation::Integer=0,
                    axes::Tuple{NTuple{D,Int8},NTuple{D,Bool}}=identity_axes(Val(D)),
                    bounded::Integer=UNBOUNDED) where {T,D,S,VB} =
     TransferGroup{T,D,S,VB}(kind, stencils, targetblocks, sourceblocks,
-                            Int32(factorcol), Int8(orientation), axes[1], axes[2],
+                            Int32(mapcol), Int8(orientation), axes[1], axes[2],
                             axes != identity_axes(Val(D)) || orientation != 0,
                             Int8(bounded))
 
@@ -185,7 +186,7 @@ ntransfers(g::TransferGroup) = length(g.targetblocks)
 todevice(backend::Backend, g::TransferGroup{T,D}) where {T,D} =
     TransferGroup{T,D}(g.kind, ntuple(d -> todevice(backend, g.stencils[d]), D),
                        todevice(backend, g.targetblocks),
-                       todevice(backend, g.sourceblocks), g.factorcol, g.orientation,
+                       todevice(backend, g.sourceblocks), g.mapcol, g.orientation,
                        (g.perm, g.flip), g.bounded)
 # The concrete group type on a given backend, so that a schedule's
 # `phase1`/`phase2` are concretely typed even when they are empty (a
@@ -404,7 +405,7 @@ end
 # differs from the dimension itself, and 0 elsewhere: the parity the
 # kernel multiplies by is the variable's under that label, so two blocks
 # whose walls mirror one chart dimension under different labels do not
-# share a group (`labelled_mirror`). Zero on a brick, whose labels are its
+# share a group (`key_mappair`). Zero on a brick, whose labels are its
 # dimensions, so that a brick's keys are what they were.
 struct GroupKey{D}
     kind::Symbol
@@ -426,19 +427,27 @@ GroupKey{D}(kind::Symbol, direction::NTuple{D,Int}, offset::NTuple{D,Int}, level
             mirror::NTuple{D,Int8}, orientation::Int8, axes::Int8) where {D} =
     GroupKey{D}(kind, direction, offset, level, mirror, orientation, axes, nospan(Val(D)))
 
-# A key's mirror states re-indexed by mirror label (M21): the factor table
-# is indexed by label, and a mirrored dimension's state goes to its
-# label's place, which on a brick, and wherever `labels` is 0, is the
-# dimension's own. Clamped dimensions (state 3) take no sign and count as
-# unmirrored.
-function labelled_mirror(key::GroupKey{D}) where {D}
-    signs = map(m -> m == 3 ? Int8(0) : m, key.mirror)
-    all(iszero, key.labels) && return signs
-    return ntuple(D) do k
-        d = findfirst(e -> signs[e] != 0 &&
-                           (key.labels[e] == 0 ? e : Int(key.labels[e])) == k, 1:D)
-        return d === nothing ? Int8(0) : signs[d]
+# The map pair a transfer of `key` applies (M25): the mirrors of its
+# mirrored dimensions (state 1), by label for the Cartesian part, after
+# which its quarter turns (`orientation`); on a forest of patches the chart
+# part is its axis map after the mirrors of the dimensions themselves, on
+# a brick the Cartesian part. Stage P's projected dimensions (state 2) are
+# the projection; a clamped one (state 3) takes no sign and no map.
+function key_mappair(forest::Forest{D}, key::GroupKey{D}) where {D}
+    mirrored = mirroredlabels = 0
+    for d in 1:D
+        k = key.labels[d] == 0 ? d : Int(key.labels[d])
+        if key.mirror[d] == 1
+            mirrored |= 1 << (d - 1)
+            mirroredlabels |= 1 << (k - 1)
+        end
     end
+    proj = ntuple(d -> d <= D && key.mirror[d] == 2 ?
+                       Int8(key.labels[d] == 0 ? d : key.labels[d]) : Int8(0), 3)
+    cart = turn_map(forest, Int(key.orientation)) ∘ mirror_mask(mirroredlabels)
+    ispatched(forest) || return MapPair(cart, cart, proj)
+    chart = gather_map(group_axes(forest, key)...) ∘ mirror_mask(mirrored)
+    return MapPair(chart, cart, proj)
 end
 
 # The code of a signed permutation of `D` axes in the gather form of
@@ -802,6 +811,14 @@ must be rebuilt after any refinement, coarsening, or regridding.
 
     GhostSchedule(fs::FieldSet, operators::Operators; atlas = nothing)
 
+    GhostSchedule(group::SetGroup, operators::Operators; atlas = nothing)
+
+The second form builds a tuple of schedules, one per member of a
+[`SetGroup`](@ref) (M25), each for its member's layout. A member's ghosts
+across a glue that exchanges axes are read from another member, so it
+is the group, not the member's layout alone, that says whether the glue
+carries the layout onto what it reads.
+
 `operators` is required: interpolation order follows from the
 application's discretization, so there is no order the mesh could
 sensibly default to. See [`Operators`](@ref).
@@ -874,6 +891,9 @@ struct GhostSchedule{T,D,R,BK<:Backend,GRP<:TransferGroup{T,D},BP<:BoundaryPlan{
     parities::Vector{NTuple{D,Parity}}           # stage P's parities; empty: unknown
     axis::Any                                    # stage P's axis points, or `nothing`
     means::Any                                   # stage A (M22), or `nothing`
+    # Built for a set with a chart index (M25), whose ghosts beyond a kinked
+    # entry are not interpolated, so that it has no glue plan.
+    chart::Bool
 
     # The constructor the build calls, which derives `grouplocals`: inside
     # it every type is static, which the build's own body is not.
@@ -881,7 +901,7 @@ struct GhostSchedule{T,D,R,BK<:Backend,GRP<:TransferGroup{T,D},BP<:BoundaryPlan{
         forest, generation, G, centering, P, glue, operators, backend, unify,
         phase1, phase2, levels, boundaries, boundaryplan, stages, stagegroups,
         stateunify, glueplan, selfimage, stateselfimage,
-        parities, axis, means) where {T,D,R,BK,GRP,BP,ST}
+        parities, axis, means, chart) where {T,D,R,BK,GRP,BP,ST}
         p1 = findfirst(r -> any(i -> stages[i].tag == PHASE1_TAG, r), stagegroups)::Int
         return new{T,D,R,BK,GRP,BP,ST}(forest, generation, G, centering, P, glue,
                                        operators,
@@ -889,7 +909,7 @@ struct GhostSchedule{T,D,R,BK<:Backend,GRP<:TransferGroup{T,D},BP<:BoundaryPlan{
                                        boundaryplan, stages, stagegroups,
                                        group_locals(stages, stagegroups), p1,
                                        stateunify, glueplan, selfimage, stateselfimage,
-                                       parities, axis, means)
+                                       parities, axis, means, chart)
     end
 end
 
@@ -2482,13 +2502,14 @@ end
 # A stage's messages on this rank (M7), from the transfers it sends and
 # those it receives, both in global leaf indices.
 #
-# `stencils(key)` builds a group's host stencils and `factorcol(key)`
-# its parity column, exactly as the builder does for its local groups,
+# `stencils(key)` builds a group's host stencils and `mapcolof(key)`
+# its catalogue column, exactly as the builder does for its local groups,
 # so a pack evaluates the serial transfer. `axesof(key)` is its axis map
 # (`group_axes`; the identity off a seam and a glue): a turned pack (M12,
-# M17) reads its source through the axis map and the variable table, as
-# the serial group does, and computes the unscaled sum; its unpack applies
-# the sign through the factor column, as it applies a parity.
+# M17) reads its source through the axis map and the column's variables
+# and set, as the serial group does, and computes the unscaled sum (the
+# pack runs unscaled, `pack_stage!`); its unpack applies the column's
+# factor, as it applies a parity.
 # `targetowner(t)` and `sourceowner(s)` are the ranks of a global target and source, and
 # `targetrange` / `sourcerange` this rank's own leaves in the partitions
 # the targets and the sources are local to. For the ghost and interface
@@ -2521,7 +2542,7 @@ noaxes(key::GroupKey{D}) where {D} = identity_axes(Val(D))
 # Returns `nothing` when the stage has no messages here.
 function remote_stage(::Type{RS}, ::Type{T}, backend::Backend,
                       sent::TransferPairs{D}, received::TransferPairs{D},
-                      @nospecialize(stencils), @nospecialize(factorcol); targetowner,
+                      @nospecialize(stencils), @nospecialize(mapcolof); targetowner,
                       sourceowner, targetrange::UnitRange{Int},
                       sourcerange::UnitRange{Int}, @nospecialize(axesof=noaxes),
                       @nospecialize(bounded=nobound)) where {RS<:RemoteStage,T,D}
@@ -2538,7 +2559,7 @@ function remote_stage(::Type{RS}, ::Type{T}, backend::Backend,
     # A pack is the serial transfer with its target box moved to the
     # start of a buffer slot: the same source windows, the same weights,
     # summed in the same order, read through the same rotation, and no
-    # factor. Sorted by source block, so that on the CPU the owner of the
+    # factor (`pack_stage!` launches it unscaled). Sorted by source block, so that on the CPU the owner of the
     # source runs it.
     packs = GRP[]
     sendslots = slots_by_key(sendlayout)
@@ -2548,12 +2569,13 @@ function remote_stage(::Type{RS}, ::Type{T}, backend::Backend,
         st = map(s -> Stencil1D{T}(1, s.srcstart, s.weights, s.unit, s.single),
                  host(key))
         push!(packs, todevice(backend, TransferGroup{T,D}(
-            key.kind, st, Int32[o[2] for o in order], Int32[o[1] for o in order], 0,
-            key.orientation, axesof(key)::Tuple{NTuple{D,Int8},NTuple{D,Bool}},
+            key.kind, st, Int32[o[2] for o in order], Int32[o[1] for o in order],
+            mapcolof(key), key.orientation, axesof(key)::Tuple{NTuple{D,Int8},NTuple{D,Bool}},
             bounded(key)::Int8)))
     end
     # An unpack is a width-1, weight-1 transfer from a slot into the
-    # target box the serial group writes, carrying its parity column.
+    # target box the serial group writes, carrying its column, whose
+    # factor it applies.
     # Sorted by target block, so that the owner of the target runs it.
     unpacks = GRP[]
     recvslots = slots_by_key(recvlayout)
@@ -2566,7 +2588,7 @@ function remote_stage(::Type{RS}, ::Type{T}, backend::Backend,
         end
         push!(unpacks, todevice(backend, TransferGroup{T,D}(
             :copy, st, Int32[o[1] for o in order], Int32[o[2] for o in order],
-            factorcol(key))))
+            mapcolof(key))))
     end
     sendoffsets = todevice(backend, Int32[e.offset for e in sendlayout])
     recvoffsets = todevice(backend, Int32[e.offset for e in recvlayout])
@@ -2585,7 +2607,7 @@ remotetype(::Type{ExchangeStage{GRP,RS}}) where {GRP,RS} = RS
 function build_stages(::Type{ST}, ::Type{T}, backend::Backend, localtags,
                       @nospecialize(localsof), sentby::Dict{Int,TransferPairs{D}},
                       receivedby::Dict{Int,TransferPairs{D}}, @nospecialize(stencils),
-                      @nospecialize(factorcol),
+                      @nospecialize(mapcolof),
                       forest::Forest{D}; required=Int[], @nospecialize(axesof=noaxes),
                       @nospecialize(bounded=nobound)) where {ST,T,D}
     owned = blockrange(forest)
@@ -2595,7 +2617,7 @@ function build_stages(::Type{ST}, ::Type{T}, backend::Backend, localtags,
     nopairs = TransferPairs{D}()
     return ST[ST(tag, localsof(tag),
                  remote_stage(remotetype(ST), T, backend, get(sentby, tag, nopairs),
-                              get(receivedby, tag, nopairs), stencils, factorcol;
+                              get(receivedby, tag, nopairs), stencils, mapcolof;
                               targetowner=owner, sourceowner=owner, targetrange=owned,
                               sourcerange=owned, axesof=axesof, bounded=bounded))
               for tag in tags]
@@ -2611,7 +2633,7 @@ end
 function state_unify_stages(::Type{ST}, ::Type{GRP}, ::Type{T}, backend, forest::Forest{D},
                             owned, ghosts::NTuple{D,Int}, pairs::TransferPairs{D},
                             sent::TransferPairs{D}, received::TransferPairs{D},
-                            @nospecialize(build), @nospecialize(factorcol),
+                            @nospecialize(build), @nospecialize(mapcolof),
                             @nospecialize(axesof), @nospecialize(bounded),
                             @nospecialize(stageof)) where {ST,GRP,T,D}
     unghost(key) = ntuple(D) do d
@@ -2620,7 +2642,7 @@ function state_unify_stages(::Type{ST}, ::Type{GRP}, ::Type{T}, backend, forest:
                      st.weights, st.unit, st.single)
     end
     ulocal = GRP[todevice(backend, TransferGroup{T,D}(key.kind, unghost(key), targets,
-                                                      sources, factorcol(key),
+                                                      sources, mapcolof(key),
                                                       key.orientation, axesof(key),
                                                       bounded(key)::Int8))
                  for (key, (targets, sources)) in pairs if stageof(key) == UNIFY_TAG]
@@ -2629,7 +2651,7 @@ function state_unify_stages(::Type{ST}, ::Type{GRP}, ::Type{T}, backend, forest:
     uremote = remote_stage(remotetype(ST), T, backend,
                            get(bystage(stageof, sent), UNIFY_TAG, nopairs),
                            get(bystage(stageof, received), UNIFY_TAG, nopairs), unghost,
-                           factorcol; targetowner=owner, sourceowner=owner,
+                           mapcolof; targetowner=owner, sourceowner=owner,
                            targetrange=owned, sourcerange=owned, axesof=axesof,
                            bounded=bounded)
     return ST[ST(UNIFY_TAG, ulocal, uremote)]
@@ -2646,10 +2668,10 @@ end
 # zero. Stage P writes it at the primaries only, after stage W and before
 # stage 0, which carries it to every other copy: a hook's prescribed
 # value on the mirror plane is projected too. Its transfers are copies of
-# a block's own wall pieces onto themselves through the factor column of
-# mirror state 2, which is that projection along each dimension marked 2
-# (`parityfactors`); they read only their own targets, write disjoint
-# ones, and need no message.
+# a block's own wall pieces onto themselves through the column of the
+# projection along each dimension marked 2 (M25: the map pair's
+# projection, `keyword_tables`); they read only their own targets, write
+# disjoint ones, and need no message.
 #
 # The P transfers of global leaf `j`, local block `b`: every primary piece
 # of its closed box that lies on a reflecting wall plane, keyed by the
@@ -2750,14 +2772,15 @@ function axis_points(forest::Forest{D}, G::NTuple{D,Int}, c::NTuple{D,Int},
             end
         end
     end
-    return axis_means(found, half, G, backend)
+    return axis_means(forest, found, half, G, backend)
 end
 
 # The axis points `found`, as `(local block, stored index)`, each the
 # target of a `MeanPoints` whose members are the point itself in each
-# orientation of the orbit, ordered for the paired sum.
-function axis_means(found::Vector{Tuple{Int,NTuple{D,Int}}}, half::Bool,
-                    G::NTuple{D,Int}, backend) where {D}
+# orientation of the orbit, ordered for the paired sum, each read at its
+# turn's catalogue column (M25).
+function axis_means(forest::Forest{D}, found::Vector{Tuple{Int,NTuple{D,Int}}},
+                    half::Bool, G::NTuple{D,Int}, backend) where {D}
     orbit = half ? (0, 2) : (0, 2, 1, 3)
     host = host_means(Val(D), length(found), length(orbit), true)
     for (i, (b, idx)) in enumerate(found)
@@ -2767,7 +2790,7 @@ function axis_means(found::Vector{Tuple{Int,NTuple{D,Int}}}, half::Bool,
         host.mcount[i] = Int32(length(orbit))
         for (m, r) in enumerate(orbit)
             host.mblock[m, i], host.mpoint[m, i], host.mstatepoint[m, i] = Int32(b), p, sp
-            host.mr[m, i] = Int8(r)
+            host.mc[m, i] = Int32(cartesian_column(forest, 0, r))
         end
     end
     return todevice(backend, host)
@@ -2820,7 +2843,7 @@ function patch_axis_points(forest::Forest{D}, G::NTuple{D,Int}, c::NTuple{D,Int}
         end
     end
     isempty(found) && return nothing
-    return axis_means(found, half, G, backend)
+    return axis_means(forest, found, half, G, backend)
 end
 
 # The parities a schedule built from `fs` takes for stage P: the set's over
@@ -2843,11 +2866,11 @@ function piece_box_spans(pieces::Vector{NTuple{D,Int}}, c::NTuple{D,Int}) where 
 end
 
 # Stage P's groups, from its transfers in local block indices, through the
-# schedule's `build`, `factorcol` and `axesof`; with `ghosts` given, every
+# schedule's `build`, `mapcolof` and `axesof`; with `ghosts` given, every
 # stencil moved down by it, for a state-shaped array.
 function selfimage_groups(::Type{GRP}, ::Type{T}, ::Val{D}, backend,
                           pairs::TransferPairs{D}, @nospecialize(build),
-                          @nospecialize(factorcol), @nospecialize(axesof);
+                          @nospecialize(mapcolof), @nospecialize(axesof);
                           ghosts=nothing) where {GRP,T,D}
     shifted(key) = ntuple(D) do d
         st = build(key)[d]::Stencil1D{T,Vector{Int32},Matrix{T}}
@@ -2856,7 +2879,7 @@ function selfimage_groups(::Type{GRP}, ::Type{T}, ::Val{D}, backend,
                      st.weights, st.unit, st.single)
     end
     return GRP[todevice(backend, TransferGroup{T,D}(key.kind, shifted(key), targets,
-                                                    sources, factorcol(key), Int8(0),
+                                                    sources, mapcolof(key), Int8(0),
                                                     axesof(key), UNBOUNDED))
                for (key, (targets, sources)) in sort!(collect(pairs); by=first)]
 end
@@ -3097,7 +3120,7 @@ end
 # showed as 448 bytes more per build.) `bounded(key)` is the group's
 # bound, `boundedmode`, and `stageof(key)` its stage, `transfer_stage`.
 function local_groups(::Type{GRP}, ::Type{T}, ::Val{D}, backend, pairs::TransferPairs{D},
-                      @nospecialize(build), @nospecialize(factorcol),
+                      @nospecialize(build), @nospecialize(mapcolof),
                       @nospecialize(axesof), @nospecialize(bounded),
                       @nospecialize(stageof)) where {GRP,T,D}
     unify, phase1 = GRP[], GRP[]
@@ -3106,7 +3129,7 @@ function local_groups(::Type{GRP}, ::Type{T}, ::Val{D}, backend, pairs::Transfer
         # The stencils come out of a `Dict{…,Any}`.
         stencils = build(key)::NTuple{D,Stencil1D{T,Vector{Int32},Matrix{T}}}
         group = todevice(backend, TransferGroup{T,D}(key.kind, stencils, targets, sources,
-                                                     factorcol(key), key.orientation,
+                                                     mapcolof(key), key.orientation,
                                                      axesof(key), bounded(key)::Int8))
         stage = stageof(key)
         if stage == UNIFY_TAG
@@ -3204,33 +3227,66 @@ sidename(s::Integer) = s == 1 ? "low" : "high"
 # which the map carries onto another set, not onto itself. A turned entry
 # is copied for every set, and checked in full.
 check_glue_layout(::OneBrick, G, centering, c; interpolated::Bool=false) = nothing
-function check_glue_layout(conn::Patches{D}, G::NTuple{D,Int}, centering::NTuple{D,Symbol},
-                           c::NTuple{D,Int}; interpolated::Bool=false) where {D}
+check_glue_layout(conn::Patches{D}, G::NTuple{D,Int}, centering::NTuple{D,Symbol},
+                  c::NTuple{D,Int}; interpolated::Bool=false) where {D} =
+    check_glue_layout(conn, [(G, centering)], (m, entry) -> 1; interpolated)
+
+# The same for the members of a group (M25), whose layouts are `layouts`:
+# a target of member `m` across `entry` reads member `image(m, entry)`
+# (the group's tables for the entry's map, `check_group_layout`), along
+# the axis the map carries there. For a set alone the member is itself.
+function check_glue_layout(conn::Patches{D}, layouts::Vector, image;
+                           interpolated::Bool=false) where {D}
+    alone = length(layouts) == 1
     for p in eachindex(conn.roots), d in 1:D, s in 1:2
         entry = conn.glue[glue_slot(p, d, s, D)]
         entry.patch == 0 && continue
         face, there = (p, d, s), (entry.patch, entry.face...)
         kinked = interpolated && entry.turn == 0
-        for a in 1:D
-            e = Int(entry.perm[a])
-            kinked && centering[a] != centering[e] && throw(ArgumentError(
-                "face $face is glued to face $there with axis $e of patch $p onto axis " *
-                "$a of patch $(entry.patch), and this set is $(centering[e])-centered " *
-                "along the one and $(centering[a])-centered along the other (centering " *
-                "$centering): its points on the glued face are no points of the patch " *
-                "across, so their copies there cannot be averaged, and a set staggered " *
-                "by axis, an edge or a face set, holds a component along a logical " *
-                "axis, which the glue carries onto another set rather than onto itself. " *
-                "A glue that exchanges two axes needs the set centered alike along " *
-                "them, interpolated or not: store Cartesian components in a set " *
-                "centered alike in every dimension"))
-            kinked && continue
-            G[a] == G[e] && centering[a] == centering[e] || throw(ArgumentError(
-                "face $face is glued to face $there with axis $e of patch $p onto axis " *
-                "$a of patch $(entry.patch), and this layout holds the two differently " *
-                "(G = $G, centering $centering): a ghost across a glued face is read " *
-                "with the block's own layout through the glue's axis map, so a " *
-                "dimension and the one it is glued onto hold their points alike"))
+        for m in eachindex(layouts)
+            n = image(m, entry)
+            n == 0 && continue                  # refused by `check_group_closed`
+            (Gm, cm), (Gn, cn) = layouts[m], layouts[n]
+            for a in 1:D
+                # Axis `e` here is axis `a` across: a target here along `e`
+                # reads the member across along `a`, as the tables'
+                # `index_action` carries an index.
+                e = Int(entry.perm[a])
+                ok = cm[e] == cn[a] && (kinked || Gm[e] == Gn[a])
+                ok && continue
+                alone || throw(ArgumentError(
+                    "face $face is glued to face $there with axis $e of patch $p onto " *
+                    "axis $a of patch $(entry.patch), and a ghost of member $m of the " *
+                    "group along the one is read from member $n along the other, which " *
+                    "hold their points differently there: member $m has G = $Gm and " *
+                    "centering $cm, member $n " *
+                    "G = $Gn and centering $cn. A ghost across a glued face is read with " *
+                    "the target's own layout through the glue's axis map, from the " *
+                    "member the map carries the target's components onto, so that " *
+                    "member's layout is the target's with the axes carried along" *
+                    (kinked ? "; across a kinked entry the ghost widths may differ, " *
+                              "the centering may not" : "")))
+                kinked && throw(ArgumentError(
+                    "face $face is glued to face $there with axis $e of patch $p onto " *
+                    "axis $a of patch $(entry.patch), and this set is $(cm[e])-centered " *
+                    "along the one and $(cm[a])-centered along the other (centering " *
+                    "$cm): its points on the glued face are no points of the patch " *
+                    "across, so their copies there cannot be averaged, and a set " *
+                    "staggered by axis, an edge or a face set, holds a component along " *
+                    "a logical axis, which the glue carries onto another set rather " *
+                    "than onto itself. Fill the sets the glue carries onto each other " *
+                    "together, as a SetGroup of sets declared by their components in " *
+                    "the chart basis, or store Cartesian components in a set centered " *
+                    "alike in every dimension"))
+                throw(ArgumentError(
+                    "face $face is glued to face $there with axis $e of patch $p onto " *
+                    "axis $a of patch $(entry.patch), and this layout holds the two " *
+                    "differently (G = $Gm, centering $cm): a ghost across a glued face " *
+                    "is read with the block's own layout through the glue's axis map, " *
+                    "so a dimension and the one it is glued onto hold their points " *
+                    "alike, or the sets the glue carries onto each other are filled " *
+                    "together as a SetGroup"))
+            end
         end
     end
     return nothing
@@ -3240,7 +3296,23 @@ GhostSchedule(fs::FieldSet{T,D}, operators::Operators; atlas=nothing) where {T,D
     GhostSchedule(fs.forest, operators; G=fs.G, centering=fs.centering, P=fs.P,
                   glue=fs.glue, atlas=atlas, T=T,
                   backend=get_backend(fs.work),
-                  parity=stage_p_parities(fs), action=actionhash(fs))
+                  parity=stage_p_parities(fs), action=actionhash(fs),
+                  chart=ischartset(fs))
+
+# A group's members, each with its layout; the glue layout is the group's
+# question (`check_group_layout`, asked when the group was built), and the
+# action of each member's schedule is the group's with the member's number,
+# so that the ranks compare the whole group and a schedule serves only its
+# own member.
+GhostSchedule(group::SetGroup, operators::Operators; atlas=nothing) =
+    ntuple(length(group)) do m
+        fs = group.sets[m]
+        GhostSchedule(fs.forest, operators; G=fs.G, centering=fs.centering, P=fs.P,
+                      glue=fs.glue, atlas=atlas, T=eltype(fs.work),
+                      backend=get_backend(fs.work), parity=stage_p_parities(fs),
+                      action=hash(m, actionhash(group)), grouped=true,
+                      chart=ischartset(fs))
+    end
 
 function GhostSchedule(forest::Forest{D,R}, operators::Operators;
                        G::Union{Integer,Tuple{Vararg{Integer}}},
@@ -3248,9 +3320,16 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
                        glue::Symbol=:copy, atlas=nothing,
                        T::Type=R, backend::Backend=CPU(),
                        parity::Vector{NTuple{D,Parity}}=NTuple{D,Parity}[],
-                       action::UInt=UInt(0)) where {D,R}
+                       action::UInt=UInt(0), grouped::Bool=false,
+                       chart::Bool=false) where {D,R}
     # `action` is the set's `actionhash` when built from one (M24), which the
     # ranks compare with the layout; `0` for a schedule built from keywords.
+    # `grouped` is a group member's (M25), whose glue layout its group
+    # checked, against the members it reads (`check_group_layout`); a
+    # patch corner is the member's own layout's, and checked here. `chart`
+    # is a set's with a chart index (M25), whose ghosts beyond a kinked
+    # entry are left unwritten, so that interpolating there needs neither an
+    # atlas nor a glue order, and the schedule has no glue plan.
     N = forest.N
     # The build is collective over a distributed forest (M7): the ranks
     # agree that their forests and layouts are the same, and a refusal
@@ -3273,16 +3352,16 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
             # kinked entry, whose glued face's points need copies across,
             # and in full at a turned one, which copies. The rest behind a
             # barrier, as everything only such a set runs.
-            check_glue_layout(forest.conn, gs, cs, ss; interpolated=true)
-            Base.inferencebarrier(check_glue_interpolation)(forest, N, gs, ss, operators,
-                                                            atlas)
+            grouped || check_glue_layout(forest.conn, gs, cs, ss; interpolated=true)
+            chart || Base.inferencebarrier(check_glue_interpolation)(forest, N, gs, ss,
+                                                                     operators, atlas)
             Base.inferencebarrier(check_glue_levels)(forest, blockrange(forest))
         else
             # What a forest of patches (M17) cannot fill: a region beyond a
             # patch corner, which an element set's faces-only filter below
             # never asks for, and a layout the glue's axis map does not keep.
             check_patch_corners(forest.conn, N, gs, ss, order)
-            check_glue_layout(forest.conn, gs, cs, ss)
+            grouped || check_glue_layout(forest.conn, gs, cs, ss)
         end
         check_floattype(T, backend)
         layout = layouthash(gs, cs, order, Int(operators.family),
@@ -3345,7 +3424,7 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
     end
     # Every rank builds it, regions or not: over a distributed forest the
     # build is collective (M20).
-    glueplan = interpolated ?
+    glueplan = interpolated && !chart ?
                Base.inferencebarrier(glue_plan)(T, forest,
                                                 reduce(vcat, perglue; init=GlueRegion{D}[]),
                                                 ghosts, stags, operators, atlas, owned,
@@ -3392,25 +3471,19 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
     # again for the keys the local groups were built from.
     built = Dict{GroupKey{D},Any}()
     build(key) = get!(() -> ntuple(d -> build1(key, d), D), built, key)
-    # The factor column covers the mirror state and the orientation
-    # (M12): `mirror column + 3^D·r`, so an ordinary transfer keeps 0 and
-    # a mirrored one off the seam the column it had. A clamped dimension
-    # takes no sign, so it counts as unmirrored, and a transfer clamped
-    # only is an ordinary one to the kernel. A glued face (M17) has no
-    # orientation and takes no sign, however its axes turn: a glued
-    # transfer keeps 0 unless it is also mirrored.
-    function factorcol(key)
-        signs = labelled_mirror(key)
-        return any(!iszero, signs) || key.orientation != 0 ?
-               mirrorcolumn(signs) + 3^D * Int(key.orientation) : 0
-    end
+    # The catalogue's column of the key's map pair (M25, `key_mappair`): a
+    # clamped dimension takes no sign, so a transfer clamped only is the
+    # identity to the kernel, and a glued face (M17) moves the chart axes
+    # only, which a Cartesian set's tables copy through unscaled.
+    catalogue = map_catalogue(forest)
+    mapcolof(key) = mapindex(catalogue, key_mappair(forest, key))
     axesof(key) = group_axes(forest, key)
 
     # The stage of each transfer (`transfer_stage`), one function for the
     # local groups, the messages and the stage groups alike.
     stageof(key) = transfer_stage(key, order)
     GRP = grouptype(backend, T, Val(D))
-    unify, phase1, bylevel = local_groups(GRP, T, Val(D), backend, pairs, build, factorcol,
+    unify, phase1, bylevel = local_groups(GRP, T, Val(D), backend, pairs, build, mapcolof,
                                           axesof, boundedof, stageof)
 
     levels = sort!(collect(keys(bylevel)))          # coarsest targets first
@@ -3434,12 +3507,12 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
                     (i = findfirst(==(tag), leveltags); i === nothing ? GRP[] : phase2[i])
     ST = stagetype(backend, T, Val(D))
     stages = build_stages(ST, T, backend, leveltags, localsof, bystage(stageof, sent),
-                          bystage(stageof, received), build, factorcol, forest;
+                          bystage(stageof, received), build, mapcolof, forest;
                           required=closed ? [UNIFY_TAG, PHASE1_TAG] : [PHASE1_TAG],
                           axesof=axesof, bounded=boundedof)
     # Stage 0 again for `unify!` on a state-shaped array (M22).
     stateunify = closed ? state_unify_stages(ST, GRP, T, backend, forest, owned, ghosts,
-                                             pairs, sent, received, build, factorcol,
+                                             pairs, sent, received, build, mapcolof,
                                              axesof, boundedof, stageof) : ST[]
     # Which of them may run together here, from the host stencils.
     groups = stage_groups([st.tag for st in stages], pairs, sent, received, boundaries,
@@ -3454,8 +3527,8 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
                                bits=allbits[b])
         end
     end
-    selfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, factorcol, axesof)
-    stateselfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, factorcol,
+    selfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, mapcolof, axesof)
+    stateselfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, mapcolof,
                                       axesof; ghosts=ghosts)
     # Stage P on a rotating seam's axis (M22 rule 3), behind a barrier, so
     # that a forest without an axis compiles none of it.
@@ -3466,12 +3539,16 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
            Base.inferencebarrier(patch_axis_points)(forest, ghosts, stags, backend;
                                                     acrossglue=!interpolated) : nothing
     # Stage A on a kinked glue (M22 rule 4), behind a barrier too.
-    means = closed && interpolated ?
-            Base.inferencebarrier(glue_means)(forest, ghosts, stags, backend) : nothing
+    # A group member's (M25) is the group's, joint over its members, which
+    # this schedule, built for the member's layout, cannot plan: it marks
+    # that there is one.
+    means = !(closed && interpolated) ? nothing : grouped ? GROUP_STAGE_A :
+            Base.inferencebarrier(glue_means)(forest, ghosts, stags, backend)
     return GhostSchedule{T,D,R,typeof(backend),GRP,typeof(bplan),ST}(
         forest, generation(forest), ghosts, centers, order, glue, operators,
         backend, unify, phase1, phase2, levels, boundaries, bplan, stages, groups,
-        stateunify, glueplan, selfimage, stateselfimage, parity, axis, means)
+        stateunify, glueplan, selfimage, stateselfimage, parity, axis, means,
+        chart && interpolated)
 end
 
 function Base.show(io::IO, s::GhostSchedule{T,D}) where {T,D}
@@ -3483,7 +3560,7 @@ function Base.show(io::IO, s::GhostSchedule{T,D}) where {T,D}
     # Of all of those, the ones mirrored across a reflecting face (M10)
     # and the ones rotated across a seam (M12), each said only when there
     # are any, so a schedule without either prints as it always has.
-    nmirror = sum(g -> ismirrored(g) ? ntransfers(g) : 0, groups; init=0)
+    nmirror = sum(g -> ismirrored(g, s.forest) ? ntransfers(g) : 0, groups; init=0)
     nrot = sum(g -> g.orientation == 0 ? 0 : ntransfers(g), groups; init=0)
     # The ones turned across a glued face (M17) likewise.
     nturn = sum(g -> g.turned && g.orientation == 0 ? ntransfers(g) : 0, groups; init=0)
@@ -3509,11 +3586,14 @@ function groups_summary(s::GhostSchedule)
            " run together"
 end
 
-# Whether a group mirrors across a reflecting face: a factor column
-# whose mirror state, the column within its orientation's block of `3^D`,
-# is not the unmirrored one.
-ismirrored(g::TransferGroup{T,D}) where {T,D} =
-    g.factorcol != 0 && mod(g.factorcol - 1, 3^D) != 0
+# Whether a group mirrors across a reflecting face, or projects on a wall
+# plane: its map pair's Cartesian part has mirrors after its turns, or a
+# projection.
+function ismirrored(g::TransferGroup, forest::Forest)
+    g.mapcol == 1 && return false
+    m = map_catalogue(forest).maps[g.mapcol]
+    return isprojected(m) || turn_and_mirrors(forest, m.cart)[2] != 0
+end
 
 # What a distributed schedule (M7) sends and receives, said only when it
 # does, so that a serial schedule prints as it always has.

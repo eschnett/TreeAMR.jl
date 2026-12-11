@@ -11,8 +11,11 @@ mutable struct ForestState
     generation::Int
     pool::Union{Nothing,BufferPool}
     anchors::Any
+    # The forest's catalogue of map pairs (M25, `map_catalogue`), built on
+    # first use: a function of the connectivity, which no regrid changes.
+    catalogue::Any
 end
-ForestState() = ForestState(0, nothing, nothing)
+ForestState() = ForestState(0, nothing, nothing, nothing)
 
 function bufferpool(forest)
     state = forest.state
@@ -1586,8 +1589,8 @@ isleaf(forest::Forest{D}, key::MortonKey{D}) where {D} = find_leaf(forest, key) 
 # `unrotate_node` takes both.
 
 # How a step reached the node it lands on: across a rotating seam, by
-# `turns` quarter turns (M12, M14; the `r` of the tables above, which
-# indexes a field set's `rotvars` and `factors`), or across a glued face
+# `turns` quarter turns (M12, M14; the `r` of the tables above, the turn
+# of the map pair a transfer applies, `key_mappair`), or across a glued face
 # (M17), whose index into the forest's glue table is `glue`. Both are 0
 # for a step that crosses neither, and a forest has seams or glue, never
 # both. The glue is an index and not its axis map because two patches
@@ -1669,8 +1672,8 @@ function glue_turn(conn::Patches, c::Crossing)
 end
 
 # The orientation a step's copy is read in: the seam's turns on a brick,
-# the glued faces' turns on a forest of patches (M21), 0 off both. It is
-# the column of a field set's `rotvars` and of its factor table.
+# the glued faces' turns on a forest of patches (M21), 0 off both: the
+# turn of the map pair the copy applies (M25, `key_mappair`).
 crossing_turns(forest::Forest{D}, c::Crossing) where {D} =
     c.turns != 0 ? Int(c.turns) :
     c.glue != 0 ? glue_turn(patch_conn(forest), c) : 0

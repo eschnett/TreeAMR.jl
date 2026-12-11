@@ -23,6 +23,12 @@ takes its primary's value (M22, "Closed blocks" in `CODE.md`).
     s = UnifySchedule(flux)                # rebuilt when the tree changes
     unify!(flux, s)
 
+    UnifySchedule(group::SetGroup)         # one per member (M25)
+
+The second form builds a tuple of schedules, one per member of a
+[`SetGroup`](@ref), whose glue layout the group checks and whose stage A,
+the mean of a kinked glue's copies, the group plans over all its members.
+
 What a conservative right-hand side needs between computing its fluxes
 and applying their divergence: at a coarse-fine face the coarse copy of
 a face value becomes the restriction of the fine ones — injection along
@@ -80,7 +86,15 @@ end
 
 isstale(s::UnifySchedule) = generation(s.forest) != s.generation
 
-function UnifySchedule(fs::FieldSet{T,D}) where {T,D}
+# A group's members (M25), one schedule each, as `GhostSchedule(group,
+# operators)` builds them: the glue layout is the group's question, stage A
+# the group's plan, and the action the group's with the member's number.
+UnifySchedule(group::SetGroup) =
+    ntuple(m -> UnifySchedule(group.sets[m]; grouped=true,
+                              action=hash(m, actionhash(group))), length(group))
+
+function UnifySchedule(fs::FieldSet{T,D}; grouped::Bool=false,
+                       action::UInt=actionhash(fs)) where {T,D}
     forest = fs.forest
     N = forest.N
     ghosts = fs.G
@@ -112,12 +126,12 @@ function UnifySchedule(fs::FieldSet{T,D}) where {T,D}
         # There is no ghost region to refuse, and a set interpolated across
         # its glues averages the line's copies in stage A.
         interpolated = interpolates(forest, fs.glue)
-        check_glue_layout(forest.conn, ghosts, fs.centering, stags;
-                          interpolated=interpolated)
+        grouped || check_glue_layout(forest.conn, ghosts, fs.centering, stags;
+                                     interpolated=interpolated)
         interpolated || check_patch_corners(forest.conn, N, ghosts, stags, 0;
                                             regions=false)
         return nothing, layouthash(ghosts, fs.centering, T, nameof(typeof(backend)),
-                                   actionhash(fs))
+                                   action)
     end
     # This rank's blocks, in global leaf indices, as in `GhostSchedule`.
     owned = blockrange(forest)
@@ -153,22 +167,22 @@ function UnifySchedule(fs::FieldSet{T,D}) where {T,D}
     build(key) = ntuple(d -> unify_stencil(T, N, ghosts[d], stags[d], key, d, 2, UNBOUNDED),
                         D)
     # Stage P's groups take the parity projection's column, and a transfer
-    # across a rotating seam the turn's sign column (M12); every other is a
-    # plain copy or restriction.
-    factorcol(key) = any(==(Int8(2)), key.mirror) || key.orientation != 0 ?
-                     mirrorcolumn(labelled_mirror(key)) + 3^D * Int(key.orientation) : 0
+    # across a rotating seam the turn's (M12), each the catalogue's column
+    # of its map pair (M25); every other is a plain copy or restriction.
+    catalogue = map_catalogue(forest)
+    mapcolof(key) = mapindex(catalogue, key_mappair(forest, key))
     axesof(key) = group_axes(forest, key)
     bounded(key) = UNBOUNDED
     stageof(key) = UNIFY_TAG
     GRP = grouptype(backend, T, Val(D))
-    unify, _, _ = local_groups(GRP, T, Val(D), backend, pairs, build, factorcol, axesof,
+    unify, _, _ = local_groups(GRP, T, Val(D), backend, pairs, build, mapcolof, axesof,
                                bounded, stageof)
     ST = stagetype(backend, T, Val(D))
     stages = build_stages(ST, T, backend, [UNIFY_TAG], tag -> unify, bystage(stageof, sent),
-                          bystage(stageof, received), build, factorcol, forest;
+                          bystage(stageof, received), build, mapcolof, forest;
                           required=[UNIFY_TAG], axesof=axesof, bounded=bounded)
     stateunify = state_unify_stages(ST, GRP, T, backend, forest, owned, ghosts, pairs, sent,
-                                    received, build, factorcol, axesof, bounded, stageof)
+                                    received, build, mapcolof, axesof, bounded, stageof)
     # Stage P (M22): a reflecting wall plane projected onto each variable's
     # parity, at the primaries, before stage 0; a flux normal to the wall
     # is odd there, and becomes zero.
@@ -178,8 +192,8 @@ function UnifySchedule(fs::FieldSet{T,D}) where {T,D}
         selfimage_sources!(ppairs, forest, stags, offset + b, b, parities;
                            acrossglue=across)
     end
-    selfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, factorcol, axesof)
-    stateselfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, factorcol,
+    selfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, mapcolof, axesof)
+    stateselfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, mapcolof,
                                       axesof; ghosts=ghosts)
     # And on a rotating seam's axis (M22 rule 3).
     axis = hasrotating(forest) ?
@@ -188,8 +202,8 @@ function UnifySchedule(fs::FieldSet{T,D}) where {T,D}
            Base.inferencebarrier(patch_axis_points)(forest, ghosts, stags, backend;
                                                     acrossglue=across) : nothing
     # And stage A on a glue the set is interpolated at (M22 rule 4).
-    means = !across && ispatched(forest) ?
-            Base.inferencebarrier(glue_means)(forest, ghosts, stags, backend) : nothing
+    means = across || !ispatched(forest) ? nothing : grouped ? GROUP_STAGE_A :
+            Base.inferencebarrier(glue_means)(forest, ghosts, stags, backend)
     return UnifySchedule{T,D,floattype(forest),typeof(backend),GRP,ST}(
         forest, generation(forest), ghosts, fs.centering, backend, unify, stages,
         stateunify, selfimage, stateselfimage, parities, axis, means)
@@ -219,6 +233,7 @@ end
     isunified(v::AbstractVector, fs::FieldSet, schedule) -> Bool
     isunified(v::AbstractVector, sets::Tuple, schedules::Tuple) -> Bool
     isunified(v::AbstractVector, pair::RotationPair, (schedule_a, schedule_b)) -> Bool
+    isunified(v::AbstractVector, group::SetGroup, schedules::Tuple) -> Bool
 
 Whether the state-shaped vector `v` is unified: whether every copy of a
 shared point holds the value [`unify!`](@ref) gives it, bit for bit (M22,
@@ -249,6 +264,7 @@ isunified(v::AbstractVector, x, schedules) = unified_check(v, x, schedules)[1] =
     unified_deviation(v::AbstractVector, fs::FieldSet, schedule)
     unified_deviation(v::AbstractVector, sets::Tuple, schedules::Tuple)
     unified_deviation(v::AbstractVector, pair::RotationPair, (schedule_a, schedule_b))
+    unified_deviation(v::AbstractVector, group::SetGroup, schedules::Tuple)
 
 The largest `|v[i] − (U v)[i]|` over the state's entries, `U v` what
 [`unify!`](@ref) makes of `v`: how far the copies of a shared point stray
@@ -272,11 +288,23 @@ function unified_check(v::AbstractVector, sets::Tuple{Vararg{FieldSet}}, schedul
     return unified_check(() -> unify!(v, sets, schedules), arrays, sets)
 end
 
-function unified_check(v::AbstractVector, pair::RotationPair, schedules::Tuple)
-    sets = (pair.a, pair.b)
+function unified_check(v::AbstractVector, sets::SetsAndGroups, schedules::Tuple)
+    check_unify_tuple(sets, schedules)
+    flat = member_sets(sets)
+    check_statelength(v, flat)
+    arrays = ntuple(i -> statearray(stateview(v, flat, i), flat[i]), length(flat))
+    return unified_check(() -> unify!(v, sets, schedules), arrays, flat)
+end
+
+unified_check(v::AbstractVector, pair::RotationPair, schedules::Tuple) =
+    (check_pair_unify(pair, schedules); unified_check(v, pair.group, schedules))
+
+function unified_check(v::AbstractVector, group::SetGroup, schedules::Tuple)
+    sets = group.sets
+    check_group_unify(group, schedules)
     check_statelength(v, sets)
-    arrays = ntuple(i -> statearray(stateview(v, sets, i), sets[i]), 2)
-    return unified_check(() -> unify!(v, pair, schedules), arrays, sets)
+    arrays = ntuple(i -> statearray(stateview(v, sets, i), sets[i]), length(sets))
+    return unified_check(() -> unify!(v, group, schedules), arrays, sets)
 end
 
 # Save the shared planes of every segment, unify, compare and restore,

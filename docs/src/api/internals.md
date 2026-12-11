@@ -16,6 +16,15 @@ TreeAMR.element_tables
 TreeAMR.ghost_layers_read
 ```
 
+The maps a forest applies and what they do to a set's variables (M25):
+a schedule names a catalogue entry, a set's or a pair's tables say what
+it does.
+
+```@docs
+TreeAMR.map_catalogue
+TreeAMR.MapTables
+```
+
 The host-side threading primitives, for the same reason — the shape of
 every parallel pass over blocks in the package:
 

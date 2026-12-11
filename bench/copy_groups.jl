@@ -58,7 +58,8 @@ function weighted(g::TreeAMR.TransferGroup{TT,DD}) where {TT,DD}
                                               s.single),
                    g.stencils)
     return TreeAMR.TransferGroup{TT,DD}(g.kind, stencils, g.targetblocks, g.sourceblocks,
-                                        g.factorcol, g.orientation, (g.perm, g.flip))
+                                        hasproperty(g, :mapcol) ? g.mapcol : g.factorcol,
+                                        g.orientation, (g.perm, g.flip))
 end
 
 function main()
@@ -70,9 +71,12 @@ function main()
     schedule = GhostSchedule(fs, Operators(prolongation=P, restriction=P))
     fill_by_coordinates!((x, v) -> sin(2 * T(π) * x[1]) + T(v), fs)
     flat = TreeAMR.flatlaunch(BACKEND)
+    # One `tables` since M25, a factor and a variable table before it, so
+    # that a baseline checkout runs this too.
+    tablekw = hasproperty(fs, :tables) ? (tables=fs.tables,) :
+              (factors=fs.factors, rotvars=fs.rotvars)
     launch(g, f) = () -> TreeAMR.run_group!(fs.work, fs.work, g, fs.nvars, BACKEND;
-                                            flat=f, factors=fs.factors,
-                                            rotvars=fs.rotvars)
+                                            flat=f, tablekw...)
     @printf("backend=%s T=%s D=%d N=%d G=%d %s blocks=%d vars=%d\n", BNAME, T, D, N, G,
             CENTERING, nblocks(fs), NVARS)
     @printf("# box\ttransfers\tunit\tus\tus shaped\tus weighted\tTB/s\n")

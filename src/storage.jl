@@ -405,24 +405,15 @@ mutable struct FieldSet{T,D,R,A<:AbstractArray{T}}
     # `parity`, `rotation` and `halfturn` were derived; `nothing` for a set
     # declared by those alone.
     const components::Union{Nothing,Vector{TensorComponent}}
-    # The per-variable factor each mirrored or rotated transfer
-    # multiplies by, `factors[v, col]`, on the storage's backend: the
-    # `3^D` mirror states of a transfer group (see `parityfactors`), and
-    # over a rotating forest those `3^D` columns once per orientation
-    # `r = 0…3`, column `mirror column + 3^D·r`, each times the sign of
-    # the turned variable (see `seamtables`). `nothing` over a forest
-    # with neither reflecting faces nor a seam. It lives here rather than
-    # in the schedule because parity belongs to the variables, while a
-    # schedule belongs to a layout and serves every field set of it.
-    const factors::Union{Nothing,AbstractMatrix{T}}
-    # The variable a rotated transfer reads for each target variable,
-    # `rotvars[v, r + 1]` (M12; see `seamtables`), as `Int32` on the
-    # storage's backend; `nothing` over a forest without a seam. Over a
-    # half-turn forest only `r = 2` is read (M14). Over a forest of patches
-    # (M17) it is the one column of the identity: a glued face turns where
-    # a ghost is read from but not the variables, so a turned transfer
-    # across it reads `col = 1` through the same kernel path as a seam's.
-    const rotvars::Union{Nothing,AbstractMatrix{Int32}}
+    # What every map of the forest does to the variables (M25; see
+    # `MapTables`): one column per entry of the forest's catalogue, the
+    # variable each target variable reads, the set it reads it from, and
+    # the factor — a mirror's parity, a turn's sign, stage P's `(1 + σ)/2`.
+    # `nothing` over a forest that applies no map but the identity. It
+    # lives here rather than in the schedule because what a map does
+    # belongs to the variables, while a schedule belongs to a layout and
+    # serves every field set of it: the schedule names the column.
+    const tables::Union{Nothing,MapTables}
     # Replaced wholesale by regridding, which compacts the block slots
     # into a freshly sized array. Mutable so that references an
     # application already holds stay valid across a regrid.
@@ -436,6 +427,11 @@ mutable struct FieldSet{T,D,R,A<:AbstractArray{T}}
     # planes in, kept for the next check of a state of the same shape;
     # `nothing` until the first. Untyped for the same reason.
     planes::Any
+    # The group the set was last made a member of (M25, `SetGroup`), and its
+    # number there, or `nothing`: across a kinked glue its points' copies
+    # may lie in another member, which its primary mask counts. Untyped
+    # for the same reason.
+    group::Any
 end
 
 # `G` as a sentinel-defaulted keyword rather than a required one, so that
@@ -464,50 +460,33 @@ function FieldSet{T}(forest::Forest{D,R}, nvars::Integer;
     check_glue_order(glue, order)
     # Components (M24) derive the keyword declarations, which the rest
     # validates and builds the tables from as though they had been given.
+    # A set with a chart index (M25) has no keyword declaration — its
+    # parity under a mirror differs from patch to patch — and its tables
+    # come from the components themselves.
     cs = components_of(components, Int(nvars))
-    if cs !== nothing
-        parity, rotation, halfturn = declarations_from(cs, forest, Int(nvars), ghosts,
-                                                       staggers(centers), parity,
-                                                       rotation, halfturn)
-    end
-    parities = parities_of(parity, forest, Int(nvars))
-    rotations = rotations_of(rotation, forest, Int(nvars), ghosts, staggers(centers),
-                             parities)
-    halfturns = halfturns_of(halfturn, forest, Int(nvars), parities)
-    factors, rotvars = if ishalfturn(forest)
-        # Every set turns into itself under a half turn, and only
-        # orientation 2 occurs (see `seamtables`).
-        f, v = seamtables(T, parities, nothing, Int(nvars), Val(D); half=halfturns)
-        todevice(backend, f), todevice(backend, v)
-    elseif hasrotating(forest)
-        # A symmetric set turns into itself, so every orientation applies
-        # its own map; an asymmetric one turns into its partner, whose
-        # map it does not know (see `seamtables`).
-        steps = symmetric_layout(forest, ghosts, staggers(centers)) ?
-                (rotations, rotations, rotations) : nothing
-        f, v = seamtables(T, parities, steps, Int(nvars), Val(D))
-        todevice(backend, f), todevice(backend, v)
-    elseif patch_turn(forest) !== nothing
-        # A forest of patches with a turn (M21): a turned glue entry applies
-        # the set's map, as a brick seam does. Every set that fills across
-        # one turns into itself (`check_glue_layout`), so every orientation
-        # applies its own map; a half turn only orientation 2.
-        if patch_turn(forest)[2]
-            f, v = seamtables(T, parities, nothing, Int(nvars), Val(D); half=halfturns)
-        else
-            f, v = seamtables(T, parities, (rotations, rotations, rotations), Int(nvars),
-                              Val(D))
-        end
-        todevice(backend, f), todevice(backend, v)
-    elseif ispatched(forest)
-        # A glued face carries each variable onto itself (M17).
-        f = hasreflecting(forest) ? todevice(backend, parityfactors(T, parities, Val(D))) :
-            nothing
-        f, todevice(backend, reshape(collect(Int32(1):Int32(nvars)), Int(nvars), 1))
-    elseif hasreflecting(forest)
-        todevice(backend, parityfactors(T, parities, Val(D))), nothing
+    if cs !== nothing && any(ischart, cs)
+        (parity === nothing && rotation === nothing && halfturn === nothing) ||
+            throw(ArgumentError(
+                "this set has a component in a patch's chart basis, " *
+                "$(cs[findfirst(ischart, cs)]), so it is declared by its components " *
+                "alone: a mirror reverses the chart axis its face is normal to, which " *
+                "differs from patch to patch, so no `parity`, `rotation` or `halfturn`, " *
+                "one map for every patch, can say what the forest's maps do to it"))
+        parities = rotations = halfturns = nothing
+        tables = component_tables(T, forest, [cs], 1, backend)
     else
-        nothing, nothing
+        if cs !== nothing
+            parity, rotation, halfturn = declarations_from(cs, forest, Int(nvars),
+                                                           ghosts, staggers(centers),
+                                                           parity, rotation, halfturn)
+        end
+        parities = parities_of(parity, forest, Int(nvars))
+        rotations = rotations_of(rotation, forest, Int(nvars), ghosts, staggers(centers),
+                                 parities)
+        halfturns = halfturns_of(halfturn, forest, Int(nvars), parities)
+        turns = set_turns(forest, Int(nvars), ghosts, staggers(centers), rotations,
+                          halfturns)
+        tables = keyword_tables(T, forest, parities, Int(nvars), turns, backend)
     end
     work = allocate(backend, T, (stored..., Int(nvars), length(blockrange(forest))))
     # Through the kernel rather than `fill!`, for the first-touch reason
@@ -515,7 +494,7 @@ function FieldSet{T}(forest::Forest{D,R}, nvars::Integer;
     zerofill!(work, backend)
     return FieldSet{T,D,R,typeof(work)}(forest, Int(nvars), ghosts, centers, order,
                                         glue, parities, rotations, halfturns, cs,
-                                        factors, rotvars, work, nothing, nothing)
+                                        tables, work, nothing, nothing, nothing)
 end
 FieldSet(forest::Forest{D,R}, nvars::Integer; kwargs...) where {D,R} =
     FieldSet{R}(forest, nvars; kwargs...)
@@ -527,8 +506,15 @@ staggers(fs::FieldSet) = staggers(fs.centering)
 # set declared differently on two ranks would exchange messages that match
 # and fill its ghosts with different signs, without an error. The keyword
 # declarations, given or derived from components, are host values, and
-# print alike in every process.
-actionhash(fs::FieldSet) = layouthash(fs.parity, fs.rotation, fs.halfturn)
+# print alike in every process. A set with a chart index (M25) has none,
+# and its components, with the basis of each index, say it instead.
+actionhash(fs::FieldSet) =
+    ischartset(fs) ? layouthash(nothing, nothing, nothing,
+                                [(c.field, c.indices) for c in fs.components]) :
+    layouthash(fs.parity, fs.rotation, fs.halfturn)
+
+# Whether a set has a component in a patch's chart basis (M25).
+ischartset(fs::FieldSet) = fs.components !== nothing && any(ischart, fs.components)
 
 # The keyword declarations of a set declared by `components` (M24): those
 # given are checked against the components and kept, the others derived.
@@ -609,43 +595,16 @@ function parities_of(parity, forest::Forest{D}, nvars::Int) where {D}
     return Vector{NTuple{D,Parity}}(parities)
 end
 
-# The per-variable factor table of the mirrored transfers: column `col`
-# is the mirror state `s` of a transfer group, `col = 1 + Σ_d s_d 3^(d-1)`
-# with `s_d` = 0 (not mirrored along `d`), 1 (mirrored rows) or 2 (stage
-# P's projection of a wall plane onto its mirror image, M22), and the
-# entry is the product over `d` of `1`, the sign `σ` of the variable's
-# parity, or `(1 + σ)/2` respectively — see "Ghost filling" in CODE.md.
-# Every entry is -1, 0 or 1, so the multiplication in the kernel is exact.
-function parityfactors(::Type{T}, parities::Vector{NTuple{D,Parity}},
-                       ::Val{D}) where {T,D}
-    nstates = 3^D
-    factors = Matrix{T}(undef, length(parities), nstates)
-    for (v, p) in enumerate(parities), col in 1:nstates
-        f = 1
-        for d in 1:D
-            state = ((col - 1) ÷ 3^(d - 1)) % 3
-            σ = p[d] === OddParity ? -1 : 1        # NoParity is never mirrored
-            f *= state == 0 ? 1 : state == 1 ? σ : (1 + σ) ÷ 2
-        end
-        factors[v, col] = T(f)
-    end
-    return factors
-end
-
-# The factor-table column of a mirror state (see `parityfactors`).
-mirrorcolumn(state::NTuple{D,<:Integer}) where {D} =
-    1 + sum(Int(state[d]) * 3^(d - 1) for d in 1:D)
-
 # --- Rotating seams (M12) ----------------------------------------------------
 #
 # A ghost region beyond a rotating seam lies in the image `R^r` of real
 # data, and since `u(R^r q) = Q^r u(q)` its values are the composed
 # signed map `Q^r` applied to the data at `R^{-r} p` (CODE.md, "Rotating
 # seams"). A signed map splits into a permutation, which the transfer
-# kernel applies on the source load through `rotvars`, and a sign, which
-# it applies on the target through the factor table, where it applies a
-# parity: the same two places, so a rotated transfer that is also
-# mirrored multiplies one factor.
+# kernel applies on the source load through the tables' variables, and a
+# sign, which it applies on the target through their factors, where it
+# applies a parity: the same two places, so a rotated transfer that is
+# also mirrored multiplies one factor (M25: one column of `MapTables`).
 
 # Whether a layout turns into itself under the quarter turn: equal ghost
 # widths and equal staggers along the seam's two dimensions. Such a set
@@ -788,49 +747,352 @@ function check_rotation_parity(forest::Forest{D}, target, source, q::Vector{Int}
     return nothing
 end
 
-# The factor and variable tables of the rotated transfers that fill one
-# set's ghosts. `steps` holds the signed maps of the first three quarter
-# turns, the set's own three times for a symmetric layout and alternating
-# with its partner's for a pair; then `rotvars[v, r + 1]` is the variable
-# `Q^r` reads for target `v`, and the factor at column `mirror column +
-# 3^D·r` is the target variable's parity factor for that mirror state
-# (see `parityfactors`; 1 without reflecting faces) times the sign of
-# `Q^r`. `r = 0` is the identity, so the first `3^D` columns are the
-# parity table as it was. Each entry is formed in integers and converted
-# once, so a zero is `+0` whatever the sign.
-#
-# An asymmetric set alone, `steps = nothing`, cannot turn into itself:
-# its seam ghosts come from its partner, through the tables
-# `RotationPair` builds. Its own tables hold the `r = 0` columns only,
-# with zero factors and the identity map for `r ≥ 1`, which no fill
-# reads — a schedule that has such transfers is refused for it alone.
-#
-# A half-turn set (M14) passes its map as `half`: orientation 2 is the
-# half turn itself, `Q` rather than `Q²`, and orientations 1 and 3, which
-# a half-turn seam never has, are left as an asymmetric set's are.
-function seamtables(::Type{T}, parities, steps, nvars::Int, ::Val{D};
-                    half=nothing) where {T,D}
-    nstates = 3^D
-    factors = Matrix{T}(undef, nvars, 4 * nstates)
-    rotvars = Matrix{Int32}(undef, nvars, 4)
-    for r in 0:3
-        σ, s = r == 0 ? (collect(1:nvars), ones(Int, nvars)) :
-               half !== nothing && r == 2 ? composed_rotation((half,), nvars) :
-               steps === nothing ? (collect(1:nvars), zeros(Int, nvars)) :
-               composed_rotation(steps[1:r], nvars)
-        rotvars[:, r + 1] .= σ
-        for v in 1:nvars, col in 1:nstates
-            f = 1
-            for d in 1:D
-                parities === nothing && break
-                state = ((col - 1) ÷ 3^(d - 1)) % 3
-                σd = parities[v][d] === OddParity ? -1 : 1
-                f *= state == 0 ? 1 : state == 1 ? σd : (1 + σd) ÷ 2
+# What the turns of the forest do to one set's variables, as a keyword
+# declaration says it: `turns(r)` is `(σ, s, member)` for `r` quarter turns
+# — target variable `v` reads variable `σ[v]` of member `member` times
+# `s[v]` — or `nothing` where the set does not turn into itself. A
+# symmetric set applies its own map `r` times; an asymmetric one turns
+# into its partner, whose map it does not know, so only the identity is
+# its own (`RotationPair` builds the pair's); a half-turn set (M14) has the
+# half turn as its orientation 2.
+function set_turns(forest::Forest, nvars::Int, G::NTuple{D,Int}, c::NTuple{D,Int},
+                   rotations, halfturns) where {D}
+    own(r) = r == 0 ? (collect(1:nvars), ones(Int, nvars), 1) : nothing
+    pt = patch_turn(forest)
+    if ishalfturn(forest) || (pt !== nothing && pt[2])
+        return r -> r == 2 ? (composed_rotation((halfturns,), nvars)..., 1) : own(r)
+    elseif hasrotating(forest) || pt !== nothing
+        # Every set that fills across a turned glue turns into itself
+        # (`check_glue_layout`); a brick's set does where its layout is
+        # symmetric in the seam's plane.
+        pt !== nothing || symmetric_layout(forest, G, c) || return own
+        steps = (rotations, rotations, rotations)
+        return r -> r == 0 ? own(0) : (composed_rotation(steps[1:r], nvars)..., 1)
+    end
+    return own
+end
+
+# The tables of a set declared by components over the forest's catalogue
+# (M25), the set being member `owner` of `members`, the components of the
+# sets of its pair or group, or of itself alone: for each entry, the
+# component each variable reads and its sign (`act`), found among the
+# members, times the projection's `(1 + σ)/2` for each projected wall,
+# `σ` the variable's sign under that wall's mirror (its dimension for
+# chart indices, its label for Cartesian ones). A column whose images do
+# not all lie in one member has member 0, zero factors and the identity
+# map, as an asymmetric set's turn does alone: a schedule that applies it
+# is refused for the set. A transfer multiplies by the factor where the
+# map changes the axes the set's indices are taken along, the chart ones
+# included for a set with a chart index. On a brick, where the chart axes
+# are the Cartesian ones, the tables are the keyword declaration's.
+function component_tables(::Type{T}, forest::Forest, members::Vector{Vector{TensorComponent}},
+                          owner::Int, backend::Backend) where {T}
+    cat = map_catalogue(forest)
+    ncol = length(cat)
+    ncol == 1 && return nothing
+    cs = members[owner]
+    nvars = length(cs)
+    where_ = Dict(c => (m, v) for (m, mc) in enumerate(members) for (v, c) in enumerate(mc))
+    haschart = any(ischart, cs)
+    factors = Matrix{T}(undef, nvars, ncol)
+    vars = Matrix{Int32}(undef, nvars, ncol)
+    member = Vector{Int8}(undef, ncol)
+    scaled = Vector{Bool}(undef, ncol)
+    for (col, m) in enumerate(cat.maps)
+        scaled[col] = isprojected(m) || !isidentity(m.cart) ||
+                      (haschart && !isidentity(m.chart))
+        images = [act(MapPair(m.chart, m.cart), c) for c in cs]
+        holders = unique(first(get(where_, c′, (0, 0))) for (c′, _) in images)
+        if length(holders) != 1 || holders[1] == 0
+            member[col] = 0
+            vars[:, col] .= Int32.(1:nvars)
+            factors[:, col] .= zero(T)
+            continue
+        end
+        member[col] = Int8(holders[1])
+        for (v, (c′, s)) in enumerate(images)
+            f = s
+            for d in 1:3
+                m.proj[d] == 0 && continue
+                σ = act(MapPair(mirror_map(d), mirror_map(m.proj[d])), cs[v])[2]
+                f *= (1 + σ) ÷ 2
             end
-            factors[v, col + nstates * r] = T(f * s[v])
+            factors[v, col] = T(f)
+            vars[v, col] = Int32(where_[c′][2])
         end
     end
-    return factors, rotvars
+    return MapTables(todevice(backend, factors), todevice(backend, vars), member, scaled)
+end
+
+# The tables of a keyword declaration over the forest's catalogue (M25):
+# for each entry, its Cartesian part as `r` quarter turns after the mirrors
+# of some labels (`turn_and_mirrors`), and its projected labels; the
+# factor is the target variable's parity factor for those mirror states —
+# `σ` mirrored, `(1 + σ)/2` projected, 1 otherwise — times the sign of the
+# turn, and the variable and the member are the turn's (`turns`). A
+# component declaration reaches here as the keywords it derives (M24).
+# Each entry is formed in integers and converted once, so a zero is `+0`
+# whatever the sign. `nothing` where the catalogue is the identity alone.
+function keyword_tables(::Type{T}, forest::Forest{D}, parities, nvars::Int, turns,
+                        backend::Backend) where {T,D}
+    cat = map_catalogue(forest)
+    ncol = length(cat)
+    ncol == 1 && return nothing
+    factors = Matrix{T}(undef, nvars, ncol)
+    vars = Matrix{Int32}(undef, nvars, ncol)
+    member = Vector{Int8}(undef, ncol)
+    scaled = Vector{Bool}(undef, ncol)
+    for (col, m) in enumerate(cat.maps)
+        r, mask = turn_and_mirrors(forest, m.cart)
+        proj = projected_labels(m)
+        scaled[col] = r != 0 || mask != 0 || proj != 0
+        t = turns(r)
+        if t === nothing
+            member[col] = 0
+            vars[:, col] .= Int32.(1:nvars)
+            factors[:, col] .= zero(T)
+            continue
+        end
+        σ, s, mem = t
+        member[col] = Int8(mem)
+        for v in 1:nvars
+            f = 1
+            for k in 1:D
+                parities === nothing && break
+                σk = parities[v][k] === OddParity ? -1 : 1      # NoParity is never mirrored
+                f *= (mask >> (k - 1)) & 1 == 1 ? σk :
+                     (proj >> (k - 1)) & 1 == 1 ? (1 + σk) ÷ 2 : 1
+            end
+            factors[v, col] = T(f * s[v])
+            vars[v, col] = Int32(σ[v])
+        end
+    end
+    return MapTables(todevice(backend, factors), todevice(backend, vars), member, scaled)
+end
+
+"""
+    SetGroup(sets::FieldSet...)
+
+Field sets over one forest that the forest's maps carry onto each other
+(M25): the edge sets of a one-form held by its components along a
+patch's chart axes, the face sets of a flux, wherever a glue that
+exchanges two axes carries a component along one onto a component along
+the other, which a set staggered by axis holds in another set. The
+group is closed: every map of the forest (see `map_catalogue`) carries
+the components of each member onto the components of one member, and
+the layout of each member, through the glue's axis map, onto that
+member's. It holds the tables of each member over the members (see
+`MapTables`), as a set alone holds its own, so a transfer into a member
+reads the member its map names.
+
+Every member is declared by `components` (see [`TensorField`](@ref)),
+since only components say which member holds an image; the members
+share the forest, the element type, the backend, the element order and
+the `glue`, since a transfer reads one member and writes another. A
+component is held by one member, and every member holds as many
+variables, since the members are images of each other, component for
+component. A group that is not closed is refused,
+naming a component, the map and where its image is, and so is a member
+whose layout the glue does not carry onto its image's.
+
+Build its schedules with [`GhostSchedule`](@ref)`(group, operators)` and
+[`UnifySchedule`](@ref)`(group)`, a tuple of one per member, and fill and
+unify it as a whole, [`fill_ghosts!`](@ref) and [`unify!`](@ref): a
+transfer into a member reads the member its map names, and across a glue
+the group is interpolated at, stage A averages the copies of a glued
+point over every member holding one. A member with a chart index has
+its ghosts beyond a kinked glue left unwritten (AMR-17's interpolation
+through both charts' Jacobians is not in the package), so nothing may
+read them: the application writes them, or the member has none.
+
+A set that every map carries onto itself needs no group, and a brick's
+quarter-turn seam pairs two sets as a [`RotationPair`](@ref), which holds
+a group of two.
+
+    A = TensorField(:A, 1; basis = :chart)          # a one-form, by chart axes
+    ax = FieldSet(forest, 1; G = 2, centering = edgecentered(2, 1),
+                  components = [A[1]])
+    ay = FieldSet(forest, 1; G = 2, centering = edgecentered(2, 2),
+                  components = [A[2]])
+    group = SetGroup(ax, ay)
+    schedules = GhostSchedule(group, ops)           # one per member
+"""
+struct SetGroup{S<:Tuple{Vararg{FieldSet}},TT<:Tuple}
+    sets::S
+    # The tables of each member's targets (`MapTables`, or `nothing` over a
+    # forest that applies no map but the identity), whose members are
+    # numbered as `sets`.
+    tables::TT
+    # Stage A's plan, joint over the members, with the forest generation it
+    # was built for (`group_means`), or `nothing` until the first fill
+    # that needs one.
+    means::Base.RefValue{Any}
+end
+SetGroup{S,TT}(sets::S, tables::TT) where {S,TT} =
+    SetGroup{S,TT}(sets, tables, Ref{Any}(nothing))
+
+function SetGroup(sets::FieldSet...)
+    isempty(sets) && throw(ArgumentError(
+        "a SetGroup needs at least one field set: its members are the sets the " *
+        "forest's maps carry onto each other"))
+    check_group_members(sets)
+    T = eltype(first(sets).work)
+    forest = first(sets).forest
+    for (m, fs) in enumerate(sets)
+        fs.components === nothing && throw(ArgumentError(
+            "member $m of the group is declared by `parity`, `rotation` or `halfturn`, " *
+            "not by `components`: a group's tables say which member holds the image of " *
+            "each variable, which only components name. Declare every member by " *
+            "components; a set declared by keywords turns into itself, or on a brick's " *
+            "quarter-turn seam into its RotationPair partner"))
+    end
+    held = Dict{TensorComponent,Int}()
+    for (m, fs) in enumerate(sets), c in fs.components
+        n = get(held, c, 0)
+        n == 0 || throw(ArgumentError(
+            "$c is held by members $n and $m of the group: a component is stored once, " *
+            "so that the image of a variable lies in one member"))
+        held[c] = m
+    end
+    members = [fs.components for fs in sets]
+    backend = get_backend(first(sets).work)
+    tables = ntuple(m -> component_tables(T, forest, members, m, backend), length(sets))
+    check_group_closed(sets, tables)
+    check_group_layout(sets, tables)
+    return register_members!(SetGroup{typeof(sets),typeof(tables)}(sets, tables))
+end
+
+# Make each set a member of `group`, which its primary mask then follows;
+# the mask it had is dropped. A set belongs to the last group made of it.
+function register_members!(group)
+    for (m, fs) in enumerate(group.sets)
+        fs.group = (group, m)
+        fs.primary = nothing
+    end
+    return group
+end
+
+Base.length(g::SetGroup) = length(g.sets)
+
+# What the maps do to the group, as one number for the ranks to compare
+# (`actionhash` of a set): the members' layouts and declarations, in order.
+actionhash(g::SetGroup) =
+    foldl((h, fs) -> hash((fs.G, fs.centering, actionhash(fs)), h), g.sets; init=UInt(0))
+
+# What the members of a group, or of a pair, share: one forest, one element
+# type, one backend, and, for a group, one element order and one glue,
+# since a transfer reads one member and writes another.
+function check_group_members(sets)
+    for (m, fs) in enumerate(sets), n in 1:(m - 1)
+        fs === sets[n] && throw(ArgumentError(
+            "the field set is member $n and member $m of the group: a member's targets " *
+            "are written once per fill"))
+    end
+    first_ = first(sets)
+    T = eltype(first_.work)
+    backend = get_backend(first_.work)
+    for (m, fs) in enumerate(sets)
+        m == 1 && continue
+        fs.forest === first_.forest || throw(ArgumentError(
+            "member $m of the group is over another forest than member 1: a transfer " *
+            "into one member reads another's blocks, block for block"))
+        eltype(fs.work) === T || throw(ArgumentError(
+            "member $m of the group stores $(eltype(fs.work)) and member 1 stores $T: " *
+            "a transfer reads one member and writes another, in one element type"))
+        samebackend(backend, get_backend(fs.work)) || throw(ArgumentError(
+            "member $m of the group lives on $(nameof(typeof(get_backend(fs.work)))) " *
+            "and member 1 on $(nameof(typeof(backend))): a transfer reads one member " *
+            "and writes another, on one backend"))
+        fs.P == first_.P || throw(ArgumentError(
+            "member $m of the group has element order $(fs.P) and member 1 has " *
+            "$(first_.P): a transfer copies a member's points onto another's, which " *
+            "needs the same points"))
+        fs.nvars == first_.nvars || throw(ArgumentError(
+            "member $m of the group has $(fs.nvars) variables and member 1 has " *
+            "$(first_.nvars): the members of a group are images of each other, a " *
+            "component for a component, so they hold as many variables each; sets of " *
+            "another count are another group"))
+        fs.glue === first_.glue || throw(ArgumentError(
+            "member $m of the group has glue = :$(fs.glue) and member 1 has " *
+            ":$(first_.glue): a glue carries one member's values onto another's, so the " *
+            "members fill across it the same way"))
+    end
+    return nothing
+end
+
+# Every map of the forest carries every member's components onto one
+# member's: `component_tables` gives member 0 where not. Refused naming the
+# first component whose image no member holds, or two components whose
+# images lie in different members.
+function check_group_closed(sets, tables)
+    first(tables) === nothing && return nothing
+    forest = first(sets).forest
+    cat = map_catalogue(forest)
+    held = Dict(c => m for (m, fs) in enumerate(sets) for c in fs.components)
+    for (m, fs) in enumerate(sets), (col, M) in enumerate(cat.maps)
+        tables[m].member[col] == 0 || continue
+        images = [act(MapPair(M.chart, M.cart), c)[1] for c in fs.components]
+        lone = findfirst(c′ -> !haskey(held, c′), images)
+        if lone !== nothing
+            throw(ArgumentError(
+                "$(fs.components[lone]) of member $m is carried by $(mapname(forest, M)) " *
+                "onto $(images[lone]), which no member of the group holds: a group is " *
+                "closed under the forest's maps, so add the set that holds " *
+                "$(images[lone])"))
+        end
+        w = findfirst(c′ -> held[c′] != held[images[1]], images)
+        throw(ArgumentError(
+            "$(fs.components[1]) and $(fs.components[w]) of member $m are carried by " *
+            "$(mapname(forest, M)) onto $(images[1]) and $(images[w]), which members " *
+            "$(held[images[1]]) and $(held[images[w]]) hold: a map carries a member " *
+            "onto one member, since a transfer reads one, so the images of a member's " *
+            "components lie in one set"))
+    end
+    return nothing
+end
+
+# A map pair in words, for a refusal: each part as the image of each axis.
+function mapname(forest::Forest{D}, M::MapPair) where {D}
+    axes(P) = "(" * join((P.sign[j] < 0 ? "−" : "") * "e$(P.perm[j])" for j in 1:D) * ")"
+    ispatched(forest) || return "the map e1, e2, … ↦ $(axes(M.cart))"
+    return "the map of chart axes e1, e2, … ↦ $(axes(M.chart)) and Cartesian axes " *
+           "↦ $(axes(M.cart))"
+end
+
+# The layouts of a group's members through the maps that move axes (M25):
+# a ghost across a glued face, or across a brick's quarter-turn seam, is
+# read with the target's own layout through the axis map, from the member
+# the target's tables name for the map, so that member holds its points
+# along each axis as the target does along the axis the map carries there
+# (`check_glue_layout`, which says the same of a set alone). Mirrors and
+# half turns move no axis, and maps composed of ones that keep the layouts
+# keep them.
+function check_group_layout(sets, tables)
+    fs1 = first(sets)
+    forest = fs1.forest
+    cat = map_catalogue(forest)
+    layouts = [(fs.G, fs.centering) for fs in sets]
+    member(m, M) = tables[m] === nothing ? m : Int(tables[m].member[mapindex(cat, M)])
+    if ispatched(forest)
+        image(m, e) = member(m, MapPair(gather_map(e.perm, e.flip), turn_map(forest, e.turn)))
+        check_glue_layout(forest.conn, layouts, image;
+                          interpolated=interpolates(forest, fs1.glue))
+    elseif hasrotating(forest) && !ishalfturn(forest)
+        Q = turn_map(forest, 1)
+        d1, d2 = rotating_dims(forest)
+        swap(t) = Base.setindex(Base.setindex(t, t[d2], d1), t[d1], d2)
+        for m in eachindex(sets)
+            n = member(m, MapPair(Q, Q))
+            n == 0 && continue                   # refused by `check_group_closed`
+            (layouts[n][1] == swap(layouts[m][1]) &&
+             layouts[n][2] == swap(layouts[m][2])) || throw(ArgumentError(
+                "the quarter turn of the seam $((d1, d2)) carries member $m of the group " *
+                "onto member $n, so member $n must have member $m's layout with the " *
+                "seam's dimensions exchanged: got G = $(layouts[m][1]) and " *
+                "$(layouts[n][1]), centering $(layouts[m][2]) and $(layouts[n][2])"))
+        end
+    end
+    return nothing
 end
 
 """
@@ -858,9 +1120,12 @@ The pair holds the tables the rotated transfers of each set read: for
 `a`'s targets the maps `Q_a`, `Q_a Q_b` and `Q_a Q_b Q_a` for one, two
 and three quarter turns, the first and the last reading `b` and the
 middle one `a` itself, since two quarter turns map a layout onto itself;
-and symmetrically for `b`. It is an immutable value: [`regrid!`](@ref)
-replaces each set's storage in place, so a pair stays valid across
-regrids.
+and symmetrically for `b`. They are the tables of a
+[`SetGroup`](@ref) of the two sets, which the pair holds as `group`: a
+pair is the group of two a brick's quarter turn makes, checked with the
+messages above and built from either declaration. It is an immutable
+value: [`regrid!`](@ref) replaces each set's storage in place, so a pair
+stays valid across regrids.
 
 Fill it with [`fill_ghosts!`](@ref)`(pair, (schedule_a, schedule_b))`;
 each set keeps its own [`GhostSchedule`](@ref). A set whose ghost widths
@@ -874,16 +1139,42 @@ across the seam at all and needs no partner.
     pair = RotationPair(a, b)
     fill_ghosts!(pair, (GhostSchedule(a, ops), GhostSchedule(b, ops)))
 """
-struct RotationPair{FA<:FieldSet,FB<:FieldSet,MF<:AbstractMatrix,MV<:AbstractMatrix{Int32}}
-    a::FA
-    b::FB
-    # The tables of `a`'s targets and of `b`'s, as `FieldSet`'s `factors`
-    # and `rotvars` are for a symmetric set (see `seamtables`).
-    afactors::MF
-    bfactors::MF
-    arotvars::MV
-    brotvars::MV
+struct RotationPair{G<:SetGroup}
+    # The group of the two sets, `a` member 1 and `b` member 2, with the
+    # tables of each one's targets (M25).
+    group::G
 end
+
+# `a`, `b` and their tables, as the fields they were before the pair held
+# a group.
+function Base.getproperty(p::RotationPair, s::Symbol)
+    g = getfield(p, :group)
+    s === :a && return g.sets[1]
+    s === :b && return g.sets[2]
+    s === :atables && return g.tables[1]
+    s === :btables && return g.tables[2]
+    return getfield(p, s)
+end
+Base.propertynames(::RotationPair) = (:a, :b, :atables, :btables, :group)
+
+# The field sets of a set, a group or a pair (M25): the set itself, or the
+# members in order, a `RotationPair` being the group of its two; and the
+# group of a group or a pair.
+members_of(fs::FieldSet) = (fs,)
+members_of(g::SetGroup) = g.sets
+members_of(p::RotationPair) = p.group.sets
+group_of(g::SetGroup) = g
+group_of(p::RotationPair) = p.group
+
+# A tuple of field sets in which a group or a pair stands for its members,
+# in order (M25), and the tuple of the field sets it stands for.
+const SetsAndGroups = Tuple{Vararg{Union{FieldSet,SetGroup,RotationPair}}}
+member_sets(sets::Tuple{Vararg{FieldSet}}) = sets
+member_sets(sets::SetsAndGroups) = (Iterators.flatten(map(members_of, sets))...,)
+
+# The pair's group from tables its constructor built.
+pair_group(a, b, at, bt) =
+    register_members!(SetGroup{typeof((a, b)),typeof((at, bt))}((a, b), (at, bt)))
 
 function RotationPair(a::FieldSet{T,D}, b::FieldSet{S,E}) where {T,D,S,E}
     (a.P > 0 || b.P > 0) && throw(ArgumentError(
@@ -941,6 +1232,17 @@ function RotationPair(a::FieldSet{T,D}, b::FieldSet{S,E}) where {T,D,S,E}
             end
         end
     end
+    # Sets with a chart index (M25) have no keyword maps to compose: their
+    # tables come from their components, the pair as their members.
+    if ischartset(a) || ischartset(b)
+        (a.components !== nothing && b.components !== nothing) || throw(ArgumentError(
+            "a RotationPair of a set with a chart index takes a partner declared by " *
+            "components too: the pair's tables come from the components of both"))
+        members = [a.components, b.components]
+        at = component_tables(T, forest, members, 1, backend)
+        bt = component_tables(T, forest, members, 2, backend)
+        return RotationPair(pair_group(a, b, at, bt))
+    end
     qa, qb = a.rotation, b.rotation
     σ, s = composed_rotation((qa, qb, qa, qb), a.nvars)
     all(v -> σ[v] == v && s[v] == 1, 1:a.nvars) || throw(ArgumentError(
@@ -950,11 +1252,14 @@ function RotationPair(a::FieldSet{T,D}, b::FieldSet{S,E}) where {T,D,S,E}
         "twice must return to itself with its sign"))
     check_rotation_parity(forest, a.parity, b.parity, qa, "the rotation of the first set")
     check_rotation_parity(forest, b.parity, a.parity, qb, "the rotation of the second set")
-    af, av = seamtables(T, a.parity, (qa, qb, qa), a.nvars, Val(D))
-    bf, bv = seamtables(T, b.parity, (qb, qa, qb), b.nvars, Val(D))
-    af, bf = todevice(backend, af), todevice(backend, bf)
-    av, bv = todevice(backend, av), todevice(backend, bv)
-    return RotationPair{typeof(a),typeof(b),typeof(af),typeof(av)}(a, b, af, bf, av, bv)
+    # `r` quarter turns read the partner for an odd `r` and the set itself
+    # for an even one, through the maps composed alternately.
+    turns(steps, self, other) =
+        r -> r == 0 ? (collect(1:a.nvars), ones(Int, a.nvars), self) :
+             (composed_rotation(steps[1:r], a.nvars)..., isodd(r) ? other : self)
+    at = keyword_tables(T, forest, a.parity, a.nvars, turns((qa, qb, qa), 1, 2), backend)
+    bt = keyword_tables(T, forest, b.parity, b.nvars, turns((qb, qa, qb), 2, 1), backend)
+    return RotationPair(pair_group(a, b, at, bt))
 end
 
 # The uniform shorthand, and the per-dimension invariant. `N ≥ 2G[d]` is

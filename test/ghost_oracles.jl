@@ -691,7 +691,7 @@ reflecting face — so a test can show that each kind actually occurs.
 function mirror_counts(s::GhostSchedule)
     counts = Dict(:copy => 0, :restrict => 0, :prolong => 0)
     for g in Iterators.flatten((s.phase1, Iterators.flatten(s.phase2)))
-        g.factorcol == 0 || (counts[g.kind] += ntransfers(g))
+        scales(s.forest, g) && (counts[g.kind] += ntransfers(g))
     end
     return counts
 end

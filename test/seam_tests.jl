@@ -103,12 +103,12 @@ end
         A = randn(Xoshiro(42), size(fs.work))
         B = copy(A)
         run_axis!(B, fs, axis, CPU())
-        ncol = 3^D
+        col(r) = turncolumn(fs.forest, 0, r)
         @test all(eachindex(Array(axis.blocks))) do i
             b, p = Int(axis.blocks[i]), Tuple(axis.points[i])
             all(1:fs.nvars) do v
-                t(r) = fs.factors[v, 1 + ncol * r] *
-                       A[p..., r == 0 ? v : Int(fs.rotvars[v, r + 1]), b]
+                t(r) = fs.tables.factors[v, col(r)] *
+                       A[p..., r == 0 ? v : Int(fs.tables.vars[v, col(r)]), b]
                 acc = t(0) + t(2)
                 half || (acc += t(1) + t(3))
                 isequal(B[p..., v, b], acc / (half ? 2 : 4))
@@ -187,8 +187,9 @@ end
                     blockkey(oldfs, ob) in forest.leaves || return true
                     ncreated += 1
                     all(1:fs.nvars) do v
-                        σ = r == 0 ? v : Int(fs.rotvars[v, r + 1])
-                        f = fs.factors[v, 1 + 3^D * r]
+                        c = turncolumn(fs.forest, 0, r)
+                        σ = r == 0 ? v : Int(fs.tables.vars[v, c])
+                        f = fs.tables.factors[v, c]
                         want = r == 0 ? oldfs.work[oidx..., v, ob] :
                                f * oldfs.work[oidx..., σ, ob] + 0.0
                         reinterpret(UInt64, fs.work[idx..., v, b]) == reinterpret(UInt64, want)

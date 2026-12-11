@@ -13,7 +13,8 @@ const TEST_HELPERS = ["oracles.jl", "ghost_oracles.jl", "wave.jl", "burgers.jl",
                       "helpers/partition.jl", "helpers/exchange.jl",
                       "helpers/regrid_exchange.jl", "helpers/state.jl",
                       "helpers/walls.jl", "helpers/patch.jl", "helpers/glue.jl",
-                      "helpers/ball.jl", "helpers/seam.jl", "helpers/pending.jl"]
+                      "helpers/ball.jl", "helpers/seam.jl", "helpers/pending.jl",
+                      "helpers/tables.jl"]
 
 # Every test file in the order a single process runs them, each a
 # `testfile`: its seconds at one thread, the first tier that runs it, and
@@ -39,6 +40,7 @@ const TEST_FILES = [testfile("tree_tests", 18),
                     testfile("patch_tests", 94, :gate),
                     testfile("symmetry_tests", 91, :gate),
                     testfile("tensor_tests", 60),
+                    testfile("group_tests", 20),
                     testfile("interpolate_tests", 127),
                     testfile("element_interpolate_tests", 69, :gate),
                     testfile("atlas_tests", 36, :gate),

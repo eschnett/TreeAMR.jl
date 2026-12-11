@@ -547,7 +547,7 @@ end
             fillwith(group; flat) = begin
                 work = awkward_fill!(similar(fs.work))
                 TreeAMR.run_group!(work, work, group, fs.nvars, TreeAMR.CPU(); flat=flat,
-                                   factors=fs.factors, rotvars=fs.rotvars)
+                                   tables=fs.tables)
                 map(nanbits, vec(work))
             end
             unit = all(s -> s.unit, g.stencils)
@@ -608,10 +608,14 @@ end
             data = finite_fill!(rng, similar(fs.work))
             work, full = similar(data), Vector{UInt64}(undef, length(data))
             for g in Iterators.flatten((schedule.phase1, schedule.phase2...))
+                # A face-centered set's odd turns read its partner (M25: a
+                # column naming no member of its own), which only a pair
+                # has: the launch refuses them for the set alone.
+                g.turned && fs.tables.member[g.mapcol] == 0 && continue
                 fillwith(group; flat) = begin
                     copyto!(work, data)
                     TreeAMR.run_group!(work, work, group, fs.nvars, TreeAMR.CPU();
-                                       flat=flat, factors=fs.factors, rotvars=fs.rotvars)
+                                       flat=flat, tables=fs.tables)
                     reinterpret(UInt64, vec(work))
                 end
                 skips = any(s -> any(!iszero, s.single), g.stencils)

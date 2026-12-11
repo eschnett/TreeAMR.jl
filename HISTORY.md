@@ -69,6 +69,7 @@ of them. Each milestone's steps are listed in its record under
   - [M22 — Closed blocks](#m22--closed-blocks)
   - [M23 — Lagrange on sets interpolated across a glue](#m23--lagrange-on-sets-interpolated-across-a-glue)
   - [M24 — Variables as tensor components](#m24--variables-as-tensor-components)
+  - [M25 — Chart components across sets and glues](#m25--chart-components-across-sets-and-glues)
 - [Downstream checks](#downstream-checks)
 - [Development environment and CI](#development-environment-and-ci)
 - [Releases](#releases)
@@ -196,6 +197,10 @@ The construction (M17 step 1) departed from the plan in three places. The plan r
 Declaring variables as tensor components (M24) came out of a review of TreeGRRMHD's AMR-16 on 2026-12-03, a family of edge or face sets that a glue's axis map permutes. The review said that such a family's sign rule, `sign(σ[e])`, is right for a vector but needs the orientation `det σ` for a flux formed by Stokes' theorem, and that a family must declare a parity per variable, since whether a magnetic field is even or odd at the equator was taken to be the physics of the configuration (a dipole against a quadrupole). Erik rejected the second point the same day: at a mirror `B^i` changes one way, as an axial vector or a two-form, and a configuration the mirror does not carry onto itself cannot use the mirror; nor does "quadrupole" name anything a field set stores, each field being a tensor some of whose components are stored. He proposed instead that every field have a tensor type, with a rank and index symmetries; that only some components be stored, the rest zero or given by a symmetry; that, with the components declared in Cartesian coordinates, a variable's behaviour across mirrors, quarter and half turns and glues follow; and that an axial vector be written as the antisymmetric tensor it is dual to, so that it transforms properly; as `B_{jk} = ε_{jki} B^i`, so that `B^x` is stored as `B_yz` itself, without the factor of 2 that `B^i = ε^i_{jk} B^{jk}` would put between them. That also answered the first point: `B_jk = (dA)_jk` needs no orientation, and only `ε`, which is never stored, carries one. The discussion added that the staggered quantities AMR-16 is for are taken in a patch's chart axes, not the Cartesian ones, so a field also has a basis; that a component's centering follows from its field; that the tensor's indices run past `D` and include time; and that, since every map TreeAMR applies exactly is a signed permutation, up and down indices and density weights play no part.
 
 Erik decided on 2026-12-04: TreeAMR owns the tensor types, which can be moved to a package of their own later; they become the internal representation, compatibly, with no break; the work is a milestone of its own (M24) before AMR-16; and `interpolate!`'s derivative fold, which turns a derivative's multi-index by hand, is part of it. Reviewing the write-up, he made the milestone one step, a single pull request and release, rather than six, or two releases with the fold second; kept `CODE.md`'s section to the design, the refusals, the compatibility and the fold's details going to the plan; and renamed a patch's "logical" coordinates, axes, positions and boxes to **chart** ones throughout the documents, docstrings, messages, tests and internal identifiers (`logical_derivs` became `needed_chart_derivs`), the atlas's interface (`chart_map`, `chart_locate`, `chart_jacobian`, `chart_aligned`) already speaking of charts. "Local", which he suggested, already means rank-local here, and "topological" names the gluing rather than the coordinate directions a basis is made of. M20's prototype under `bench/coupling/` keeps its own `logical` function. The identifiers `TensorField` and `components` were checked against `Base` and every downstream's sources on 2026-12-04, and collide with nothing. The same day he decided the three questions the write-up had left open: a field's basis defaults to the Cartesian one rather than being a required keyword; a set's action enters the hash the ranks compare at a schedule's build, which the per-variable keywords never did, so that a set declared differently on two ranks is refused rather than filled with different signs; and declaring a component zero, which his first outline listed, is rejected, since a map relates two components exactly and so cannot carry a stored component onto one that is zero everywhere unless the stored one is zero too. What the internal form is was settled in the design rather than by converting the keyword declarations into components: the action of a map on a set's variables, computed from the components when a set has them and from the keywords otherwise, because a consistent keyword declaration need not be any tensor's components and converting it would gain nothing. A map composed with an internal symmetry — ideal MHD's `B → −B`, which would let a field configuration that a mirror reverses use the mirror — was named as the one kind of exception, and left out until a case needs it. The design is "Variables and their symmetries" in [CODE.md](CODE.md#variables-and-their-symmetries).
+
+Chart components across sets and glues (M25) is TreeGRRMHD's AMR-16 as it restated it on 2026-12-07 (eschnett/TreeGRRMHD.jl#31, a03e9bc), on M24's terms: the staggered sets' numbers are components in each patch's chart basis, a group of sets holds a field's components, and a glue's signed permutation acts on them through `variable_action`; the `AxisFamily` of its first form, with a hand-written sign rule and `glue = :shared`, was set aside. A review the same day kept the shape and named what it left open: a group defined by one field, where TreeGRRMHD's own face sets hold `Fρ_a` and `FS_{ia}` together, so that closure is the definition; which `glue` keyword a chart set takes at a kinked entry; an index symmetry across two bases, which must be refused; that accepting `basis = :chart` early would make TreeGRRMHD's prerequisite probe report AMR-16 before it lands; and that the fill's tables, one per set and built from the generators, cannot hold a chart component beside a symmetry on patches, whose mirror reverses a different chart axis on each patch it cuts. The request let those symmetries land later; Erik wants them soon, so they were taken into the milestone, and with them a question M24 had not met: a chart set has no keyword declaration, while downstreams rebuild sets from `parity`, `rotation` and `halfturn` and TreeIOHDF5 checkpoints them. The review of AMR-17, the interpolation of a chart group's ghosts beyond a kinked glue with both charts' Jacobians, found that TreeGRRMHD's `A_d` is an average along the edge, which a value at the edge's midpoint gives to second order only; that a Jacobian that is not a signed permutation brings back index variance and density weights, which M24 dropped, so AMR-17 is to cover covariant chart indices only; and that the Jacobian is to be evaluated past the patch's box, where it equals the glue's permutation only tangentially. AMR-17 stays later, until TreeGRRMHD's rung P4 shows whether its ghosts, read only by the gauge, matter.
+
+Erik decided on 2026-12-07, taking every proposal of the draft: one step, one pull request and one release, as M24; the name `SetGroup`, checked that day against `Base` and every Tree* package's sources, with `RotationPair` kept; a group is a collection of sets closed under every map of the forest, checked against the components; a chart set takes `glue = :interpolate` at a kinked entry, its elements on the glued face averaged and its ghosts beyond left unwritten until AMR-17, rather than a keyword value of its own; the symmetries on patches are in the milestone, rather than refused and lifted by a later one, and the fill's tables are built per map pair, which the `GroupKey` already determines; a chart set's `parity`, `rotation` and `halfturn` hold `nothing` and it is declared by `components` only, and TreeIOHDF5 saves the components of every set declared by them, listing a feature only for a file with a chart set, rather than refusing chart sets or saving the derived tables, which would tie the file to a layout M25 itself changes; and `basis = :chart` is accepted only in the release that delivers the rest. The design is *Chart components and groups* under "Variables and their symmetries" in [CODE.md](CODE.md#variables-and-their-symmetries), the plan M25 in [PLAN.md](PLAN.md#m25--chart-components-across-sets-and-glues).
 
 ### Precision
 
@@ -7515,6 +7520,418 @@ M12 was decided with Erik, after M7 and before M9b.
     (TreeGRRMHD's AMR-16 and AMR-17); variable names in `show` and in
     checkpoints; porting the downstreams to `components`.
 
+### M25 — Chart components across sets and glues
+
+- **M25 — Chart components across sets and glues.** *(Proposed on
+  2026-12-07, on eschnett/TreeAMR.jl#67; how the design came about and
+  Erik's decisions are under [Domain and boundaries](#domain-and-boundaries).
+  Built as one pull request in steps, from a plan of the pull request
+  that Erik reviewed before any code.)* The record:
+
+  - *The plan, revised for one table layout.* The plan first kept
+    today's tables for Cartesian sets and put a chart set's tables in
+    the schedule that fills it. Asked which design was cleaner, ignoring
+    the code, Erik chose one layout for every set: the forest's
+    catalogue of map pairs, tables owned by the set or the pair (later
+    the group) that they describe, and schedules storing only a
+    catalogue index. Its first step is a refactor of today's sets, bit
+    for bit, before any chart set exists; the rest builds on it.
+  - *Step 1, one table layout.* `src/maps.jl` (`MapPair`,
+    `map_catalogue`, `MapTables`, `cartesian_column`); `keyword_tables`
+    and `set_turns` in place of `parityfactors` and `seamtables`;
+    `FieldSet`'s `factors` and `rotvars` became `tables`, a
+    `RotationPair`'s four tables two `MapTables` with members numbered
+    across the pair; `TransferGroup.factorcol` became `mapcol`, formed
+    by `key_mappair`, so that the five copies of `mirror column + 3^D·r`
+    (the schedule, `UnifySchedule`, the kept pass, the glue's fold,
+    `interpolate!`'s fold) and the variable column `orientation + 1` are
+    gone; the source of a turned transfer is the member its column names
+    in a tuple of arrays, not `isodd(orientation) ? altsrc : src`; stage
+    A's and the axis's members carry a column (`mc`, `Int32`) for the
+    `Int8` turn; the glue's fold is one column; `interpolate!`'s fold
+    looks its column up by mirrors and turns (`fold_tables`). A pack
+    carries its column and runs unscaled, its unpack applies the factor,
+    as before.
+  - *Two rules found while building it.* A transfer multiplies by its
+    column's factor only where the map changes the Cartesian axes or
+    projects (`scaled`), as the old `factorcol` was nonzero only for a
+    mirror or a turn: a glue's turn of the chart axes alone copies, and
+    multiplying by one there would have turned `−0` into `+0`. And a
+    Cartesian map is decomposed as turns after mirrors with no mirror in
+    the turn's plane: three quarter turns are also one turn after the
+    plane's two mirrors, which the first version took, and a vector on a
+    quadrant diverged across the seam (rate −38) until it was excluded.
+  - *What the catalogue holds.* One entry without symmetries, 64 for
+    mirrors in three dimensions, 12 for a quarter turn with a mirror, 8
+    for a half turn with one, 48 on the seven-patch ball, all of whose
+    Cartesian parts are the identity. An asymmetric set alone across a
+    seam has columns that name no member of its own, which the launch
+    refuses; the fill refuses such a set earlier, and one test that
+    launched every group of one directly now skips those groups.
+  - *Tests.* The assertions on table sizes and columns
+    (`rotate_tests`, `halfturn_tests`, `seam_tests`, `reflect_tests`,
+    `patch_tests`, `tensor_tests`, the seam and exchange helpers) name a
+    map through `test/helpers/tables.jl` rather than a column number;
+    `tensor_tests` gained the catalogue's own test. At the gate tier on
+    the laptop the seam, half-turn, mirror and symmetry files passed
+    (3699 tests) and seventeen fill-related files (130683, and the two
+    that errored, in the test above, once it skipped those groups), and
+    the local run passed (the quick tier in 288 s), and so did the docs
+    build, doctests included, and Metal's `gpu_tests` on the device only
+    (1037 tests in Float32, 378 s, as before).
+  - *What it costs to compile.* The serial `test/mpi_workload.jl` under
+    `--trace-compile-timing`, three alternating rounds on the laptop:
+    85.6, 86.5 and 94.0 s with 1751 roots against the branch, 90.4,
+    100.0 and 83.6 s with 1748 against `main`, within the laptop's
+    noise. The new roots are on the host — the column functions with the
+    catalogue in their closures, `turn_and_mirrors`' tuples — and no
+    kernel compiles anything new. The workload's output is `main`'s,
+    every line, the sums included.
+  - *Step 2, the chart basis.* `TensorField`'s `basis` holds one basis
+    per index, `:cartesian` or `:chart`, from a symbol or a tuple, and an
+    index symmetry across two bases is refused; `act` takes a map pair,
+    its chart part on chart indices and its Cartesian part on the
+    others. A set with a chart index is declared by components alone, its
+    `parity`, `rotation` and `halfturn` `nothing`, and its tables come
+    from the components (`component_tables`): each entry's action on
+    them, the member that holds the images, and the projection's factor
+    per wall. A `RotationPair` of chart sets is built the same way, with
+    the pair as members. `actionhash` takes a chart set's components with
+    their bases; `interpolate` of a chart set on a forest of patches is
+    refused; a chart set's seam axis is always projected, which leaves a
+    point the turn does not change as it is.
+  - *The projection made exact, and the catalogue smaller.* A projection
+    became one label per chart dimension, `proj`, in place of two masks,
+    which could not say which label went with which dimension when two
+    walls of a patch are projected at once. And the first comparison of
+    a chart set's tables with the Cartesian set's on a brick differed in
+    columns that both mirror and project one wall, which the two builders
+    filled differently and no transfer applies, since a transfer either
+    mirrors a wall or projects on it. The catalogue now leaves them out:
+    27 entries for three mirrors, the `3^D` mirror states of the old
+    table, 10 for a quarter turn with a mirror, 6 for a half turn with
+    one.
+  - *Tests* (`tensor_tests.jl`): a map pair's action on a chart one-form,
+    a Cartesian vector and `FS_{ia}` across a glue that exchanges and
+    reverses axes, a patch's mirror whose label is not its dimension, and
+    a turned entry; the refusals; on every symmetric brick a chart set's
+    tables are the Cartesian set's and its fill and `unify!` agree bit
+    for bit; on a patch whose wall normal to `y` has label `x`, a chart
+    one-form flips its `y` component and fills as the Cartesian vector
+    on the brick with a wall normal to `y`, bit for bit; a `RotationPair`
+    of chart face sets has the Cartesian pair's tables. Twenty
+    fill-related files pass at the gate tier on the laptop (133570
+    tests), and so do the local run (quick tier 272 s) and the docs
+    build.
+  - *Step 3, `SetGroup`.* The type, with its sets and the tables of
+    each member over the members; the checks of what members share
+    (forest, element type, backend, element order, `glue`), of the
+    declaration (components, each held once), of closure
+    (`check_group_closed`, over every catalogue column, which the
+    catalogue's closure under composition makes the same as over the
+    generators) and of the layouts (`check_group_layout`).
+    `check_glue_layout` became one function over a group's members, a
+    set alone being a group of one that reads itself, so that the rule
+    is written once; its message for a set alone now names the group as
+    the way. `GhostSchedule(group, ops)` builds one schedule per member,
+    leaving the glue layout to the group and taking the group's
+    `actionhash` with the member's number; a patch corner stays the
+    member's own question. A `RotationPair` holds the group of its two
+    sets, `a`, `b` and their tables read through it, its constructor and
+    messages unchanged. The fill of a group is step 4.
+  - *The direction of the axis map.* The layout check reads a glue's
+    axis map in the direction of the tables' `index_action`, so that the
+    member it names and the axis it compares agree. In two dimensions a
+    glue's permutation is its own inverse and cannot tell the directions
+    apart; a test on the three-dimensional cyclic layouts can, and its
+    first form could not: edge sets staggered by a cyclic shift of the
+    axes commute with a cyclic glue and are consistent either way. A
+    transposition of the staggers is consistent only for a check read
+    backwards (`τ c τ = c⁻¹`), and the identity only for one read the
+    right way, so the test asserts both.
+  - *Tests* (`test/group_tests.jl`, new, in the quick tier): across the
+    swapped glue the x- and y-edge sets of a chart one-form read each
+    other with a sign, the x-edge set alone has no member there and its
+    schedule is refused naming the group, the group's schedules build,
+    and a cell-centered one-form turns into itself alone; every refusal
+    of the constructor with its reason; a `RotationPair` and the
+    `SetGroup` of its two sets declared by components have the same
+    tables, in two and three dimensions; the cyclic glues above.
+    At the gate tier on the laptop the group, tensor, patch, symmetry,
+    seam, half-turn, glue and unify files pass (9126 tests), and so do
+    the local run (quick tier 244 s) and the docs build. No kernel or
+    launch path changed.
+  - *Step 4, the group fill.* `exchange_group!` is the pair's fill for
+    any number of members, with what the pair skipped added (stage A,
+    the axis, the glue stage), and the pair's fill and `unify!` run
+    through it; `unify!`, `isunified` and `unified_deviation` take a
+    group, and `UnifySchedule(group)` builds one schedule per member.
+  - *Stage A had not read the chart map.* Step 2 made a chart set with
+    `glue = :interpolate` possible, and stage A read its copy of `A_1`
+    across a glue that exchanges axes as the patch across's `A_1`: its
+    members' columns were the turn's Cartesian column alone. `glue_copies`
+    now composes the glues' chart maps along its way, in the form a
+    schedule's key holds, and a member is read through the column of
+    the pair. With the chart map left out again, the tests of stage A
+    fail on every layout of `PATCH_LAYOUTS`.
+  - *Stage A joint over the members, in one plan.* A copy of a group
+    member's point across a kinked glue may lie in another member, which
+    `glue_copies` had dropped as no point of the set. It keeps every
+    image now (for a set alone the layout check makes that change
+    nothing), and the member holding one is the one the group's tables
+    name. Run member by member, stage A would have exchanged its values
+    in one round per member, whose messages between two ranks carry
+    another member's copies, so the plan is the group's, built from all
+    the members' layouts and kept with the group by forest generation,
+    one round keyed by the target's member and the sender's; a member's
+    schedule only marks that it has one. For one means buffer, the
+    members of a group hold as many variables each, which closure gives
+    wherever a map joins two members.
+  - *Which image is a copy.* The first version kept every image, which
+    changes nothing for a set alone whose schedule passed the layout
+    check, but a fold over the primaries needs no schedule: over a set
+    of mixed centering across a glue that exchanges axes, which no
+    schedule accepts, it counted a copy the set does not have (`glue_tests`,
+    528 against 544). An image is a copy now where the member its map
+    names holds a point there (`copy_filter`), the set itself for a set
+    alone, as before; and since the mask is a set's, a set records the
+    group it was last made a member of (`FieldSet.group`), which its
+    mask follows.
+  - *No refusal of a read of the unwritten ghosts.* The plan had the
+    schedule build refuse a transfer whose source reaches a chart set's
+    ghosts beyond a kinked entry. None can: stage 0 and phase 1 copy
+    nothing across a kinked entry of an interpolated set, and
+    `check_glue_levels` keeps every block within reach of the glue at
+    one level, so no prolongation's stencil reaches them. A chart set's
+    schedule has no glue plan instead (`chart`, which `check_fill`
+    compares), and so needs no atlas and no glue order.
+  - *The direction confirmed.* Step 3 had left open whether a schedule
+    reads a glue in the direction the tables assume. The fill against
+    the brick answers it: expecting the inverse permutation fails on both
+    cyclic layouts, and dropping the sign fails on every layout that
+    reverses an axis.
+  - *Tests* (`group_tests.jl`): an edge group and a face group `(Fρ_a,
+    FS_{ia})`, copied, on the brick cut in two with every layout of
+    `PATCH_LAYOUTS`, against the brick, bit for bit up to the sign,
+    unrefined and to rounding refined beside the glue, and a second
+    `unify!` changing no bit; a `RotationPair` and the `SetGroup` of its
+    sets filled and unified alike; stage A of the two groups interpolated
+    and of a chart one-form alone, perturbed on one patch, as `x₁ + (x₂
+    − x₁)/2` in the brick's frame, with `isunified` before and after and
+    the count over the primaries the brick's; a chart group's ghosts
+    beyond the kink unwritten and every other point the brick's; and
+    stage A over two and three simulated ranks.
+  - *What a pair's first fill cost to compile.* `rotate_tests`, which
+    fills pairs throughout, took 110 s at the gate tier against step 3's
+    91 and 99 s. A pair's fill itself was as fast as before (57–118 µs
+    against 57–58 µs on a refined quadrant), but its first call took
+    2.0 s to compile against 0.67 s, after a set alone's fill had
+    compiled what the two share; step 3's `exchange_pair!`, evaluated on
+    the branch, took 0.27 s. Inference was clean, no `Any` in the body.
+    SnoopCompile's profile put 1.22 s in `exchange_group!` itself, the
+    member loops with everything inlined into one body, and 0.34 s in
+    `grow_to!`, the comprehension that collected the stage tags over a
+    tuple. Each member's step became a function of its own, not inlined,
+    and the tags a plain loop: the first fill 0.69–0.71 s, step 3's 0.61–
+    0.69 s; the first `unify!` 0.22–0.25 s against 0.10 s, the rest spread
+    over the outer call and the two member steps, and left.
+    With the machine otherwise idle, `rotate_tests` took 89 and 90 s
+    against step 3's 93 and 86 s.
+  - *Results.* At the gate tier on the laptop eighteen fill-related files
+    pass (100607 tests, before the copy filter and the split above), and
+    thirteen of them again after it (43375 tests); the local run passes
+    (quick tier 251 s, `group_tests` 21 s of it with all but the first
+    layout in the gate tier, which had taken it to 408 s); the docs
+    build passes; Metal's `gpu_tests` pass on the device only (1037
+    tests, 374 s, before the split, which changes the host's driver
+    alone). The serial `mpi_workload` compiles in 79.8, 82.4 and 81.2 s
+    with 1769 roots against 80.9, 80.8 and 79.6 s with 1748 for `main`,
+    and prints what `main` prints, every line.
+  - *Step 5, the kinked layouts.* `test/helpers/ball.jl` took a
+    dimension, so that its construction gives the five-patch disk in two
+    (a square and four shells glued by quarter turns of the chart axes),
+    the seven- and thirteen-patch balls unchanged. The edge group of a
+    chart one-form and the face group of `(Fρ_a, FS_{ia})`, interpolated
+    across the kinked glues, with no ghosts and with one layer, on the
+    disk and both balls. The oracle is the charts' own: two stored values
+    are copies of one element where its midpoint maps to one physical
+    point, with the sign of the two charts' tangents along their axes
+    (`chart_jacobian`), which knows nothing of the tables or the glue's
+    maps. No change to the package was needed: step 4's fill and stage A
+    made every element one number up to that sign, on the lines where
+    three patches meet (the cube's edges) and four (the thirteen-patch
+    ball's, where two inner and two outer shells meet) too; a count over
+    the primaries found every element once, on the disk also in closed
+    form, `Σ a(b + 1) + (a + 1)b − 4nN − 4mN`; and a flux's divergence
+    summed over the cells was its outward flux through the outer sphere
+    to rounding. With the members looked for in the member itself, as
+    before step 4, every one of these fails. The three mistakes the first
+    runs found were the tests': a face lies on no line of three patches,
+    a set without ghosts takes no fill, and the thirteen-patch ball's
+    inner shells' outer faces are glued, not its boundary.
+    At the gate tier on the laptop the group file and every file that
+    builds a ball (glue, interpolation, tensor and the device file on the
+    CPU) pass (4558 tests), and the local run passes (quick tier 270 s,
+    `group_tests` 23 s of it with the disk alone in the quick tier).
+  - *Step 6, symmetries on patches.* The disk and the seven-patch ball
+    reduced to a half by a mirror through the plane `x_D = 0`, given as
+    the cut patches' own mirror faces with label `D`, and to a quarter by
+    the quarter turn about the axis, the cuts at `x_1 = 0` and `x_2 = 0`
+    glued by turned entries as a seam on patches is (`reduced_ball`,
+    `reduced_forest` in `test/helpers/ball.jl`): each patch a sub-box of a
+    full one, whose chart it keeps, offset. The comparison with the full
+    layout needs data that is symmetric bit for bit, which a smooth field
+    evaluated at a point and at its image is not: each value is the
+    canonical element's arbitrary value carried to the element by the
+    symmetry's signed permutation — its axis's sign against a fixed
+    direction, a flux's Cartesian index by the permutation's row —
+    averaged over the elements of the group that fix it, so that a
+    component the mirror negates is zero on its plane; and a perturbation
+    by patch, carried alike, makes the copies of an element differ. Both
+    groups, unified without ghosts and filled with one layer, hold at
+    every stored point the full layout's value bit for bit (a `±0` pair
+    and a pair of unwritten ghosts counting as equal), including the
+    means of stage A, whose classes of exact copies across the turned
+    entries are ordered by patch and position as the full layout's
+    copies are. No change to the package was needed. With the mirror left
+    out of the chart part of a transfer's map, the halves with ghosts
+    fail; with the turned entries' chart map left out, both quarters; and
+    with stage P's parity taken by the Cartesian label alone, the halves
+    and the test that, from data with no symmetry, `unify!` zeroes `Fρ_D`
+    and `FS_{iD}`, `i ≠ D`, on the plane and keeps `FS_{DD}` and the edges
+    along it. The regrid of a group on these layouts is step 7's, with
+    `regrid!` for groups.
+    At the gate tier on the laptop the group and ball files pass (555
+    tests), and the local run passes (quick tier 287 s, `group_tests` 29 s
+    of it with the disk's half and quarter in the quick tier).
+  - *Step 7, regridding, the state, ranks and devices.* `regrid!` takes
+    `group => schedules` as it takes a pair, the pair's code paths
+    becoming the group's (`members_of`, `regrid_steps`, the kept pass's
+    tables); `adapt_to_initial_data!` takes a group, the pair's form
+    calling the same cycle; a group or a pair inside a tuple of sets
+    stands for its members in every tuple form of the state functions
+    and of `unify!`, `isunified` and `unified_deviation`.
+  - *A regrid beside a symmetry is the full layout's to rounding.* The
+    blocks about the cube's centre refined in the halves and quarters of
+    the disk and the ball and in the full layouts alike, both groups hold
+    the full layout's own points after the regrid and a fill bit for bit,
+    but the ghosts one layer beyond a cut, beside a created block, differ
+    in the last bit: there the reduced layout holds the symmetry's image
+    of the created block's own points, the full layout the points of the
+    block across, created by the same prolongation in the mirrored or
+    turned frame, whose sums run in another order. The test compares those
+    to `1e-14`, as M21's refinement at a turn's axis does for a set
+    alone.
+  - *Over ranks, threads and a device.* `test/mpi_workload.jl`'s case
+    `C2` fills the five-patch disk's edge group, unifies its state as a
+    whole, regrids it about the square's centre and fills again, every
+    digest the same serially and at two and three ranks; its first
+    version digested the two members' state in one, which a rank holds
+    member by member, so that the gathered order depended on the rank
+    count, and now digests each member's segment. `test/thread_workload.jl`
+    runs the same at one and four threads. `test/gpu_tests.jl` fills and
+    unifies the edge group across a swapped glue, copied, and on the
+    disk, interpolated, on the device against the CPU.
+    `mpi_tests` asserts three levels in every case but those it names,
+    and `C2` starts from a uniform disk, so it is named there.
+  - *Results.* At the gate tier on the laptop the group, regrid, state,
+    seam, half-turn, glue, patch, symmetry, tensor, device, thread and
+    MPI files pass (19529 tests, `mpi_tests` again after its exemption
+    of `C2`); the local run passes (quick tier 265 s, `group_tests` 31 s
+    of it); the docs build passes; Metal's `gpu_tests` pass on the device
+    only (1053 tests, 343 s). The serial `mpi_workload` without `C2`
+    compiles in 85.5, 93.7 and 89.3 s with 1768 roots against 81.6, 88.1
+    and 95.2 s with 1748 for `main`, and prints what `main` prints; with
+    `C2` it has 1878 roots, the group's fill, unify and regrid compiled
+    once.
+  - *Step 8, documents and measurements.* `CODE.md`'s status, its
+    passages on `variable_action` and on the basis, the refusal of `basis
+    = :chart` restated as a rule for the release, and the stage groups'
+    passage naming `SetGroup`; `docs/src/index.md`'s *Chart components
+    and groups*, with a group's fill, unify and regrid. No launch path
+    changed after step 7, whose compile timing against `main` stands.
+  - *A field declared twice was two fields.* TreeGRRMHD's gate tier
+    compares the components of the sets it builds with a list declared
+    apart, and six of those comparisons failed, the two sides printing
+    alike: step 2 made a field's basis a vector, one entry per index, and
+    `==` still compared it by identity, so that every field, Cartesian
+    ones too, equalled only the declaration it came from. TreeAMR's own
+    tests had reused one declaration throughout. `==` compares the
+    bases' values now, and `tensor_tests` declares each kind of field
+    twice and compares the fields, their components, their hashes and a
+    `Dict` lookup, which fails without the fix.
+  - *The downstream spec.* `jobs/downstream.toml` had run each
+    downstream's quick tier on a budget of three cores: TreeWave,
+    TreeHydro and TreeGRRMHD have tiers of their own now, which the spec
+    did not name. It sets each one's tier variable to `gate` and
+    `TREE_TEST_CORES` to the node's 64, as TESTING.md asks; it pins Julia
+    1.13, since Symmetry's juliaup default had become 1.14.0-beta2, which
+    the first runs used; and its header copies a downstream from GitHub's
+    `main`, since a local checkout of TreeHydro eight commits behind
+    still took TreeAMR 0.2 and looked unable to run at all, and names
+    this checkout by a relative path, which SimLaunch requires.
+  - *Results.* The gate on Symmetry, on step 7's commit f60c242, before
+    the fix (jobs 632041 and 632083): bounds 425 s, threads 406 s, MPI
+    478 s, device `Float64` 451 s, `Float32` 495 s, device MPI 208 s.
+    Against the branch with the fix, each downstream's gate tier at 8
+    threads on Julia 1.13, on EPYC 7543 nodes: TreeWave 422 tests in
+    1m43 (job 632186), TreeHydro 12,725 in 4m23 with the registered
+    TreeIOHDF5 0.2.7 (632202), TreeGRRMHD 103,530, 30 of them marked
+    broken by the suite, in 11m13 (632227). TreeGRRMHD's step 28, which
+    the plan named, is TreeGRRMHD's own use of chart groups and does not
+    exist yet; its suite, the prerequisite probe included, stands in for
+    it. With the fix the local run passes (quick tier 269 s, `group_tests`
+    33 s and `tensor_tests` 26 s of it).
+  - *Step 9, TreeIOHDF5's side*, on its branch
+    `eschnett-claude/m25-chart-basis`. A set declared by components saves
+    them as plain arrays beside its other attributes: each distinct
+    field's name, rank, and per index its basis and index group, then
+    each variable's field and indices. A Cartesian set keeps its keyword
+    declarations beside them and lists nothing new; a chart set, which
+    has none, lists the feature `chart_basis`. The load passes the
+    components to the constructor and checks the keywords they derive
+    against those stored. Written by the branch, a Cartesian set's file
+    loads in TreeIOHDF5 0.2.7 with TreeAMR 0.3.6 as the same set, declared
+    by keywords, and a chart group's file is refused there by the feature.
+    Its `components_tests.jl` round-trips a Cartesian set of every kind
+    of index group and both chart groups on the half seven-patch ball,
+    which form a `SetGroup` again and unify to the same bits, and refuses
+    seven damaged files; losing the basis on the load, swapping the
+    symmetric and antisymmetric groups, or leaving out the feature each
+    fails it. The tests that compared `factors` and `rotvars` and counted
+    by `factorcol` compare and count by the tables, through copies of
+    `test/helpers/tables.jl` and `ball.jl`. TreeIOHDF5's local run passes
+    against the branch (275 s).
+  - *The merge of 0.3.8.* `main` had threaded stage A's target search
+    (`glue_targets!`, over chunks of blocks, eschnett/TreeAMR.jl#76) where
+    M25 had made it joint over a group's members; the merge searches
+    member by member in threaded chunks, concatenated in member and chunk
+    order, the order of the loop it replaces, and builds the map catalogue
+    the search reads before the threads start, since it is built on first
+    use. The local run passes on the merge (quick tier 259 s), and so does
+    the gate on 77ff1f3, on Trillium: bounds 265 s, threads 265 s, MPI
+    187 s, device `Float64` 392 s, `Float32` 416 s, device MPI 173 s.
+  - *The checks before the release*: the gate on the head d05e7a6, on
+    Trillium (bounds 269 s, threads 256 s, MPI 189 s, device `Float64`
+    400 s, `Float32` 412 s, device MPI 170 s); TreeIOHDF5's gate on its
+    branch against it, eschnett/TreeIOHDF5.jl#26 (bounds 120 s, threads
+    105 s, MPI 79 s, device 90 s); and the downstream gate tiers of step
+    8, TreeWave, TreeHydro and TreeGRRMHD, on step 7's code with the
+    equality fix.
+  - *The release*: merged as eschnett/TreeAMR.jl#67 and released as
+    0.3.9 on 2026-12-10, the first release that accepts `basis =
+    :chart`, which TreeGRRMHD's prerequisite probe takes to mean that
+    AMR-16 has landed; no release before it accepted it, so that the
+    probe could not report a half. TreeIOHDF5's side,
+    eschnett/TreeIOHDF5.jl#26, is released after it, with 0.3.9 appended
+    to its `[compat]`.
+  - *Left out, for later*: ghosts of a chart group beyond a kinked entry
+    (AMR-17); a group at a refinement boundary on a kinked glue;
+    `interpolate` of a chart-basis set on a forest of patches; index
+    variance and density weights, which only a Jacobian that is not a
+    signed permutation needs (AMR-17); and a map composed with an
+    internal symmetry.
+
 ## Downstream checks
 
 **TreeWave.** The `[sources]` pins to `main` went when 0.1.1 was
@@ -7533,6 +7950,8 @@ the suite runs slower than on the laptop. Nor did M20's step 4, the
 appendix and interpolated ghosts across a glue: 349 tests in 2m47 at 8
 threads against the M20 checkout (4fcba03, 2026-11-24), on Symmetry (job
 610628, cn110, EPYC 7543), the first run of `jobs/downstream.toml`.
+Nor did M25: its gate tier, 422 tests in 1m43 at 8 threads against the
+M25 branch with step 8's fix (2026-12-09, job 632186, cn108, EPYC 7543).
 
 **TreeHydro.** It is **implemented, not a sketch**: sixteen files in
 `src/`, fourteen test files, two viewers in `bin/`, its own CI and
@@ -7563,7 +7982,10 @@ checkout, at one thread (2026-10-02); nor did M12 (0.1.7), 12447 tests in
 did M20's step 4, 12713 tests in 11m28 at 8 threads against the M20
 checkout (4fcba03, 2026-11-24) on Symmetry (job 610629, cn103, EPYC
 7543, `jobs/downstream.toml`), with TreeIOHDF5 from its M20 branch
-(1a36b15), which saves the appendix. Its own MPI port
+(1a36b15), which saves the appendix. Nor did M25: its gate tier, 12,725
+tests in 4m23 at 8 threads against the M25 branch with step 8's fix
+(2026-12-09, job 632202, cn098, EPYC 7543), with the registered
+TreeIOHDF5 0.2.7. Its own MPI port
 (2026-10-02) found the one TreeAMR bug so far on a rank without blocks —
 the `AllVariables` boundary hook's length check, of which it is the only
 caller — so it needs TreeAMR 0.1.6, which has the fix.
@@ -8395,5 +8817,12 @@ forest of patches several times faster, with the same schedule: the
 interpolated ghosts are located against tables formed once rather than
 per ghost, the connectivity is read through its concrete type, and
 stage A's search is threaded ([What the ghost fill
-costs](#what-the-ghost-fill-costs)). The repository keeps no changelog;
+costs](#what-the-ghost-fill-costs)). 0.3.9 (2026-12-10) carries the
+chart components across sets and glues (M25, TreeGRRMHD's AMR-16): a
+component in a patch's chart basis, the `SetGroup` of the sets that hold
+a field's components, and one table layout over the forest's catalogue
+of maps for every set. It is opt-in, and a set declared as before fills
+as before, so it is a patch release; the tables' layout is a change of
+the companion interface, which TreeIOHDF5's next release follows. The
+repository keeps no changelog;
 the release commit says what changed.

@@ -34,6 +34,7 @@ milestones were planned in, and the list below is in execution order.
   - [M22 — Closed blocks](#m22--closed-blocks)
   - [M23 — Lagrange on sets interpolated across a glue](#m23--lagrange-on-sets-interpolated-across-a-glue)
   - [M24 — Variables as tensor components](#m24--variables-as-tensor-components)
+  - [M25 — Chart components across sets and glues](#m25--chart-components-across-sets-and-glues)
 
 ## Milestones
 
@@ -646,3 +647,11 @@ Done, and released in 0.3.6 (2026-12-06). The design is "Variables and
 their symmetries" in
 [CODE.md](CODE.md#variables-and-their-symmetries); the record is in
 [HISTORY.md](HISTORY.md#m24--variables-as-tensor-components).
+
+### M25 — Chart components across sets and glues
+
+Done, and released in 0.3.9 (2026-12-10); TreeIOHDF5's side is
+eschnett/TreeIOHDF5.jl#26, released after it. The design is *Chart
+components and groups* under "Variables and their symmetries" in
+[CODE.md](CODE.md#variables-and-their-symmetries); the record is in
+[HISTORY.md](HISTORY.md#m25--chart-components-across-sets-and-glues).

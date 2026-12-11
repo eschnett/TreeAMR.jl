@@ -43,8 +43,8 @@ using TreeAMR: wall_direction, OuterFace, ReflectingFace
     # and is ignored when given, so nothing written before M10 changes.
     plain = Forest((2, 2); N=8)
     @test FieldSet(plain, 1; G=1).parity === nothing
-    @test FieldSet(plain, 1; G=1).factors === nothing
-    @test FieldSet(plain, 1; G=1, parity=[NoParity]).factors === nothing
+    @test FieldSet(plain, 1; G=1).tables === nothing
+    @test FieldSet(plain, 1; G=1, parity=[NoParity]).tables === nothing
 end
 
 @testset "The mirror splits a direction at the reflecting faces it crosses" begin

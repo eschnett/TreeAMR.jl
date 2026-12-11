@@ -774,12 +774,12 @@ function regrid_stage(::Type{T}, N::Int, G::NTuple{D,Int}, c::NTuple{D,Int},
                              split_regrid(pairs, oldrange, newrange)
     GRP = grouptype(backend, T, Val(D))
     locals = GRP[todevice(backend, TransferGroup{T,D}(key.kind, stencils(key), targets,
-                                                      sources, 0, 0, identity_axes(Val(D)),
+                                                      sources, 1, 0, identity_axes(Val(D)),
                                                       bounded(key)))
                  for (key, (targets, sources)) in local_]
     ST = stagetype(backend, T, Val(D))
     remote = serial ? nothing :
-             remote_stage(remotetype(ST), T, backend, sent, received, stencils, key -> 0;
+             remote_stage(remotetype(ST), T, backend, sent, received, stencils, key -> 1;
                           targetowner=newowner, sourceowner=oldowner,
                           targetrange=newrange, sourcerange=oldrange, bounded=bounded)
     return ST(REGRID_TAG, locals, remote)
@@ -915,21 +915,22 @@ function regrid_kept_stage(::Type{T}, view::Forest{D}, G::NTuple{D,Int},
     stencils(key) = get!(() -> ntuple(d -> copy_stencil(T, N, G[d], c[d], key.direction[d];
                                                         span=key.span[d]), D),
                          built, key)
-    # Across a rotating seam, the turn's sign column and axis map (M12).
-    factorcol(key) = key.orientation == 0 ? 0 :
-                     mirrorcolumn(ntuple(_ -> 0, D)) + 3^D * Int(key.orientation)
+    # Across a rotating seam, the turn's column and axis map (M12), the
+    # catalogue's column of its map pair (M25).
+    catalogue = map_catalogue(view)
+    mapcolof(key) = mapindex(catalogue, key_mappair(view, key))
     serial = newrange == 1:nnew
     local_, sent, received = serial ? (pairs, nothing, nothing) :
                              split_regrid(pairs, newrange, newrange)
     GRP = grouptype(backend, T, Val(D))
     locals = GRP[todevice(backend, TransferGroup{T,D}(:copy, stencils(key), targets,
-                                                      sources, factorcol(key),
+                                                      sources, mapcolof(key),
                                                       key.orientation,
                                                       group_axes(view, key), UNBOUNDED))
                  for (key, (targets, sources)) in local_]
     ST = stagetype(backend, T, Val(D))
     remote = serial ? nothing :
-             remote_stage(remotetype(ST), T, backend, sent, received, stencils, factorcol;
+             remote_stage(remotetype(ST), T, backend, sent, received, stencils, mapcolof;
                           targetowner=newowner, sourceowner=newowner,
                           targetrange=newrange, sourcerange=newrange,
                           axesof=key -> group_axes(view, key), bounded=key -> UNBOUNDED)
@@ -961,12 +962,11 @@ end
 function glue_guarded(forest::Forest, sets)
     ispatched(forest) || return false
     for p in sets
-        x = p.first
-        any(fs -> interpolates(forest, fs.glue), x isa RotationPair ? (x.a, x.b) : (x,)) &&
-            return true
+        any(fs -> interpolates(forest, fs.glue), members_of(p.first)) && return true
     end
     return false
 end
+
 
 # The leaves the glue stencils of the sets' schedules read, over every
 # rank: what a regrid must not change, beside the leaves on a glued face,
@@ -974,10 +974,12 @@ end
 function glue_read_leaves(forest::Forest, sets)
     reads = Int[]
     for p in sets
-        fs, sched = p.first, p.second
-        fs isa FieldSet && sched isa GhostSchedule && interpolates(forest, fs.glue) ||
-            continue
-        append!(reads, sched.glueplan.reads)
+        scheds = p.first isa FieldSet ? (first(set_schedule_hook(p.second)),) : p.second
+        scheds === nothing && continue
+        for (fs, sched) in zip(members_of(p.first), scheds)
+            sched isa GhostSchedule && interpolates(forest, fs.glue) || continue
+            append!(reads, sched.glueplan.reads)
+        end
     end
     isdistributed(forest) && (reads = allgatherv(forest.comm, reads))
     return sort!(unique!(reads))
@@ -1047,14 +1049,34 @@ function check_regrid(forest::Forest{D}, sets, flags, buffer::Integer, transfer:
                       boundary) where {D}
     layout = Any[transfer, Int(buffer), boundary === nothing]
     for p in sets
-        p isa Pair && (p.first isa FieldSet || p.first isa RotationPair) ||
+        p isa Pair && p.first isa Union{FieldSet,RotationPair,SetGroup} ||
             throw(ArgumentError(
                 "regrid! takes `fs => schedule` pairs, got a $(typeof(p)). Each field " *
                 "set brings its own schedule, since a schedule belongs to a layout " *
                 "(G, element type, backend) and not to the forest; write " *
-                "`fs => nothing` for a set that should only be resized, and " *
-                "`pair => (schedule_a, schedule_b)` for a RotationPair."))
-        if p.first isa RotationPair
+                "`fs => nothing` for a set that should only be resized, " *
+                "`pair => (schedule_a, schedule_b)` for a RotationPair, and " *
+                "`group => schedules`, one per member, for a SetGroup."))
+        if p.first isa SetGroup
+            # A group (M25) is filled as a group before its transfers, as a
+            # pair is, since a member's ghosts across a glue that exchanges
+            # axes are another member's data; then each member is moved with
+            # its own schedule's operators.
+            g, scheds = p.first, p.second
+            M = length(g)
+            scheds === nothing ||
+                scheds isa Tuple && length(scheds) == M &&
+                all(s -> s isa GhostSchedule, scheds) || throw(ArgumentError(
+                "a SetGroup is regridded with one schedule per member, `group => " *
+                "schedules` as `GhostSchedule(group, operators)` builds them, the fill " *
+                "before the transfer reading each member's ghosts across a glue out " *
+                "of another member; or `group => nothing` to resize its members only. " *
+                "Got a $(typeof(scheds)) for $M members"))
+            push!(layout, (:group, M))
+            for (m, fs) in enumerate(g.sets)
+                check_regrid_set!(layout, forest, fs, scheds === nothing ? nothing : scheds[m])
+            end
+        elseif p.first isa RotationPair
             # A pair (M12) is filled as a pair before its transfers, since
             # each set's ghosts across the seam are the other's data; then
             # each set is moved with its own schedule's operators.
@@ -1201,7 +1223,12 @@ and has ghosts there is refused on its own, with that hint, unless it is
 only resized (`fs => nothing`). The transfers themselves never cross the
 seam, and a pair stays valid, since its sets' storage is replaced in
 place. The regridded mesh is conforming at the seam, as
-[`balance!`](@ref) leaves it.
+[`balance!`](@ref) leaves it. A [`SetGroup`](@ref) (M25) is regridded
+the same way, `group => schedules` with one schedule per member as
+`GhostSchedule(group, operators)` builds them, filled as a group before
+its members move, or `group => nothing` to resize its members only; a
+group interpolated across its glues keeps the leaves on a kinked glued
+face, as a set alone does.
 
 The target of every transfer is the new block's **own** range, whatever
 the centering: along a vertex-like dimension its closed range, both face
@@ -1284,9 +1311,9 @@ differs between ranks; see "Distributed meshes" in `CODE.md`.
 function regrid!(forest::Forest{D}, pairs;
                  flags::AbstractVector, buffer::Integer=0, boundary=nothing,
                  transfer::Bool=true) where {D}
-    # One element alone, or a bare `RotationPair`, which the checks refuse
-    # with the form it takes rather than iterate.
-    sets = pairs isa Union{Pair,RotationPair} ? (pairs,) : pairs
+    # One element alone, or a bare `RotationPair` or `SetGroup`, which the
+    # checks refuse with the form it takes rather than iterate.
+    sets = pairs isa Union{Pair,RotationPair,SetGroup} ? (pairs,) : pairs
     # The checks run on every rank, and a refusal on any of them is
     # raised on all of them, together with the forest digest: one
     # `allgather` over a distributed forest, nothing serially (M7).
@@ -1372,7 +1399,7 @@ function regrid!(forest::Forest{D}, pairs;
             # repartitioning: a kept block whose owner changes is a copy
             # between ranks.
             sends = run_stages!(fresh, fs.work, fs.nvars, nothing, [stage], 1:1,
-                                stage.locals, forest, backend, nothing, fs.work, nothing)
+                                stage.locals, forest, backend, nothing, (fs.work,))
             sends === nothing || waitall(comm, sends)
             # The stage lives for this call, so its buffers go back to the
             # forest's pool now that nothing is in flight, for the next
@@ -1388,15 +1415,20 @@ function regrid!(forest::Forest{D}, pairs;
     # (`regrid_kept_pairs`), once every set has moved, from the new arrays,
     # where a kept block's points are its old ones bit for bit; across a
     # rotating seam an odd orientation reads a `RotationPair`'s partner,
-    # through the pair's tables, which is why the pass waits for both.
+    # and across a glue that exchanges axes a group's member another
+    # member (M25), through the group's tables, which is why the pass waits
+    # for every set.
     if !isempty(keptsets)
         view = leaves_view(forest, newleaves)
         tables = IdDict{Any,Any}()
         for p in sets
             x = p.first
-            x isa RotationPair || continue
-            tables[x.a] = (x.afactors, x.arotvars, x.b)
-            tables[x.b] = (x.bfactors, x.brotvars, x.a)
+            x isa FieldSet && continue
+            g = group_of(x)
+            works = map(fs -> fs.work, g.sets)
+            for (m, fs) in enumerate(g.sets)
+                tables[fs] = (g.tables[m], works)
+            end
         end
         for fs in keptsets
             c = staggers(fs)
@@ -1411,10 +1443,9 @@ function regrid!(forest::Forest{D}, pairs;
             end
             second = regrid_kept_stage(eltype(fs.work), view, fs.G, c, backend, pairs;
                                        newrange=newrange, nnew=nnew, newowner=newowner)
-            factors, rotvars, partner = get(tables, fs, (fs.factors, fs.rotvars, fs))
-            sends = run_stages!(fs.work, fs.work, fs.nvars, factors, [second], 1:1,
-                                second.locals, forest, backend, nothing, partner.work,
-                                rotvars)
+            settables, srcs = get(tables, fs, (fs.tables, (fs.work,)))
+            sends = run_stages!(fs.work, fs.work, fs.nvars, settables, [second], 1:1,
+                                second.locals, forest, backend, nothing, srcs)
             sends === nothing || waitall(comm, sends)
             second.remote === nothing || release_stage!(forest, second.remote)
         end
@@ -1428,14 +1459,19 @@ end
 # to fill before its transfer, and its own boundary hook (`nothing` for
 # the call's `boundary`): itself with its schedule, or for the first set
 # of a `RotationPair` the pair with both schedules, which fills the
-# second set too, so that it moves without a fill of its own. The
-# transfers are δ = 0 and never cross the seam, so once both sets'
-# ghosts are current the two move independently.
+# second set too, so that it moves without a fill of its own, and for the
+# first member of a `SetGroup` the group (M25). The transfers are δ = 0
+# and never cross the seam or a glue, so once every member's ghosts are
+# current the members move independently.
 function regrid_steps(sets)
     steps = Tuple{FieldSet,Any,Any,Any}[]
     for (x, s) in sets
-        if x isa RotationPair
-            push!(steps, (x.a, s[1], x => s, nothing), (x.b, s[2], nothing, nothing))
+        if x isa Union{RotationPair,SetGroup}
+            # A group's (M25) as a pair's: the first member fills them all.
+            for (m, fs) in enumerate(members_of(x))
+                fill = m == 1 && s !== nothing ? x => s : nothing
+                push!(steps, (fs, s === nothing ? nothing : s[m], fill, nothing))
+            end
         else
             sched, hook = set_schedule_hook(s)
             push!(steps, (x, sched, x => sched, hook))
@@ -1456,6 +1492,7 @@ regrid!(::Forest, ::Any, ::GhostSchedule; kwargs...) = throw(ArgumentError(
     adapt_to_initial_data!(fs, operators; initial, flag, buffer=0, maxpasses=10,
                            boundary=nothing)
     adapt_to_initial_data!(pair::RotationPair, operators; initial, flag, …)
+    adapt_to_initial_data!(group::SetGroup, operators; initial, flag, …)
     adapt_to_initial_data!(pairs::Tuple; initial::Tuple, flag, …)
 
 Run the initialization cycle from `CODE.md`: fill the initial data, flag,
@@ -1499,7 +1536,10 @@ together with its partner, through the second form: `pair` is a
 callback for both sets or a tuple of two, `flags` receives the pair, and
 `boundary` is one hook or a tuple of two, as for
 [`fill_ghosts!`](@ref). It returns `((schedule_a, schedule_b), passes,
-converged)`.
+converged)`. A [`SetGroup`](@ref) (M25) adapts the same way, `initial`
+one callback for every member or a tuple of one per member, `flags`
+receiving the group, `atlas` as for the first form; it returns the
+tuple of the members' schedules.
 
 Several field sets over one forest adapt together through the third
 form, so that the criterion may read all of them and every set is
@@ -1562,30 +1602,52 @@ function adapt_to_initial_data!(pair::RotationPair, operators::Operators;
                                 initial, flag=nothing, flags=nothing,
                                 buffer::Integer=0, maxpasses::Integer=10,
                                 boundary=nothing)
-    criterion = adapt_criterion(flag, flags)
     inits = initial isa Tuple ? initial : (initial, initial)
     length(inits) == 2 || throw(ArgumentError(
         "initial for a RotationPair is one callback for both sets or a tuple of two, " *
         "one per set; got a tuple of $(length(inits))"))
-    a, b = pair.a, pair.b
-    forest = a.forest
-    schedules = (GhostSchedule(a, operators), GhostSchedule(b, operators))
-    fill_by_coordinates!(inits[1], a)
-    fill_by_coordinates!(inits[2], b)
+    build() = (GhostSchedule(pair.a, operators), GhostSchedule(pair.b, operators))
+    return adapt_members!(pair, build, inits, adapt_criterion(flag, flags), buffer,
+                          maxpasses, boundary)
+end
 
+# The group form (M25): the same cycle over a `SetGroup`'s members, filled
+# as a group, since a member's ghosts across a glue that exchanges axes are
+# another member's data.
+function adapt_to_initial_data!(group::SetGroup, operators::Operators;
+                                initial, flag=nothing, flags=nothing,
+                                buffer::Integer=0, maxpasses::Integer=10,
+                                boundary=nothing, atlas=nothing)
+    M = length(group)
+    inits = initial isa Tuple ? initial : ntuple(_ -> initial, M)
+    length(inits) == M || throw(ArgumentError(
+        "initial for a SetGroup is one callback for every member or a tuple of one " *
+        "per member, $M; got a tuple of $(length(inits))"))
+    build() = GhostSchedule(group, operators; atlas=atlas)
+    return adapt_members!(group, build, inits, adapt_criterion(flag, flags), buffer,
+                          maxpasses, boundary)
+end
+
+# The cycle of a pair or a group: every member filled with its initial
+# data, the whole filled before the criterion runs, regridded together.
+function adapt_members!(x, build, inits, criterion, buffer, maxpasses, boundary)
+    sets = members_of(x)
+    forest = first(sets).forest
+    refill() = foreach((init, fs) -> fill_by_coordinates!(init, fs), inits, sets)
+    schedules = build()
+    refill()
     for pass in 1:maxpasses
-        fill_ghosts!(pair, schedules; boundary=boundary)
-        changed = regrid!(forest, pair => schedules; flags=criterion(pair),
-                          buffer=buffer, boundary=boundary, transfer=false)
-        schedules = (GhostSchedule(a, operators), GhostSchedule(b, operators))
-        fill_by_coordinates!(inits[1], a)
-        fill_by_coordinates!(inits[2], b)
+        fill_ghosts!(x, schedules; boundary=boundary)
+        changed = regrid!(forest, x => schedules; flags=criterion(x), buffer=buffer,
+                          boundary=boundary, transfer=false)
+        schedules = build()
+        refill()
         if !changed
-            fill_ghosts!(pair, schedules; boundary=boundary)   # unified, as above
+            fill_ghosts!(x, schedules; boundary=boundary)   # unified, as above
             return (schedules, pass, true)
         end
     end
-    fill_ghosts!(pair, schedules; boundary=boundary)
+    fill_ghosts!(x, schedules; boundary=boundary)
     return (schedules, Int(maxpasses), false)
 end
 
@@ -1683,6 +1745,7 @@ end
 
 adapted_forest(fs::FieldSet) = fs.forest
 adapted_forest(pair::RotationPair) = pair.a.forest
+adapted_forest(group::SetGroup) = first(group.sets).forest
 adapted_forest(sets::Tuple) = first(sets).forest
 
 """

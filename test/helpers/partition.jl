@@ -55,7 +55,7 @@ function transfer_set(groups, offset)
     for g in groups
         st = map(s -> (s.targetfirst, Vector(s.srcstart), Matrix(s.weights)), g.stencils)
         for t in 1:ntransfers(g)
-            push!(out, (g.kind, g.factorcol, st, Int(g.targetblocks[t]) + offset,
+            push!(out, (g.kind, g.mapcol, st, Int(g.targetblocks[t]) + offset,
                         Int(g.sourceblocks[t]) + offset))
         end
     end
