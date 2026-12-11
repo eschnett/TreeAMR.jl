@@ -33,11 +33,14 @@
 # name the whole suite runs in that environment, as `jobs/gpu.toml` does
 # on an H200.
 #
-# `cuda` and `metal` are recognized. A backend that is named but not
-# functional is reported and skipped rather than failing: the point is
-# to make running on real hardware easy, not to make its absence an
-# error. `jobs/gpu.toml` does exactly this on Symmetry's H200
-# partition, which is where the Float64 CUDA numbers come from.
+# `cuda`, `metal` and `amdgpu` are recognized. A backend that is named
+# but not functional is reported and skipped rather than failing: the
+# point is to make running on real hardware easy, not to make its
+# absence an error. `jobs/gpu.toml` does exactly this on Symmetry's H200
+# partition, which is where the Float64 CUDA numbers come from. For
+# `amdgpu` the environment gets AMDGPU 2.8, the last release on
+# KernelAbstractions 0.9, which uses the system ROCm (`module load
+# rocm`); that is how it passes on Frontier's MI250X (HISTORY.md, M6).
 
 using KernelAbstractions: CPU, get_backend, supports_float64, @kernel, @index
 
@@ -60,8 +63,10 @@ if GPU_NAME == "cuda"
     using CUDA
 elseif GPU_NAME == "metal"
     using Metal
+elseif GPU_NAME == "amdgpu"
+    using AMDGPU
 elseif !isempty(GPU_NAME)
-    error("TREEAMR_TEST_BACKEND must be \"cuda\" or \"metal\", got \"$GPU_NAME\"")
+    error("TREEAMR_TEST_BACKEND must be \"cuda\", \"metal\" or \"amdgpu\", got \"$GPU_NAME\"")
 end
 
 # Which backends to test, and in which element types. A device without
@@ -83,6 +88,7 @@ gpu_types(types) = Tuple(T for T in types if GPU_ONLY_T in ("", string(T)))
 const BACKENDS = let out = Any[]
     device = GPU_NAME == "cuda" ? (CUDA.functional() ? CUDABackend() : nothing) :
              GPU_NAME == "metal" ? (Metal.functional() ? MetalBackend() : nothing) :
+             GPU_NAME == "amdgpu" ? (AMDGPU.functional() ? ROCBackend() : nothing) :
              nothing
     device !== nothing && get(ENV, "TREEAMR_TEST_DEVICE_ONLY", "") == "1" ||
         push!(out, ("CPU", CPU(), gpu_types((Float64, Float32))))
