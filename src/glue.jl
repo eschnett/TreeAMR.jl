@@ -126,7 +126,10 @@ function upload_glue(plan::GluePlan, backend)
 end
 
 # The buffers for `n` points of `nv` variables each way, made or remade
-# when the size changes.
+# when the size changes. New ones are synchronized before a receive is
+# posted into them, as a new stage buffer is (`new_stagebuffer`): an
+# allocation on a device is ordered on its stream, and MPI writes outside
+# it.
 function glue_buffers!(plan::GluePlan{T}, backend, comm, nv::Int) where {T}
     bufs = plan.buffers::GlueBuffers
     nsend, nrecv = length(plan.sendsource) * nv, length(plan.recvtarget) * nv
@@ -136,6 +139,7 @@ function glue_buffers!(plan::GluePlan{T}, backend, comm, nv::Int) where {T}
         staged = hoststaging(comm, bufs.send)
         bufs.wiresend = staged ? Vector{T}(undef, nsend) : bufs.send
         bufs.wirerecv = staged ? Vector{T}(undef, nrecv) : bufs.recv
+        synchronize(backend)
     end
     return bufs
 end
@@ -1239,7 +1243,7 @@ function glue_means(forest::Forest{D}, layouts::Vector, memberof, backend) where
 end
 
 # The buffers of a run of `nv` variables, made or remade when the count
-# changes.
+# changes, and synchronized when they are, as `glue_buffers!`'s are.
 function mean_buffers!(g::GlueMeans, ::Type{T}, backend, comm, nv::Int) where {T}
     bufs = g.buffers
     if bufs.means === nothing || bufs.nvars != nv
@@ -1251,6 +1255,7 @@ function mean_buffers!(g::GlueMeans, ::Type{T}, backend, comm, nv::Int) where {T
         bufs.wiresend = staged ? Vector{T}(undef, nv * ns) : vec(bufs.send)
         bufs.wirerecv = staged ? Vector{T}(undef, nv * nr) : vec(bufs.recv)
         bufs.nvars = nv
+        synchronize(backend)
     end
     return bufs
 end
