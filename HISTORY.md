@@ -1024,6 +1024,24 @@ M12 was decided with Erik, after M7 and before M9b.
   side; `bench/symmetry_gpu.sh` is the cluster job that runs both.
   *(Done.)*
 
+- **AMD, on Frontier** (2026-12-10, Erik's request). `gpu_tests.jl`
+  learned `TREEAMR_TEST_BACKEND=amdgpu` (`AMDGPU.jl`, `ROCBackend()`),
+  and passes in the gate tier on one GCD of an MI250X, device only, a
+  process per type: **1040** checks in `Float64` in 417 s and **1036**
+  in `Float32` in 406 s (OLCF job 6145873, Julia 1.13.5, `main` at
+  0.3.8). The H200 takes 540 / 579 s for the same runs. TreeAMR allows
+  KernelAbstractions 0.9 only (M18 in `PLAN.md`), and AMDGPU 2.11 and
+  later need 0.10, so the resolver takes **AMDGPU 2.8.0** with
+  KernelAbstractions 0.9.48; that version finds the system ROCm itself
+  (`module load rocm/7.0.2`) and needs no ROCm artifacts. AMDGPU
+  reports `gpu_mean_gather_kernel!` as starting "global hostcalls"
+  (`malloc_hostcall`, in 2D and 3D, both types): something in that
+  kernel allocates on the device, which costs on AMD and is not yet
+  explained **(open)**. Frontier is reached only through Erik, by a
+  Globus relay of bundles (a code snapshot, a `prepare.sh` for the login
+  node and batch scripts) that he submits; SimLaunch has no Frontier
+  site yet.
+
 ### M8 — Every centering, per-field-set ghost width, conservation, Burgers
 
 - **M8 — Every centering, per-field-set ghost width, conservation,
