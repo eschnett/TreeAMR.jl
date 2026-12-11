@@ -394,6 +394,15 @@ Symmetry's H200s and on Trillium's H100s alike). A spec names a recipe
 only to compare MPI libraries. The checkpoint jobs and
 benchmarks moved to TreeIOHDF5's `bench/`.
 
+Frontier (OLCF) is reached only through Erik, who carries SimLaunch's
+bundles over with Globus and submits them there: `jobs/gpu-frontier.toml`
+(the device tests on two GCDs) and `jobs/mpi-gpu-frontier.toml` (the
+MPI+GPU run on a node's eight GCDs, each rank count a run, compared by
+`test/mpi_device_tests.jl` from the runs' files). Check a Frontier spec
+with `simlaunch submit <study> <spec> --site frontier --dry-run`, and
+leave `prepare` and the real `submit` for Frontier to Erik: `prepare`
+writes a bundle into the relay.
+
 `bench/collectives.jl` times the collectives `interpolate!` makes, at its
 sizes, in synchronized windows with percentiles; `jobs/collectives.toml`
 runs it on four of Symmetry's nodes under each MPI and collective

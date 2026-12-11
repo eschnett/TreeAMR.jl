@@ -1039,7 +1039,17 @@ M12 was decided with Erik, after M7 and before M9b.
   on the device. Frontier is reached only through Erik, by a
   Globus relay of bundles (a code snapshot, a `prepare.sh` for the login
   node and batch scripts) that he submits; SimLaunch has no Frontier
-  site yet.
+  site yet. The next day it had one, and the same runs from a spec,
+  `jobs/gpu-frontier.toml`, one after the other on one GCD, passed again
+  on the same code (OLCF job 6156150, 2026-12-11; AMDGPU 2.8.0,
+  KernelAbstractions 0.9.48, Julia 1.13.5): 1040 checks in `Float64`,
+  1036 in `Float32`. Since Frontier charges a job for its whole node,
+  the spec then put the two runs side by side, a GCD each, and
+  `jobs/mpi-gpu-frontier.toml` became the MPI+GPU acceptance run on a
+  node's eight GCDs: the device workload (`amdgpu` now among its
+  backends) at 2, 4 and 8 ranks, staged and direct, under Cray MPICH,
+  each rank count a run of the job and compared afterwards by
+  `mpi_device_tests.jl` from the runs' files. Neither form has run yet.
 
   *The allocation* (found the same day, from the laptop). The flagged
   instances are exactly those of stage A on a forest that applies no

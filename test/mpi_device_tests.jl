@@ -12,8 +12,8 @@
 # owners.
 #
 # In a scratch environment that develops this checkout and adds MPI,
-# KernelAbstractions, SHA and the device package (Metal here, CUDA on
-# a cluster; see `jobs/mpi-gpu.toml`):
+# KernelAbstractions, SHA and the device package (Metal here, CUDA or
+# AMDGPU on a cluster; see `jobs/mpi-gpu.toml`):
 #
 #     TREEAMR_TEST_BACKEND=metal julia --project=<env> test/mpi_device_tests.jl
 #     TREEAMR_TEST_BACKEND=cuda TREEAMR_TEST_RANKS="2 4" \
@@ -21,12 +21,24 @@
 #
 # `TREEAMR_TEST_RANKS` lists the rank counts (default "2 3"). The
 # launcher is `MPI.mpiexec()` of the environment's MPI binary.
+#
+# Given arguments, it starts nothing and compares the outputs of runs
+# that someone else started, the serial run's first, each written with
+# `TREEAMR_TEST_OUTPUT` (`mpi_device_workload.jl`): on Frontier each rank
+# count is an `srun` step of the job, which a process inside another
+# step cannot start (`jobs/mpi-gpu-frontier.toml`). An argument is the
+# output file, or a SimLaunch run's directory, which stands for the
+# `workload.txt` of its newest job directory (`NNN-<job>`, numbered in
+# the order the jobs ran):
+#
+#     julia --project=<env> test/mpi_device_tests.jl serial.txt n2.txt n4.txt
 
 using Test
 using MPI: MPI
 
 const WORKLOAD = joinpath(@__DIR__, "mpi_device_workload.jl")
 const RANKCOUNTS = parse.(Int, split(get(ENV, "TREEAMR_TEST_RANKS", "2 3")))
+const OUTPUTS = copy(ARGS)               # the runs to compare, if given
 
 function workload(n; timeout=1800)
     project = Base.active_project()
@@ -39,8 +51,9 @@ function workload(n; timeout=1800)
     end
     # The launcher's environment carries its library paths, which `setenv`
     # keeps; the backend, the type and the device-awareness setting are
-    # added to it.
-    cmd = addenv(cmd, [k => v for (k, v) in ENV if startswith(k, "TREEAMR_")]...)
+    # added to it. The lines are read from standard output, not from a file.
+    cmd = addenv(cmd, [k => v for (k, v) in ENV
+                       if startswith(k, "TREEAMR_") && k != "TREEAMR_TEST_OUTPUT"]...)
     out, err = IOBuffer(), IOBuffer()
     start = time()
     proc = run(pipeline(cmd; stdout=out, stderr=err); wait=false)
@@ -52,6 +65,17 @@ function workload(n; timeout=1800)
     success(proc) || error("the device workload at -n $n failed:\n" * String(take!(err)))
     @info "device workload" ranks = n seconds = round(time() - start; digits=1)
     return split(String(take!(out)), '\n'; keepempty=false)
+end
+
+# A run's lines from its output file, or from the `workload.txt` of the
+# newest job directory of a SimLaunch run's directory.
+function output(path)
+    if isdir(path)
+        jobs = sort!(filter(isdir, readdir(path; join=true)))
+        isempty(jobs) && error("$path has no job directories")
+        path = joinpath(last(jobs), "workload.txt")
+    end
+    return filter(!isempty, readlines(path))
 end
 
 function mismatches(ref, out, rtol)
@@ -88,12 +112,12 @@ atexit() do
 end
 
 @testset "A distributed device run prints what a serial device run prints" begin
-    serial = workload(0)
+    serial = isempty(OUTPUTS) ? workload(0) : output(first(OUTPUTS))
     header = split(first(serial))
     @test header[1:3] == ["#", "ranks", "1"]
-    backend, T, deviceaware = header[5], header[7], header[9] == "true"
+    backend, T = header[5], header[7]
     rtol = T == "Float32" ? 1e-5 : 1e-12
-    @info "reference" backend T deviceaware lines = length(serial)
+    @info "reference" backend T lines = length(serial)
     @test count(l -> occursin(" state ", l), serial) >= 4
     @test "B2 conserved true" in serial
     @test "M conserved true" in serial
@@ -102,9 +126,18 @@ end
     @test count(l -> occursin(r" unified true$", l), serial) >= 3
     @test !any(l -> occursin(r" unified false$", l), serial)
     @test count(startswith("# pending until M22 step "), serial) == 0
-    for n in RANKCOUNTS
-        out = workload(n)
-        @test split(first(out))[1:3] == ["#", "ranks", string(n)]
+    # Each run's rank count, backend and path are read from its own first
+    # line; a run that was started here must have the rank count asked for.
+    runs = isempty(OUTPUTS) ? ((n, workload(n)) for n in RANKCOUNTS) :
+           ((nothing, output(path)) for path in OUTPUTS[2:end])
+    @test isempty(OUTPUTS) || length(OUTPUTS) >= 2
+    for (want, out) in runs
+        h = split(first(out))
+        @test h[1:2] == ["#", "ranks"] && h[4:8] == header[4:8]
+        n = parse(Int, h[3])
+        @test n > 1 && (want === nothing || n == want)
+        deviceaware = h[9] == "true"
+        isempty(OUTPUTS) || @info "distributed run" ranks = n deviceaware
         bad = mismatches(serial, out, rtol)
         isempty(bad) || foreach(l -> @info("mismatch at -n $n", l), bad)
         @test isempty(bad)
