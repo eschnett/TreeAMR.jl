@@ -7861,7 +7861,13 @@ The ideas that span several files and are easy to violate:
   selecting the axis's paired sum or stage A's (M22, *Seams* and
   *Glues* under [Closed blocks](#closed-blocks)): it writes a variable
   from several values, which an in-place transfer would race on, so it
-  gathers into a buffer and writes back, behind a barrier.
+  gathers into a buffer and writes back, behind a barrier. A table it
+  leaves unread is still passed with the element type it would have
+  (stage A's variable tables, unread where no map turns, are its points'
+  own `Int32` member columns): a float stand-in compiles the `Int` of a
+  variable as a float conversion, whose `InexactError` boxes the value,
+  a device allocation that AMDGPU reports as a malloc hostcall
+  ([HISTORY.md](HISTORY.md#m6--gpu), *AMD, on Frontier*).
 - **The copy kernels launch flat on a device, shaped on the CPU**
   (see "The copy kernels on a device"). `transfer_kernel!`,
   `scatter_kernel!` and `gather_kernel!` take a `shape` first and read
