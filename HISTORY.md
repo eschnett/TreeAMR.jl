@@ -1118,8 +1118,11 @@ M12 was decided with Erik, after M7 and before M9b.
   rounds on the laptop: 89.0, 87.5 and 90.7 s with 1851 roots against
   89.5, 89.6 and 89.7 s with 1853 for `main`, one CPU instance of the
   kernel fewer (four before, three after), and the same output.
-  That AMDGPU no longer reports the hostcall is for the next Frontier
-  run to confirm **(open)**.
+  Frontier confirmed it: `jobs/gpu-frontier.toml` on `main` at
+  `6314bbf`, which has the fix (OLCF job 6161598, 2026-12-11, AMDGPU
+  2.8.0), passed 1056 checks in `Float64` in 423 s and 1052 in `Float32`
+  in 448 s, and AMDGPU reported no hostcall; job 6156150, on the code
+  before the fix, still had.
 
 ### M8 — Every centering, per-field-set ghost width, conservation, Burgers
 
