@@ -10,6 +10,7 @@
 # This file's definitions are in `helpers/interpolate.jl`.
 
 using TreeAMR: query_stencil, stencil_hits, lagrange_weights, PointGeometry
+using InteractiveUtils: code_llvm
 
 @testset "locate_point finds the finest leaf holding the point: D=$D" for
         D in (1, 2, 3)
@@ -456,6 +457,66 @@ end
     @test_throws "located in another forest" interpolate(other, pts, Lagrange(4))
     refine!(forest, [forest.leaves[end]])
     @test_throws "Locate them again" interpolate(fs, pts, Lagrange(4))
+end
+
+@testset "Locating on patches compiles no read of a fold a table lacks: $name, $how" for
+        (name, forest) in (("thirteen-patch ball", ball_forest(thirteen_ball(2, 1, 1); N=4)),
+                           ("half seven-patch ball",
+                            reduced_forest(reduced_ball(seven_ball(2, 1), :half)))),
+        (how, atlas, xs) in (("PatchPoint", nothing, [PatchPoint((0.1, 0.2, 0.3), 1)]),
+                             ("atlas", IdentityAtlas{3}(), [(0.1, 0.2, 0.3)]))
+    # A forest of patches without a symmetry of its own patches (M21) has
+    # a patch table of five-element entries, no face folds. Reading the
+    # folds' sixth element anyway compiled, on the CPU, to a boxed tuple
+    # and a checked field access that was never executed there, since
+    # such a forest's points never take the fold path; a device cannot
+    # compile it at all (`ijl_get_nth_field_checked`), so every location
+    # on the full ball failed on CUDA while the reduced balls worked. The
+    # LLVM code of the location kernel's body says so without a device:
+    # no dynamic field access, no allocation and no dynamic call, with a
+    # table of folds or without one.
+    T = Float64
+    table = TreeAMR.patch_table(T, forest)
+    @test TreeAMR.has_folds(table) == TreeAMR.symmetric_patches(forest) ==
+          (name != "thirteen-patch ball")
+    g = PointGeometry(T, forest)
+    leaves = TreeAMR.todevice(CPU(), forest.leaves)
+    V = Vector{NTuple{3,T}}
+    sigs = ((TreeAMR.patch_fold, (typeof(table), NTuple{3,T}, Int)),
+            (TreeAMR.locate_one!, (Vector{Int32}, Vector{Int32}, V, V, Vector{UInt8},
+                                   Vector{Bool}, typeof(xs), typeof(leaves), typeof(g),
+                                   typeof(table), typeof(atlas), Int)))
+    for (f, types) in sigs
+        ir = sprint(io -> code_llvm(io, f, types; debuginfo=:none))
+        @test !occursin("get_nth_field", ir)
+        @test !occursin(r"gc_\w*alloc", ir)
+        @test !occursin(r"apply_generic|jl_invoke", ir)
+    end
+end
+
+@testset "The chain rule through an atlas compiles no dead order's MethodError: O=$O" for
+        O in 0:2
+    # A requested multi-index's order is known at run time only, so the
+    # chain rule's kernel compiles the branch of every order. Its Hessian
+    # was `nothing` below order 2, and the second-order branch indexed it:
+    # a `MethodError` never thrown on the CPU, which no device compiles,
+    # so a forest without folds (the full ball) failed to interpolate
+    # first derivatives through an atlas on a device once its points were
+    # located. The folded kernel's zero Hessian is now both kernels'.
+    T = Float64
+    ms = multi_indices(Val(3), O)
+    for (f, types) in ((TreeAMR.chain_point!,
+                        (Array{T,3}, Array{T,3}, Vector{NTuple{3,T}}, Vector{Int32},
+                         Vector{Bool}, IdentityAtlas{3}, Val{ms}, Val{O}, T, Int)),
+                       (TreeAMR.chain_folded_point!,
+                        (Array{T,3}, Array{T,3}, Vector{NTuple{3,T}}, Vector{Int32},
+                         Vector{UInt8}, Vector{Bool}, IdentityAtlas{3}, NTuple{2,Int},
+                         Val{ms}, Val{O}, T, Int)))
+        ir = sprint(io -> code_llvm(io, f, types; debuginfo=:none))
+        @test !occursin("methoderror", ir)
+        @test !occursin(r"gc_\w*alloc", ir)
+        @test !occursin(r"apply_generic|jl_invoke", ir)
+    end
 end
 
 @testset "A grid gives the values of its points passed as an array, bit for bit: $name" for

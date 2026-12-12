@@ -580,6 +580,20 @@ function patch_table(::Type{T}, forest::Forest{D}) where {T,D}
     return [(e..., face_folds(T, forest, p)) for (p, e) in enumerate(entries)]
 end
 
+# Whether a patch table's entries carry face folds (M21), from its type
+# alone: a symmetric forest's entries have six elements, any other
+# forest's five, and a brick has no table. A kernel chooses the fold path
+# by this, so that a table without folds never compiles a read of a sixth
+# element, which a device cannot compile (`CODE.md`, "Symmetries on
+# patches").
+has_folds(::Nothing) = false
+has_folds(::AbstractVector{E}) where {E} = E <: NTuple{6,Any}
+
+# The fold of an entry's face `i` (`2(d - 1) + side`), or `nothing` for an
+# entry without folds, whose every face lets a point out.
+@inline entry_fold(entry::NTuple{6,Any}, i::Int) = tuple_pick(entry[6], i)
+@inline entry_fold(entry::NTuple{5,Any}, i::Int) = nothing
+
 # How a point past one face of a patch folds (M21), plain bits for a
 # kernel: `kind` 1 for a mirror of label `label`, 2 for a turned glue
 # into patch `q`, by `turn` quarter turns, where the chart position is
@@ -634,8 +648,10 @@ end
         ext = entry[1]
         d, side = outside_face(x, ext)
         d == 0 && return x, q, mask, turn % 4, true
-        f = tuple_pick(entry[6], 2(d - 1) + side)
-        if f.kind == 1
+        f = entry_fold(entry, 2(d - 1) + side)
+        if f === nothing
+            return x, q, mask, turn % 4, false
+        elseif f.kind == 1
             x = mirror_coordinate(x, d, side == 1 ? ext[d][1] : ext[d][2])
             mask |= 1 << (Int(f.label) - 1)
         elseif f.kind == 2
@@ -1738,7 +1754,7 @@ end
     gp, x, p, known = point_geometry(g, table, xs[j])
     ξs[j] = x
     patch[j] = Int32(p)
-    if g.patched && known && table !== nothing
+    if has_folds(table) && g.patched && known
         locate_folded!(leaf, ys, codes, inside, leaves, g, table, x, p, Int32(0), j)
         return nothing
     end
@@ -1793,7 +1809,7 @@ end
     ξs[j] = ξ
     patch[j] = p % Int32
     m0, t0 = located_symmetry(c)
-    if g.patched && known && table !== nothing
+    if has_folds(table) && g.patched && known
         locate_folded!(leaf, ys, codes, inside, leaves, g, table, ξ, p, Int32(-2), j, m0,
                        t0)
         return nothing

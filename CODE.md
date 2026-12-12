@@ -4682,8 +4682,12 @@ multi_indices(Val(D), maxorder)
   needs `P ≥ 2`), and the calling rank maps them in a second launch over
   the points (`chain_kernel!`), `∂ᵢu = Kᵃᵢ ∂ₐũ` and `∂ᵢ∂ⱼu = Kᵃᵢ Kᵇⱼ
   ∂ₐ∂ᵦũ − (Kᵃₖ Hᵏ_bc Kᵇᵢ Kᶜⱼ) ∂ₐũ` with `K = J⁻¹` inverted in `T` in
-  closed form for `D ≤ 3`. The map is exact, so the rates are the chart
-  ones: on Q₃ data through affine maps in 2D and 3D, `xᵢ = sinh ξᵢ` and
+  closed form for `D ≤ 3`. A multi-index's order is known at run time
+  only, so the kernel compiles every order's branch: below order 2 it
+  takes a zero Hessian and below order 1 the identity (`chain_factors`),
+  never `nothing`, whose indexing in a dead branch compiles to a
+  `MethodError` that no device compiles. The map is exact, so the rates
+  are the chart ones: on Q₃ data through affine maps in 2D and 3D, `xᵢ = sinh ξᵢ` and
   a shear `x₂ = ξ₂ + cξ₁²`, against the inverse map differentiated by
   hand, the value agrees to `1e-15`, the first derivatives to `2e-14`
   and the second to `1e-12` (`atlas_tests.jl`). A fold's signs apply to
@@ -5520,6 +5524,24 @@ along the plane's normal an even-`n` stencil, which switches at the
 node, takes the upper side's points and its image the lower side's, so
 the derivatives along the normal differ there by their interpolation
 error, as at a brick's mirror (`2 × 10⁻⁶` on the strip).
+
+**A forest without folds compiles no fold.** Only a symmetric forest's
+patch table carries the face folds, as a sixth element of each entry; a
+forest of patches without a symmetry of its own patches, the full ball,
+has entries of five. Which entries a table has is known from its type
+(`has_folds`), and the location kernel takes the fold path by that,
+never by the geometry's run-time `patched` flag alone, while
+`patch_fold` reads an entry's folds through `entry_fold`, which is "no
+fold" for an entry without them. A run-time choice compiles both
+branches: reading a sixth element that is not there compiled on the CPU
+to a boxed tuple and a checked field access that never ran, since such
+a forest's points never reach the fold, and no device compiles that
+(`ijl_get_nth_field_checked`). The full ball could not locate a point
+on a device while the reduced balls could. `interpolate_tests.jl` reads
+the LLVM code of `patch_fold` and of both `locate_one!` methods, with a
+table of folds and without, for any dynamic field access, allocation or
+dynamic call, which needs no device
+([HISTORY.md](HISTORY.md#m21--symmetries-on-patches)).
 
 **Counting needs nothing new.** With the trapezoid's weights a seam
 point is half on each of its faces and its orbit's halves make one
@@ -8456,7 +8478,13 @@ points, against the host.
 `interpolate_tests.jl` also holds the grids (M19): their values those of
 `collect(grid)` bit for bit, a line and a plane in 3D included, and
 their points those their constructors describe; `element_interpolate_tests.jl`
-the element lattice; `patch_tests.jl` the `PatchGrid`.
+the element lattice; `patch_tests.jl` the `PatchGrid`. It also holds,
+since CI has no device to try them, the location kernel's body on a
+forest of patches with and without face folds (the full thirteen-patch
+ball and a reduced seven-patch one, `PatchPoint`s and an atlas) and the
+chain rule's at orders 0–2, read as LLVM code on the CPU for a dynamic
+field access, an allocation, a `MethodError` or a dynamic call, any of
+which a device refuses to compile ("Symmetries on patches").
 `atlas_tests.jl` holds the atlas (M19): physical derivatives to second
 order against inverse maps differentiated by hand (`inverse_derivs` in
 `helpers/interpolate.jl`), for affine, `sinh` and shear maps;
