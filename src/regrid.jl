@@ -974,7 +974,8 @@ end
 function glue_read_leaves(forest::Forest, sets)
     reads = Int[]
     for p in sets
-        scheds = p.first isa FieldSet ? (first(set_schedule_hook(p.second)),) : p.second
+        scheds = p.first isa FieldSet ? (first(set_schedule_hook(p.second)),) :
+                 first(members_schedules_hooks(p.first, p.second))
         scheds === nothing && continue
         for (fs, sched) in zip(members_of(p.first), scheds)
             sched isa GhostSchedule && interpolates(forest, fs.glue) || continue
@@ -1047,6 +1048,14 @@ end
 # wrong field set's.
 function check_regrid(forest::Forest{D}, sets, flags, buffer::Integer, transfer::Bool,
                       boundary) where {D}
+    # A tuple of hooks is a group's or a pair's, and belongs in its element:
+    # the call's `boundary` is the fallback of every set that brings no hook
+    # of its own, which a tuple fits none of (AMR-22).
+    boundary isa Tuple && throw(ArgumentError(
+        "regrid!'s `boundary` is one hook, the one every set that brings none of its " *
+        "own is filled with; got a tuple of $(length(boundary)). A group or a " *
+        "RotationPair brings a hook per member in its own element, `group => " *
+        "(schedules, hooks)`, and a set its own as `fs => (schedule, hook)`."))
     layout = Any[transfer, Int(buffer), boundary === nothing]
     for p in sets
         p isa Pair && p.first isa Union{FieldSet,RotationPair,SetGroup} ||
@@ -1062,7 +1071,8 @@ function check_regrid(forest::Forest{D}, sets, flags, buffer::Integer, transfer:
             # pair is, since a member's ghosts across a glue that exchanges
             # axes are another member's data; then each member is moved with
             # its own schedule's operators.
-            g, scheds = p.first, p.second
+            g = p.first
+            scheds, hooks = members_schedules_hooks(g, p.second)
             M = length(g)
             scheds === nothing ||
                 scheds isa Tuple && length(scheds) == M &&
@@ -1072,7 +1082,7 @@ function check_regrid(forest::Forest{D}, sets, flags, buffer::Integer, transfer:
                 "before the transfer reading each member's ghosts across a glue out " *
                 "of another member; or `group => nothing` to resize its members only. " *
                 "Got a $(typeof(scheds)) for $M members"))
-            push!(layout, (:group, M))
+            push!(layout, (:group, M, hooks_layout(hooks)))
             for (m, fs) in enumerate(g.sets)
                 check_regrid_set!(layout, forest, fs, scheds === nothing ? nothing : scheds[m])
             end
@@ -1080,13 +1090,14 @@ function check_regrid(forest::Forest{D}, sets, flags, buffer::Integer, transfer:
             # A pair (M12) is filled as a pair before its transfers, since
             # each set's ghosts across the seam are the other's data; then
             # each set is moved with its own schedule's operators.
-            scheds = p.second
+            scheds, hooks = members_schedules_hooks(p.first, p.second)
             scheds isa Tuple{GhostSchedule,GhostSchedule} || throw(ArgumentError(
                 "a RotationPair is regridded with its two schedules, " *
-                "`pair => (schedule_a, schedule_b)`, one per set in the pair's order: " *
-                "the fill before the transfer reads each set's ghosts across the seam " *
-                "out of the other; got a $(typeof(scheds))"))
-            push!(layout, :pair)
+                "`pair => (schedule_a, schedule_b)`, one per set in the pair's order, " *
+                "or with them and its sets' hooks, `pair => ((schedule_a, schedule_b), " *
+                "hooks)`: the fill before the transfer reads each set's ghosts across " *
+                "the seam out of the other; got a $(typeof(scheds))"))
+            push!(layout, (:pair, hooks_layout(hooks)))
             check_regrid_set!(layout, forest, p.first.a, scheds[1])
             check_regrid_set!(layout, forest, p.first.b, scheds[2])
         else
@@ -1135,6 +1146,45 @@ set_schedule_hook(x) = throw(ArgumentError(
     "a field set is regridded as `fs => schedule`, `fs => (schedule, hook)` with a " *
     "boundary hook of its own, or `fs => nothing` to resize it only; got " *
     "`fs => ` a $(typeof(x))"))
+
+# The schedules and the members' own boundary hooks of a group's or a
+# pair's element (TreeGRRMHD's AMR-22), as `set_schedule_hook` is a set's:
+# `x => schedules`, `x => nothing` (a group only), or `x => (schedules,
+# hooks)` with `hooks` one hook for every member or a tuple of one per
+# member, as `fill_ghosts!(x, schedules; boundary = hooks)` takes them.
+# The two are told apart by the first entry, a schedule in the first form
+# and a tuple of them in the second, for a group of two members too.
+# Returns the schedules (or `nothing`) and the hooks as a tuple of one per
+# member, `nothing` for a member that brings none and so takes the call's
+# `boundary`, or `nothing` for the whole element when it brings no hooks.
+function members_schedules_hooks(x::Union{RotationPair,SetGroup}, s)
+    s isa Tuple{Union{Tuple,Nothing},Any} || return (s, nothing)
+    scheds, hooks = s
+    M = length(members_of(x))
+    what = x isa RotationPair ? "RotationPair" : "SetGroup"
+    scheds === nothing && hooks === nothing && return (s, nothing)
+    scheds === nothing && throw(ArgumentError(
+        "`$(x isa RotationPair ? "pair" : "group") => (nothing, hooks)` names boundary " *
+        "hooks for a $what with no schedules: its members are not filled before the " *
+        "regrid, so the hooks would never run. " *
+        (x isa RotationPair ? "Pass the pair's two schedules." :
+         "Write `group => nothing` to resize the members only, or pass their schedules.")))
+    hooks === nothing && return (scheds, nothing)
+    hooks isa Tuple || return (scheds, ntuple(_ -> hooks, M))
+    length(hooks) == M || throw(ArgumentError(
+        "the hooks of a $what's regrid are one hook for every member or a tuple of one " *
+        "per member, in the members' order, as `fill_ghosts!` takes them: got a tuple " *
+        "of $(length(hooks)) for $M members"))
+    return (scheds, hooks)
+end
+
+# The hook a set's or a group's fill before its transfer takes: the
+# element's own, a member without one taking the call's `boundary`.
+fill_hook(hook, boundary) = hook === nothing ? boundary : hook
+fill_hook(hooks::Tuple, boundary) = map(h -> fill_hook(h, boundary), hooks)
+
+# Which members bring a hook of their own, for the ranks to agree on.
+hooks_layout(hooks) = hooks === nothing ? () : map(h -> h === nothing, hooks)
 
 # The checks of one field set and its schedule (or `nothing`), adding what
 # the ranks must agree on to `layout`.
@@ -1214,21 +1264,29 @@ already holds stay valid, but **block indices do not survive**: slots
 are compacted, and [`blockkey`](@ref)`(fs, b)` is the only way to say
 which block is which.
 
-Over a forest with a rotating seam (M12) an element may also be
-`pair => (schedule_a, schedule_b)` for a [`RotationPair`](@ref): the
-pair is filled as a pair before its transfers, since each set's ghosts
-across the seam are the other's data, and each set then moves with its
-own schedule. A set whose layout is not symmetric in the seam's plane
-and has ghosts there is refused on its own, with that hint, unless it is
-only resized (`fs => nothing`). The transfers themselves never cross the
-seam, and a pair stays valid, since its sets' storage is replaced in
-place. The regridded mesh is conforming at the seam, as
-[`balance!`](@ref) leaves it. A [`SetGroup`](@ref) (M25) is regridded
-the same way, `group => schedules` with one schedule per member as
-`GhostSchedule(group, operators)` builds them, filled as a group before
-its members move, or `group => nothing` to resize its members only; a
-group interpolated across its glues keeps the leaves on a kinked glued
-face, as a set alone does.
+Over a forest with a rotating seam (M12) an element may also be `pair =>
+(schedule_a, schedule_b)` for a [`RotationPair`](@ref): the pair is
+filled as a pair before its transfers, since each set's ghosts across
+the seam are the other's data, and each set then moves with its own
+schedule; `pair => ((schedule_a, schedule_b), hooks)` fills it with its
+sets' own hooks, as for a group below. A set whose layout is not
+symmetric in the seam's plane and has ghosts there is refused on its
+own, with that hint, unless it is only resized (`fs => nothing`). The
+transfers themselves never cross the seam, and a pair stays valid, since
+its sets' storage is replaced in place. The regridded mesh is conforming
+at the seam, as [`balance!`](@ref) leaves it. A [`SetGroup`](@ref) (M25)
+is regridded the same way, `group => schedules` with one schedule per
+member as `GhostSchedule(group, operators)` builds them, filled as a
+group before its members move, or `group => nothing` to resize its
+members only; a group interpolated across its glues keeps the leaves on
+a kinked glued face, as a set alone does. A group whose members have
+boundary conditions of their own brings them as `group => (schedules,
+hooks)`, `hooks` one hook for every member or a tuple of one per member,
+in the members' order, as [`fill_ghosts!`](@ref)`(group, schedules;
+boundary = hooks)` takes them: the fill before the transfer is that
+call, and a member whose hook is `nothing` takes `boundary`, as a set
+without one does. `group => (nothing, hooks)` is refused, since a group
+only resized is never filled.
 
 The target of every transfer is the new block's **own** range, whatever
 the centering: along a vertex-like dimension its closed range, both face
@@ -1263,17 +1321,19 @@ points only, so it is not filled first and needs no hook.
 
 Ghosts are filled from each schedule before that set's transfer, because
 a prolongation stencil reads its parent's ghost layers; pass `boundary`
-if the domain has outer faces (neither periodic, reflecting nor outflow —
-those faces are filled by the schedule itself). A set whose boundary
+if the domain has outer faces (neither periodic, reflecting nor outflow
+— those faces are filled by the schedule itself). A set whose boundary
 condition differs from the others' — another `nvars`, which an
 [`AllVariables`](@ref) hook is checked against, or other data — brings
 its own hook as `fs => (schedule, hook)`, which replaces `boundary` for
-that set's fill. Write `fs => nothing` for a set
-that should only be **resized** — a computed quantity such as a flux,
-which the next right-hand side overwrites anyway, and whose ghost-free
-layout has no schedule to fill it from. Afterwards every schedule is
-stale and the state vector has changed length, so an application must
-rebuild both:
+that set's fill, and a group or a pair its members' hooks in its own
+element, as above. `boundary` itself is one hook, the fallback of every
+set that brings none; a tuple is refused, since it fits no set alone.
+Write `fs => nothing` for a set that should only be **resized** — a
+computed quantity such as a flux, which the next right-hand side
+overwrites anyway, and whose ghost-free layout has no schedule to fill
+it from. Afterwards every schedule is stale and the state vector has
+changed length, so an application must rebuild both:
 
 ```julia
 if regrid!(forest, fs => schedule; flags = flags, boundary = hook)
@@ -1375,8 +1435,7 @@ function regrid!(forest::Forest{D}, pairs;
             # Over a distributed forest this is the distributed fill, so a
             # parent's ghosts are current on its owner. A `RotationPair`
             # is filled as a pair before either of its sets moves (M12).
-            fill_ghosts!(fill.first, fill.second;
-                         boundary=(hook === nothing ? boundary : hook))
+            fill_ghosts!(fill.first, fill.second; boundary=fill_hook(hook, boundary))
         end
         stored = storedsize(forest.N, fs.G, staggers(fs))
         fresh = similar(fs.work, stored..., fs.nvars, length(newrange))
@@ -1467,10 +1526,14 @@ function regrid_steps(sets)
     steps = Tuple{FieldSet,Any,Any,Any}[]
     for (x, s) in sets
         if x isa Union{RotationPair,SetGroup}
-            # A group's (M25) as a pair's: the first member fills them all.
+            # A group's (M25) as a pair's: the first member fills them all,
+            # with the members' own hooks where the element brings them
+            # (AMR-22).
+            scheds, hooks = members_schedules_hooks(x, s)
             for (m, fs) in enumerate(members_of(x))
-                fill = m == 1 && s !== nothing ? x => s : nothing
-                push!(steps, (fs, s === nothing ? nothing : s[m], fill, nothing))
+                fill = m == 1 && scheds !== nothing ? x => scheds : nothing
+                push!(steps, (fs, scheds === nothing ? nothing : scheds[m], fill,
+                              m == 1 ? hooks : nothing))
             end
         else
             sched, hook = set_schedule_hook(s)
@@ -1638,8 +1701,10 @@ function adapt_members!(x, build, inits, criterion, buffer, maxpasses, boundary)
     refill()
     for pass in 1:maxpasses
         fill_ghosts!(x, schedules; boundary=boundary)
-        changed = regrid!(forest, x => schedules; flags=criterion(x), buffer=buffer,
-                          boundary=boundary, transfer=false)
+        # The hooks, one or one per member, go in the element (AMR-22);
+        # without a transfer nothing is filled, so they never run.
+        changed = regrid!(forest, x => (schedules, boundary); flags=criterion(x),
+                          buffer=buffer, transfer=false)
         schedules = build()
         refill()
         if !changed

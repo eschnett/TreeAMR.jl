@@ -650,6 +650,10 @@ unify!(u, (U, group), (UnifySchedule(U), UnifySchedule(group)))
 regrid!(forest, group => schedules; flags)
 ```
 
+Members with boundary conditions of their own bring them, one hook per
+member, in the group's element of `regrid!`, as `fill_ghosts!` takes
+them: `regrid!(forest, group => (schedules, (hook_x, hook_y)); flags)`.
+
 A group is refused, saying why, where a map carries a component onto
 one no member holds or a member's layout onto another's that does not
 match. Across a kinked glue an element on the glued face is averaged

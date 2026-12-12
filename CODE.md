@@ -2283,17 +2283,23 @@ component, interpolated across a kinked glue, cannot stand in for it.
   turned entry the ghosts are copies through the rule. `regrid!`'s
   guard holds for a group as for a set alone: no refinement boundary
   at a kinked entry, the leaves its members' glue stencils read kept.
-- *Regridding and the state.* `regrid!` takes `group => schedules`, one
-  per member, as it takes a pair (`regrid_steps`): the group filled
+- *Regridding and the state.* `regrid!` takes `group => schedules`,
+  one per member, as it takes a pair (`regrid_steps`): the group filled
   before its first member moves, each member moved with its own
   schedule, and the kept blocks' copies over the created ones through
   the group's tables and the members' new arrays; `group => nothing`
-  resizes the members only. `adapt_to_initial_data!` takes a group, its
-  cycle the pair's (`adapt_members!`). A group or a pair inside a tuple
-  of sets stands for its members, in order, in every tuple form of the
-  state functions (`member_sets`), a set index counting members, and
-  `unify!`, `isunified` and `unified_deviation` of such a tuple take the
-  group's tuple of schedules and unify it as a whole.
+  resizes the members only. A group whose members have boundary
+  conditions of their own brings them in its element, `group =>
+  (schedules, hooks)`, and a pair as `pair => ((schedule_a, schedule_b),
+  hooks)`: the fill before the transfer is `fill_ghosts!(x, schedules;
+  boundary = hooks)`, and a member whose hook is `nothing` takes the
+  call's `boundary` (`members_schedules_hooks`, TreeGRRMHD's AMR-22).
+  `adapt_to_initial_data!` takes a group, its cycle the pair's
+  (`adapt_members!`). A group or a pair inside a tuple of sets stands
+  for its members, in order, in every tuple form of the state functions
+  (`member_sets`), a set index counting members, and `unify!`,
+  `isunified` and `unified_deviation` of such a tuple take the group's
+  tuple of schedules and unify it as a whole.
 - *A chart set's declaration fields.* No keyword declaration can say
   what a patch-dependent mirror does, so a set with a chart index is
   declared by `components` only, and its `parity`, `rotation` and
@@ -4253,9 +4259,13 @@ the strongest available statement that nothing in it is fp64-dependent.
    brings its own, `fs => (schedule, hook)`: an `AllVariables` hook is
    checked against its set's `nvars`, so sets of different `nvars`
    cannot share one, and sets of different physics have different
-   boundary data. Whether a set has its own hook is part of what the
-   ranks agree on. `fs => (nothing, hook)` is refused, since a set only
-   resized is never filled.
+   boundary data. A group or a pair brings its members' hooks the same
+   way, in its own element ("Chart components and groups"). The call's
+   `boundary` is one hook: a tuple of them would be handed to every set
+   without one of its own, which it fits none of, so it is refused.
+   Whether a set or a member has its own hook is part of what the ranks
+   agree on. `fs => (nothing, hook)` and `group => (nothing, hooks)` are
+   refused, since a set only resized is never filled.
    For a staggered field the target of every transfer is the own range,
    closed along a vertex-like dimension, and a second stage gives a
    created block's copies of a point a kept block holds at the finest
