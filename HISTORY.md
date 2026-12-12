@@ -8969,6 +8969,10 @@ the companion interface, which TreeIOHDF5's next release follows.
 0.3.10 (2026-12-11) gives a group's and a pair's members their own
 boundary hooks in `regrid!`, `group => (schedules, hooks)` (TreeGRRMHD's
 AMR-22), and refuses a tuple as the call's `boundary`, which no release
-documented; it adds to the API, and so is a patch release. The
+documented; it adds to the API, and so is a patch release.
+0.3.11 (2026-12-12) compiles point location and the chain rule through
+an atlas on a device for a forest of patches without folds, the full
+thirteen-patch ball, which no release since 0.3.1 did; a fix, and so a
+patch release. The
 repository keeps no changelog;
 the release commit says what changed.
