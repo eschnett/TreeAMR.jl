@@ -5939,6 +5939,36 @@ M12 was decided with Erik, after M7 and before M9b.
     - *The downstreams* against the registered 0.3.1, each suite from
       its `main` in a scratch worktree; all pass ("Downstream checks"
       has the times).
+  - *The full ball on a device (2026-12-12).* TreeGeneralizedHarmonic's
+    solved head-on pair on the full thirteen-patch ball, no symmetry
+    reduced, failed on Symmetry's H200s within its first `M`: every
+    horizon find interpolates through the atlas, and the location kernel
+    did not compile on CUDA (`InvalidIRError`, a call to
+    `ijl_get_nth_field_checked` in `gpu_locate_kernel!` → `locate_one!`
+    → `locate_folded!` → `patch_fold`). `locate_one!` chose the fold
+    path by the geometry's run-time `patched` flag, so `patch_fold` was
+    compiled for a table of five-element entries too, where its read of
+    the folds, `entry[6]`, is out of bounds; on the CPU that branch
+    never ran. The earlier ball study on a device had passed because its
+    finds ran on the reduced octant ball, whose table has folds. In
+    every release since 0.3.1, which added the folds. The fold path is now chosen by the table's
+    type (`has_folds`) and `patch_fold` reads folds through
+    `entry_fold`. With location fixed, the next kernel failed the same
+    way on a forest without folds: `chain_point!`, M19's chain rule,
+    passed `H = nothing` below order 2 to `physical_derivative`, whose
+    second-order branch, compiled since the order is known at run time
+    only, indexed it (`jl_f_throw_methoderror`), since M19; the folded chain rule
+    already used a zero Hessian, and both now take it from
+    `chain_factors`. On the laptop's Metal the thirteen-patch ball in
+    `Float32` reproduced both failures, and with the fix located and
+    interpolated (orders 0–2, with and without an atlas, with an
+    `exclude` region) as the CPU did, bit for bit. The CPU's results are
+    unchanged: a forest without folds never took the fold path, and the
+    dead branches are the only code that changed. The guard is
+    `interpolate_tests.jl`, in the quick tier: the LLVM code of the
+    kernels' bodies on the CPU, for the full ball and a reduced one,
+    holds no dynamic field access, allocation, `MethodError` or dynamic
+    call, and without the fix it does.
 
 ### M22 — Closed blocks
 
@@ -8939,6 +8969,10 @@ the companion interface, which TreeIOHDF5's next release follows.
 0.3.10 (2026-12-11) gives a group's and a pair's members their own
 boundary hooks in `regrid!`, `group => (schedules, hooks)` (TreeGRRMHD's
 AMR-22), and refuses a tuple as the call's `boundary`, which no release
-documented; it adds to the API, and so is a patch release. The
+documented; it adds to the API, and so is a patch release.
+0.3.11 (2026-12-12) compiles point location and the chain rule through
+an atlas on a device for a forest of patches without folds, the full
+thirteen-patch ball, which no release since 0.3.1 did; a fix, and so a
+patch release. The
 repository keeps no changelog;
 the release commit says what changed.

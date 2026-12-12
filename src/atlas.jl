@@ -255,6 +255,20 @@ end
 @inline chart_H(atlas, ξ, p, ::Val{O}) where {O} =
     O >= 2 ? chart_hessian(atlas, ξ, p) : nothing
 
+# `K` and `H` at `ξ` in patch `p` for a kernel whose derivatives reach
+# order `O`. A multi-index's order is known at run time only, so
+# `physical_derivative` compiles every order's branch: a lower `O` gets a
+# zero Hessian and, at 0, the identity, which its derivatives never read.
+# `nothing` there would compile to a `MethodError` thrown in the dead
+# branch, which no device can compile.
+@inline function chain_factors(atlas, ξ::NTuple{D}, p, ::Val{O}, ::Type{T}) where {D,O,T}
+    K = O >= 1 ? chart_K(atlas, ξ, p, Val(O)) :
+        ntuple(a -> ntuple(i -> T(a == i), Val(D)), Val(D))
+    H = O >= 2 ? chart_H(atlas, ξ, p, Val(O)) :
+        ntuple(_ -> ntuple(_ -> ntuple(_ -> zero(T), Val(D)), Val(D)), Val(D))
+    return K, H
+end
+
 # The requested physical derivatives of point `j`, or `fill` for a point
 # outside.
 @inline function chain_point!(values, chartderivs, ξs, patches, inside, atlas, ::Val{MS},
@@ -268,8 +282,7 @@ end
     end
     ξ = ξs[j]
     p = Int(patches[j])
-    K = chart_K(atlas, ξ, p, Val(O))
-    H = chart_H(atlas, ξ, p, Val(O))
+    K, H = chain_factors(atlas, ξ, p, Val(O), eltype(values))
     for k in 1:length(MS), iv in 1:nv
         values[iv, k, j] = physical_derivative(chartderivs, iv, j, MS[k], K, H)
     end
@@ -326,14 +339,9 @@ end
     y = ys[j]
     D = length(y)
     q = Int(patches[j])
-    # The carried-back multi-index is known at run time only, so every order
-    # is compiled: a lower `O` gets a zero Hessian and, at 0, the identity,
-    # which its derivatives never read.
-    T = eltype(values)
-    K = O >= 1 ? chart_K(atlas, y, q, Val(O)) :
-        ntuple(a -> ntuple(i -> T(a == i), Val(D)), Val(D))
-    H = O >= 2 ? chart_H(atlas, y, q, Val(O)) :
-        ntuple(_ -> ntuple(_ -> ntuple(_ -> zero(T), Val(D)), Val(D)), Val(D))
+    # The carried-back multi-index is known at run time only, as every
+    # multi-index is (`chain_factors`).
+    K, H = chain_factors(atlas, y, q, Val(O), eltype(values))
     # The fold's map (M21, M24): the mirrors of the labels in the code's
     # low bits, then its quarter turns in the plane of labels `plane`, with
     # `x = M x′` the point and the image it was folded to. Each requested
