@@ -40,6 +40,9 @@ time = "20:00"
 [site.fir]
 time = "20:00"
 
+[site.rorqual]
+time = "20:00"
+
 [site.nibi]
 time = "20:00"
 

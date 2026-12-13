@@ -1,9 +1,9 @@
 # The MPI+GPU acceptance run of M7 step 8 on one GPU node (four H200s on
-# Symmetry, four H100s on Trillium's GPU cluster): the distributed mesh on
-# CUDA, one rank per GPU, every rank count against the serial run on the
-# same backend, through host staging and with the device buffers handed to
-# MPI directly; then the weak-scaling benchmark of step 7 on the device,
-# where the cost of the two paths is measured.
+# Symmetry, four H100s on Trillium's GPU cluster, on Fir and on Rorqual):
+# the distributed mesh on CUDA, one rank per GPU, every rank count against
+# the serial run on the same backend, through host staging and with the
+# device buffers handed to MPI directly; then the weak-scaling benchmark of
+# step 7 on the device, where the cost of the two paths is measured.
 #
 #     simlaunch snapshot . --study <study>
 #     simlaunch prepare <study> --site symmetry --spec jobs/mpi-gpu.toml
@@ -20,12 +20,19 @@
 # host staging always runs; the direct one needs a CUDA-aware MPI. Both
 # run under the site's default recipe, the standard MPI ABI (`sys` in the
 # labels): the site's MPI through mpi_abi_wrapper, on Symmetry HPC-X's
-# Open MPI, on Trillium's GPU cluster StdEnv/2023's Open MPI 4.1.5 with the
-# UCX of cuda/12.9. The spec names no other recipe, so it runs on any site
-# with a GPU and an MPI recipe; MPICH_jll, which is not CUDA-aware and
-# which Trillium's GPU cluster does not offer, is left out. The labels name
-# the MPI and the path. The `[after]` command prints the weak-scaling table
-# of each path (bench/mpitable.awk).
+# Open MPI, on Trillium's GPU cluster and on Rorqual StdEnv/2023's Open MPI
+# 4.1.5 with the UCX of cuda/12.9. On Rorqual a run takes its GPUs from an
+# `srun` step (the profile's `gpus.launch`, `--gpu-bind=none`, so that every
+# rank sees all four), whose tasks are the ranks, and the recipe turns off
+# CUDA.jl's stream-ordered pool (`JULIA_CUDA_MEMORY_POOL=none`): UCX then
+# moves device buffers between the GPUs over NVLink with cuda_ipc, 123 GB/s,
+# where pool memory went through the host at 35 GB/s. With that, the
+# two-level rhs at four GPUs took 2.84 ms direct and 3.09 ms staged (job
+# 29308297; Symmetry's H200s 2.76 and 2.92). The spec names no other
+# recipe, so it runs on any site with a GPU and an MPI recipe; MPICH_jll,
+# which is not CUDA-aware and which Trillium's GPU cluster does not offer,
+# is left out. The labels name the MPI and the path. The `[after]` command
+# prints the weak-scaling table of each path (bench/mpitable.awk).
 name = "mpi-gpu"
 env = "test+cuda"                   # SHA and Test, for the device tests
 threads = 1
@@ -46,6 +53,13 @@ sbatch_args = ["--nodes=1"]         # the four GPUs on one node
 # (Fir's profile needs an MPI recipe with `launcher = "mpiexec"`, as
 # `jobs/nested-gpu.toml` says.)
 
+[site.rorqual]                      # four H100s of one node
+time = "2:00:00"
+resources = { gpus = 4 }
+sbatch_args = ["--nodes=1"]         # the four GPUs on one node
+# (Rorqual's default recipe works: a run's ranks are the tasks of the
+# `srun` step it takes its GPUs from.)
+
 [after]
 cmd = '''
 for p in sys-staged sys-direct; do
@@ -58,29 +72,33 @@ done
 
 # test/mpi_device_tests.jl: the serial run, then 2, 3 and 4 ranks, each
 # compared with it. It starts its ranks itself, through the recipe's mpiexec.
+# On Rorqual the run is one task of the step its GPUs come from, so Open MPI
+# counts one slot and needs leave to oversubscribe, as in
+# `jobs/gate-gpu.toml` (job 29308297); where the job has the slots, the
+# variable changes nothing.
 
 [[run]]
 label = "tests-sys-staged-Float64"
 mpi = "default"
-vars = { TREEAMR_TEST_BACKEND = "cuda", TREEAMR_TEST_T = "Float64", TREEAMR_TEST_RANKS = "2 3 4", TREEAMR_TEST_DEVICEAWARE = "0" }
+vars = { TREEAMR_TEST_BACKEND = "cuda", TREEAMR_TEST_T = "Float64", TREEAMR_TEST_RANKS = "2 3 4", TREEAMR_TEST_DEVICEAWARE = "0", OMPI_MCA_rmaps_base_oversubscribe = "1" }
 cmd = "test/mpi_device_tests.jl"
 
 [[run]]
 label = "tests-sys-staged-Float32"
 mpi = "default"
-vars = { TREEAMR_TEST_BACKEND = "cuda", TREEAMR_TEST_T = "Float32", TREEAMR_TEST_RANKS = "2 3 4", TREEAMR_TEST_DEVICEAWARE = "0" }
+vars = { TREEAMR_TEST_BACKEND = "cuda", TREEAMR_TEST_T = "Float32", TREEAMR_TEST_RANKS = "2 3 4", TREEAMR_TEST_DEVICEAWARE = "0", OMPI_MCA_rmaps_base_oversubscribe = "1" }
 cmd = "test/mpi_device_tests.jl"
 
 [[run]]
 label = "tests-sys-direct-Float64"
 mpi = "default"
-vars = { TREEAMR_TEST_BACKEND = "cuda", TREEAMR_TEST_T = "Float64", TREEAMR_TEST_RANKS = "2 3 4", TREEAMR_TEST_DEVICEAWARE = "1" }
+vars = { TREEAMR_TEST_BACKEND = "cuda", TREEAMR_TEST_T = "Float64", TREEAMR_TEST_RANKS = "2 3 4", TREEAMR_TEST_DEVICEAWARE = "1", OMPI_MCA_rmaps_base_oversubscribe = "1" }
 cmd = "test/mpi_device_tests.jl"
 
 [[run]]
 label = "tests-sys-direct-Float32"
 mpi = "default"
-vars = { TREEAMR_TEST_BACKEND = "cuda", TREEAMR_TEST_T = "Float32", TREEAMR_TEST_RANKS = "2 3 4", TREEAMR_TEST_DEVICEAWARE = "1" }
+vars = { TREEAMR_TEST_BACKEND = "cuda", TREEAMR_TEST_T = "Float32", TREEAMR_TEST_RANKS = "2 3 4", TREEAMR_TEST_DEVICEAWARE = "1", OMPI_MCA_rmaps_base_oversubscribe = "1" }
 cmd = "test/mpi_device_tests.jl"
 
 # bench/mpi.jl on CUDA at 1, 2 and 4 ranks, one GPU a rank.

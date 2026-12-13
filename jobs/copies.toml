@@ -32,6 +32,10 @@ resources = { gpus = 1 }
 time = "1:00:00"
 resources = { gpus = 1 }
 
+[site.rorqual]                      # one H100
+time = "1:00:00"
+resources = { gpus = 1 }
+
 # The downstream's rows: 512 blocks of 16³ and of 32³, 8 of 128³; 20
 # variables, G = 3, vertex-centered, Float64. Then 32³ on two levels.
 

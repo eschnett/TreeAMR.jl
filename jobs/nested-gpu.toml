@@ -17,7 +17,9 @@
 # mpi_abi_wrapper, started by the wrapper's `mpiexec` with
 # `launcher_args = ["--bind-to", "none"]`, modules `StdEnv/2023` and
 # `cuda/12.9`, and the patched Julia the Alliance sites need; both paths,
-# staged and direct, ran there (job 6364092).
+# staged and direct, ran there (job 6364092). On Rorqual the default recipe
+# works: a run takes its GPUs from an `srun` step (the profile's
+# `gpus.launch`), whose tasks are its ranks under `srun --mpi=pmix`.
 #
 #     simlaunch snapshot . --study <study> --variant base=<baseline checkout>
 #     simlaunch prepare <study> --site symmetry --spec jobs/nested-gpu.toml
@@ -42,6 +44,11 @@ time = "2:00:00"
 resources = { gpus = 4 }
 
 [site.fir]                          # four H100s of one node
+time = "2:00:00"
+resources = { gpus = 4 }
+sbatch_args = ["--nodes=1"]         # the four GPUs on one node
+
+[site.rorqual]                      # four H100s of one node
 time = "2:00:00"
 resources = { gpus = 4 }
 sbatch_args = ["--nodes=1"]         # the four GPUs on one node

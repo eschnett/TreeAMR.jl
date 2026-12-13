@@ -196,8 +196,9 @@ diff /tmp/serial.txt /tmp/n3.txt
 On a cluster the MPI tests run against the cluster's own MPI through
 mpi_abi_wrapper, with the preference in a stacked environment
 (`docs/src/index.md`, "A cluster's own MPI"; `HISTORY.md`, "Distributed
-meshes", has the Symmetry, Nibi, Trillium and Fir installs, the Alliance
-loader problem, and why Alliance jobs load `StdEnv/2023` at run time).
+meshes", has the Symmetry, Nibi, Trillium, Fir and Rorqual installs, the
+Alliance loader problem, and why Alliance jobs load `StdEnv/2023` at run
+time).
 
 The device counterpart, `test/mpi_device_tests.jl`, is not in
 `Pkg.test` (the test environment has no device package and must not
@@ -345,9 +346,9 @@ run, and prints the tables of a spec's `[after]` command into the job's
 log.
 
 The jobs run on shared systems, so using them is visible to others:
-Symmetry at Perimeter, and the Alliance's Fir, Nibi and Trillium.
-**Before the first job of a piece of work, ask Erik whether these
-systems may be used for it**, naming the systems and whether it is for
+Symmetry at Perimeter, and the Alliance's Fir, Nibi, Rorqual and
+Trillium. **Before the first job of a piece of work, ask Erik whether
+these systems may be used for it**, naming the systems and whether it is for
 tests, for benchmarks or for both. His answer holds for that work,
 sub-agents briefed on it included, with no further asking per job; if
 he has given a standing answer, it says what it covers. Without an
