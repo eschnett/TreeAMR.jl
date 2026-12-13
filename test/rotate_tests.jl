@@ -740,6 +740,58 @@ end
     @test worst < 1e-10
 end
 
+@testset "A pair in the several-set initial-data cycle adapts as the pair alone" begin
+    # TreeGRRMHD's AMR-23: the several-set form takes a RotationPair as an
+    # element, `pair => operators` or `pair => (operators, hooks)`, beside a
+    # cell set, as `regrid!` does. The criterion depends on the blocks'
+    # positions alone, so the converged mesh and both sets of the pair must
+    # be what the pair's one-set form gives, bit for bit, and the cell set
+    # what its own gives; the criterion receives the pair in its slot, and
+    # the pair's two schedules are returned in its place.
+    p = 4
+    ops = Operators(prolongation=p, restriction=p)
+    rule(key, forest) = begin
+        lo, hi = leafbox(forest, key)
+        c = (lo .+ hi) ./ 2
+        hypot(c[1], c[2]) < 0.8 && level(key) < 2 ? Refine : Keep
+    end
+    field(x, k) = covariant_vector(x[1], x[2], k; poly=p)
+    fa(x, v) = field(x, v)[1]
+    fb(x, v) = field(x, 3 - v)[2]
+    fu(x, v) = cos(hypot(x[1], x[2]))           # a scalar, the same a quarter turn away
+    hooks = (boundary_by_coordinates(fa), boundary_by_coordinates(fb))
+    function sets()
+        forest = Forest((2, 2); N=8, rotating=(1, 2), extents=((0.0, 2.0), (0.0, 2.0)))
+        a = FieldSet(forest, 2; G=ghosts_for(facecentered(2, 1), p),
+                     centering=facecentered(2, 1), rotation=(-2, -1))
+        b = FieldSet(forest, 2; G=reverse(ghosts_for(facecentered(2, 1), p)),
+                     centering=facecentered(2, 2), rotation=(2, 1))
+        u = FieldSet(forest, 1; G=ghosts_for(cellcentered(2), p), rotation=(1,))
+        return forest, RotationPair(a, b), u
+    end
+    flags_of(forest) = _ -> [rule(key, forest) for key in forest.leaves]
+    forest, pair, u = sets()
+    seen = Ref{Any}(nothing)
+    schedules, passes, converged = adapt_to_initial_data!((u => ops, pair => (ops, hooks));
+        initial=(fu, (fa, fb)), flags=x -> (seen[] = x; flags_of(forest)(x)),
+        boundary=boundary_by_coordinates(fu))
+    @test converged
+    @test maxlevel(forest) == 2
+    @test seen[] isa Tuple{FieldSet,RotationPair} && seen[][2] === pair
+    @test schedules isa Tuple{GhostSchedule,Tuple{GhostSchedule,GhostSchedule}}
+    alone, apair, _ = sets()
+    _, apasses, _ = adapt_to_initial_data!(apair, ops; initial=(fa, fb),
+                                           flags=flags_of(alone), boundary=hooks)
+    uforest, _, ualone = sets()
+    _, upasses, _ = adapt_to_initial_data!(ualone, ops; initial=fu,
+                                           flags=flags_of(uforest),
+                                           boundary=boundary_by_coordinates(fu))
+    @test apasses == upasses == passes
+    @test alone.leaves == uforest.leaves == forest.leaves
+    @test isequal(pair.a.work, apair.a.work) && isequal(pair.b.work, apair.b.work)
+    @test isequal(u.work, ualone.work)
+end
+
 @testset "A flux pair's unify! makes the seam's copies one number through the turn: D=$D" for
         D in (2, 3)
     # Guards the interface restriction across the seam on closed blocks

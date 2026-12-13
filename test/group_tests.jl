@@ -1248,3 +1248,221 @@ end
     @test count(k -> level(k) == 1, forest.leaves) == 4 * 4
     @test all(fs -> nblocks(fs) == length(forest.leaves), members)
 end
+
+# A vertex set beside a group on a ball, interpolated across its glues and
+# without ghosts, so that no patch corner is reached at N = 4.
+ball_vertices(forest::Forest{D}) where {D} =
+    FieldSet(forest, 1; G=0, centering=vertexcentered(D), glue=:interpolate)
+
+# The flags of the adaptation tests: every root of the cube (patch 1) whose
+# box holds its centre refined once, by position alone, so that every form
+# of the cycle flags alike.
+centre_root_flags(forest, n) =
+    map(forest.leaves[blockrange(forest)]) do k
+        lo, hi = leafbox(forest, k)
+        return patch(forest, k) == 1 && level(k) == 0 &&
+               all(d -> lo[d] <= n ÷ 2 <= hi[d], eachindex(lo)) ? Refine : Keep
+    end
+
+@tier_each (name == "five-patch disk" ? :quick : :gate) @testset "A group in the several-set form adapts as the group alone and the set beside it alone: $name" for (name,
+                                                                                                                                                                     ball) in
+                                                                                                                                                                    (("five-patch disk",
+                                                                                                                                                                      five_disk(4, 1)),
+                                                                                                                                                                     ("seven-patch ball",
+                                                                                                                                                                      seven_ball(4, 1)))
+    # TreeGRRMHD's AMR-23: `adapt_to_initial_data!`'s several-set form takes
+    # a group as an element, `group => operators`, beside a vertex set interpolated across the glues, with the ball as
+    # its atlas. Across
+    # the ball's kinked glues, which exchange axes, a member alone is
+    # refused, so the group is the only way its edge sets adapt with the
+    # rest. The criterion depends on the blocks' positions alone, so the
+    # three cycles flag alike: the converged mesh, the vertex set's data and
+    # every member's must be what the one-set group form and the vertex
+    # set's one-set form give, bit for bit, after as many passes. The criterion
+    # receives the group itself in its slot, and the group's schedules are
+    # returned in its place.
+    D = ball.D
+    ops = Operators(prolongation=2, restriction=2, glue=2)
+    sines(x, v) = prod(d -> sin(d * x[d]), 1:D)
+    initials = ntuple(m -> (x, v) -> m + sines(x, v), D)
+    flags_of(forest) = sets -> centre_root_flags(forest, ball.n)
+
+    forest = ball_forest(ball; N=4)
+    U = ball_vertices(forest)
+    (_, members), = chart_groups(forest, D; glue=:interpolate)
+    group = SetGroup(members...)
+    seen = Ref{Any}(nothing)
+    criterion = sets -> (seen[] = sets; flags_of(forest)(sets))
+    schedules, passes, converged = adapt_to_initial_data!((U => ops,
+                                                           group => ops);
+                                                          initial=(sines, initials),
+                                                          flags=criterion, atlas=ball)
+    @test converged && passes == 2
+    @test seen[] isa Tuple{FieldSet,SetGroup} && seen[][2] === group
+    @test schedules isa Tuple{GhostSchedule,NTuple{D,GhostSchedule}}
+    @test count(k -> level(k) == 1, forest.leaves) == 2^D * 2^D
+
+    alone = ball_forest(ball; N=4)
+    (_, gmembers), = chart_groups(alone, D; glue=:interpolate)
+    galone = SetGroup(gmembers...)
+    _, gpasses, _ = adapt_to_initial_data!(galone, ops; initial=initials,
+                                           flags=g -> flags_of(alone)(g))
+    cellforest = ball_forest(ball; N=4)
+    Ualone = ball_vertices(cellforest)
+    _, upasses, _ = adapt_to_initial_data!(Ualone, ops; initial=sines,
+                                           flags=fs -> flags_of(cellforest)(fs), atlas=ball)
+    @test gpasses == upasses == passes
+    @test alone.leaves == cellforest.leaves == forest.leaves
+    @test isequal(U.work, Ualone.work)
+    @test all(m -> isequal(members[m].work, gmembers[m].work), 1:D)
+    # One callback for every member is that callback in a tuple.
+    forest1 = ball_forest(ball; N=4)
+    U1 = ball_vertices(forest1)
+    (_, members1), = chart_groups(forest1, D; glue=:interpolate)
+    adapt_to_initial_data!((U1 => ops, SetGroup(members1...) => ops);
+                           initial=(sines, sines), flags=flags_of(forest1), atlas=ball)
+    forest2 = ball_forest(ball; N=4)
+    U2 = ball_vertices(forest2)
+    (_, members2), = chart_groups(forest2, D; glue=:interpolate)
+    adapt_to_initial_data!((U2 => ops, SetGroup(members2...) => ops);
+                           initial=(sines, ntuple(_ -> sines, D)), flags=flags_of(forest2),
+                           atlas=ball)
+    @test forest1.leaves == forest2.leaves
+    @test all(m -> isequal(members1[m].work, members2[m].work), 1:D)
+end
+
+@testset "On a brick a group in the several-set form is its members as elements" begin
+    # On a brick no glue carries one member onto another, so a group
+    # element must give each member what the member as an element of its
+    # own gets, bit for bit: hooks one per member against each set's own,
+    # a member whose hook is `nothing` taking the call's `boundary` as a
+    # set without one does, and one hook for every member that hook in a
+    # tuple. `group => nothing` resizes the members only, as `fs =>
+    # nothing` does a set.
+    roots = (4, 3)
+    identity_image(p, m) = (m, 1)
+    brickplace(p, x) = x
+    h1 = group_hook(brickplace, identity_image, 1)
+    h2 = group_hook(brickplace, identity_image, 2)
+    i1(x, v) = 1 + sin(x[1]) * cos(2x[2])
+    i2(x, v) = 2 + cos(x[1]) * sin(3x[2])
+    function adapted(elements, initial, boundary)
+        forest = Forest(roots; N=4)
+        (_, sets), = chart_groups(forest, 2)
+        foreach(fs -> fill!(fs.work, NaN), sets)
+        _, passes, converged = adapt_to_initial_data!(elements(sets...); initial=initial,
+            flag=(b, k) -> level(k) == 0 && leafbox(forest, k)[1] == (3, 0) ? Refine :
+                           Keep, boundary=boundary)
+        @test converged && passes == 2
+        @test count(k -> level(k) == 1, forest.leaves) == 4
+        return map(fs -> copy(fs.work), sets)
+    end
+    apart = adapted((a, b) -> (a => (PATCH_OPS, h1), b => (PATCH_OPS, h2)), (i1, i2),
+                    nothing)
+    @test !any(w -> any(isnan, w), apart)
+    together = adapted((a, b) -> (SetGroup(a, b) => (PATCH_OPS, (h1, h2)),), ((i1, i2),),
+                       nothing)
+    @test isequal(together, apart)
+    @test isequal(adapted((a, b) -> (SetGroup(a, b) => (PATCH_OPS, (h1, nothing)),),
+                          ((i1, i2),), h2), apart)
+    @test isequal(adapted((a, b) -> (SetGroup(a, b) => (PATCH_OPS, (nothing, h2)),),
+                          ((i1, i2),), h1), apart)
+    same = adapted((a, b) -> (a => (PATCH_OPS, h1), b => (PATCH_OPS, h1)), (i1, i2),
+                   nothing)
+    @test isequal(adapted((a, b) -> (SetGroup(a, b) => (PATCH_OPS, h1),), ((i1, i2),),
+                          nothing), same)
+    @test isequal(adapted((a, b) -> (SetGroup(a, b) => PATCH_OPS,), ((i1, i2),), h1), same)
+    # Resized only, beside a set that adapts.
+    forest = Forest(roots; N=4)
+    U = FieldSet(forest, 1; G=1)
+    (_, sets), = chart_groups(forest, 2)
+    schedules, _, converged = adapt_to_initial_data!((U => PATCH_OPS,
+                                                      SetGroup(sets...) => nothing);
+                                                     initial=(i1, nothing),
+                                                     flag=(b, k) -> level(k) == 0 &&
+                                                                    leafbox(forest, k)[1] ==
+                                                                    (3, 0) ? Refine : Keep)
+    @test converged && schedules[2] === nothing
+    @test all(fs -> nblocks(fs) == length(forest.leaves), sets)
+end
+
+@testset "A group's hooks act in the several-set cycle's fills, before the criterion" begin
+    # The criterion may read a member's ghosts beyond the outer sphere,
+    # which only the members' hooks write: with them, every such ghost it
+    # reads holds the hook's value, a member whose hook is `nothing` taking
+    # the call's `boundary`; without them, it reads the `NaN` the members
+    # held (the negative control). The cycle's `regrid!` runs without a
+    # transfer, so the hooks act in the cycle's own fills only.
+    ball = five_disk(4, 1)
+    D = ball.D
+    shell = ball_shell_index(1, 1)               # the shell over +x, radial along 1
+    marker(c) =
+        function (fs::FieldSet{T}, b, key, δ, region) where {T}
+            for idx in region, v in 1:fs.nvars
+                fs.work[Tuple(idx)..., v, b] = T(c)
+            end
+            return nothing
+        end
+    # Member `m`'s ghosts beyond the outer face of every block of the shell,
+    # across the face's own points only.
+    function outer_ghosts(fs, b)
+        G, N, c = fs.G, fs.forest.N, staggers(fs)
+        along = (G[1] + N + c[1] + 1):size(fs.work, 1)
+        across = (G[2] + 1):(G[2] + N + c[2])
+        return vec(fs.work[along, across, :, b])
+    end
+    function adapt_reading(hooks, boundary)
+        forest = ball_forest(ball; N=4)
+        (_, members), = chart_groups(forest, D; glue=:interpolate)
+        foreach(fs -> fill!(fs.work, NaN), members)
+        group = SetGroup(members...)
+        read = ntuple(_ -> Float64[], D)
+        criterion = function (sets)
+            g = only(sets)
+            for (m, fs) in enumerate(g.sets), b in 1:nblocks(fs)
+                patch(forest, blockkey(fs, b)) == shell || continue
+                append!(read[m], outer_ghosts(fs, b))
+            end
+            return centre_root_flags(forest, ball.n)
+        end
+        element = hooks === nothing ? group => PATCH_OPS : group => (PATCH_OPS, hooks)
+        _, _, converged = adapt_to_initial_data!((element,);
+                                                 initial=((x, v) -> sin(x[1]),),
+                                                 flags=criterion, boundary=boundary)
+        @test converged
+        return read
+    end
+    read = adapt_reading((marker(7.0), nothing), marker(9.0))
+    @test all(!isempty, read)
+    @test all(==(7.0), read[1]) && all(==(9.0), read[2])
+    # The negative control.
+    read = adapt_reading(nothing, nothing)
+    @test any(r -> any(isnan, r), read)
+end
+
+@testset "The several-set form refuses a group's element where it does not fit, with the reason" begin
+    # A tuple of hooks or of callbacks of the wrong length, hooks for a
+    # group only resized, and a tuple as the call's `boundary`, which every
+    # set without a hook of its own would be handed, must each be refused
+    # before anything moves, saying why.
+    forest = swapped_forest()
+    _, wx, wy = chart_edges(forest)
+    group = SetGroup(wx, wy)
+    h = CellBoundary((x, v, δ) -> zero(eltype(x)))
+    init = (x, v) -> 1.0
+    keep = (b, k) -> Keep
+    g = generation(forest)
+    @test_throws "got a tuple of 3 for 2 members" adapt_to_initial_data!(
+        (group => (PATCH_OPS, (h, h, h)),); initial=(init,), flag=keep)
+    @test_throws "got a tuple of 1 for 2 members" adapt_to_initial_data!(
+        (group => PATCH_OPS,); initial=((init,),), flag=keep)
+    @test_throws "only resized (`group => nothing`)" adapt_to_initial_data!(
+        (group => nothing,); initial=(init,), flag=keep)
+    @test_throws "`group => operators`" adapt_to_initial_data!(
+        (group => (nothing, (h, h)),); initial=(nothing,), flag=keep)
+    @test_throws "`boundary` is one hook" adapt_to_initial_data!(
+        (group => PATCH_OPS,); initial=(init,), flag=keep, boundary=(h, h))
+    @test_throws "`pair => operators` with a RotationPair" adapt_to_initial_data!(
+        ((wx, wy) => PATCH_OPS,); initial=(init,), flag=keep)
+    @test generation(forest) == g
+end

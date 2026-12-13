@@ -2295,7 +2295,9 @@ component, interpolated across a kinked glue, cannot stand in for it.
   boundary = hooks)`, and a member whose hook is `nothing` takes the
   call's `boundary` (`members_schedules_hooks`, TreeGRRMHD's AMR-22).
   `adapt_to_initial_data!` takes a group, its cycle the pair's
-  (`adapt_members!`). A group or a pair inside a tuple of sets stands
+  (`adapt_members!`), and its tuple form takes one as an element beside
+  other sets, `group => operators` or `group => (operators, hooks)`
+  (TreeGRRMHD's AMR-23; "Regridding"). A group or a pair inside a tuple of sets stands
   for its members, in order, in every tuple form of the state functions
   (`member_sets`), a set index counting members, and `unify!`,
   `isunified` and `unified_deviation` of such a tuple take the group's
@@ -2351,8 +2353,13 @@ layout's, bit for bit, and on the mirror plane the odd chart components
 zero and the even ones kept from data with no symmetry; regridded about
 the centre, the own points bit for bit and the ghosts beyond a cut to
 rounding, the prolongation summing in the mirrored or turned order there;
-a group inside a tuple for the state functions and `unify!`; and
-`adapt_to_initial_data!` of a group. `test/mpi_workload.jl`'s `C2` and
+a group inside a tuple for the state functions and `unify!`;
+`adapt_to_initial_data!` of a group; and a group as an element of its
+tuple form beside a vertex set, on the disk (and the seven-patch ball in
+the gate tier) against the one-set forms bit for bit, on a brick against
+its members as elements with every form of the hooks, and with a
+criterion that reads the members' ghosts beyond the outer sphere, which
+hold `NaN` without the hooks. `test/mpi_workload.jl`'s `C2` and
 `test/thread_workload.jl`'s `C2` fill, unify and regrid the disk's edge
 group over ranks and threads, and `test/gpu_tests.jl` a group across a
 swapped glue and on the disk on a device. The other tests are
@@ -2994,13 +3001,15 @@ the value `−B_y` across the low face of `x`. Two cases:
   set with ghosts in the plane is refused there, among the collective
   checks, with the pair named, since its fill would be refused further
   down on every rank alike; `fs => nothing` fills nothing and is
-  allowed. `adapt_to_initial_data!` builds its schedules itself, so it
-  takes no `pair => …` element: it has a pair form,
-  `adapt_to_initial_data!(pair, operators; initial, flag | flags, …)`,
-  with `initial` and `boundary` one for both sets or a tuple of two,
-  `flags` called with the pair, and the two schedules returned. It
-  fills ghosts before it flags, for a criterion that reads them, which
-  is why it needs the pair at all.
+  allowed. `adapt_to_initial_data!` builds its schedules itself, so its
+  pair element takes operators, not schedules: alone, through its pair
+  form, `adapt_to_initial_data!(pair, operators; initial, flag | flags,
+  …)`, with `initial` and `boundary` one for both sets or a tuple of
+  two, `flags` called with the pair, and the two schedules returned;
+  beside other sets, as `pair => operators` or `pair => (operators,
+  hooks)` in its tuple form ("Regridding"). It fills ghosts before it
+  flags, for a criterion that reads them, which is why it needs the
+  pair at all.
 
 *Half turns*. A half-turn seam (see
 [Domain and boundaries](#domain-and-boundaries)) has orientation 2
@@ -4324,6 +4333,25 @@ a flux — is only resized, its `initial` entry `nothing`. One schedule
 comes back per element, `nothing` for a set only resized. Adapting one
 set and filling the others on the final mesh afterwards gives the same
 mesh only while the criterion reads that set alone.
+
+A `SetGroup` or a `RotationPair` is an element too (TreeGRRMHD's
+AMR-23), since across a glue that exchanges axes, or across a rotating
+seam, a member alone cannot be filled: `group => operators`, `group =>
+(operators, hooks)` with one hook for every member or a tuple of one per
+member, or `group => nothing`; its `initial` entry is one callback for
+every member or a tuple of one per member. The members are refilled
+from their callbacks, the group is filled as a whole with
+`fill_ghosts!(group, schedules; boundary = hooks)`, a member whose hook
+is `nothing` taking the call's `boundary` as in `regrid!`, and a tuple
+as the call's `boundary` is refused, as `regrid!` refuses it. The
+criterion receives the group or the pair itself in its slot, not its
+members spread as the state functions spread them: slot `i` is element
+`i`, in the order of `initial` and of the schedules returned, the
+group's its tuple of schedules. The cycle's `regrid!` runs without a
+transfer, so the hooks act in the cycle's own fills only, the one before
+the criterion and the last. On a forest whose glues exchange no axes a
+group element gives each member what the member as an element of its
+own gets, bit for bit.
 
 When driven by an ODE integrator, regridding changes both the size and
 the meaning of the state vector. DiffEq callbacks support `resize!`, but
