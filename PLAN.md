@@ -209,7 +209,14 @@ names) as they are; and measurement decides the two questions below.
 - **(open)** *The owner launch.* (A) KA's own split: one block per
   workgroup where it fits, and otherwise a block split along its last
   point axis into `W` workgroups. Ownership is then exact only when
-  `W` is 1, and stealing can move any block of a long launch. (B)
+  `W` is 1, and stealing can move any block of a long launch. PoCL's
+  cap is the kernel's own, not only the device's: bounds-checked, the
+  lattice kernel took at most 3874 work-items (the gate, 2026-12-14),
+  and KernelAbstractions gives a kernel's cap only through internal
+  functions, so A cannot know that a block fits. And a launch over a
+  ranged ndrange counts `@index(Global, Linear)` from the range's start,
+  so under B a `map_blocks!` kernel must take its block from the tuple
+  index (the migration note says so). (B)
   TreeAMR's own split: a `Threads.@threads :static` loop over
   `threadchunks(nblocks)` in which each task launches its own block
   range, with a block offset as a kernel argument. KA runs a launch
