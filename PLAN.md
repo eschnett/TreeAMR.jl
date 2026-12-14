@@ -134,26 +134,121 @@ Done, 2026-11-07 (steps 1–8 and TreeWaveOLDG's acceptance), released in TreeAM
 
 ### M18 — KernelAbstractions 0.10
 
-*(Not designed.)* `[compat]` allows KernelAbstractions 0.9 only, here
-and in every Tree* package. In 0.10, `KernelAbstractions.CPU` is the
-POCL (OpenCL) backend, and the native CPU backend is gone, with its
-`static` option: `launch_by_owner!` calls `CPU(; static=true)`, so the
-suite fails almost throughout on 0.10.5 (932 of 966 failures on
-2026-11-07 are that call). Moving to 0.10 is therefore a port of the
-CPU path, not a compat bump. It has to keep what the CPU backend
-carries now: every block on its owner's thread and the first-touch
-placement that follows ("What one process loses" in
-[CODE.md](CODE.md#parallelism)), results bit-identical across thread
-counts, the shaped CPU launch of the copy kernels, and the CPU
-cross-check of the device folds. The candidates for the owner launch
-are POCL's own threading, if it can be pinned to blocks, or a host
-loop through `threaded_chunks` with one launch per block. The device
-backends need releases that work with 0.10 (Metal 1.12 does; CUDA is
-not checked; AMDGPU 2.11 and later need it, and until then AMD runs on
-AMDGPU 2.8, as on Frontier: `HISTORY.md`, M6).
+*(Proposed and accepted 2026-12-14, with Erik's decisions of that day;
+being built. What measurement still decides is marked **(open)**.)* `[compat]` allows KernelAbstractions 0.9
+only, here and in every Tree* package. Every environment that loads
+TreeAMR is therefore held below the releases that require 0.10:
+CUDACore 6.5.1 (CUDA 6.5.1), AMDGPU 2.11, Metal 1.12.1 and GPUArrays
+12.3 (General, 2026-12-13). That keeps every fix after them out of
+reach, among them an AMDGPU bug Erik met on 2026-12-14, and it keeps
+Frontier on AMDGPU 2.8 (`HISTORY.md`, M6).
 
-*Done when* the suite passes on 0.10, thread scaling and the compile
-times of `test/mpi_workload.jl` are no worse than on 0.9, and TreeAMR,
+**What 0.10 changes for TreeAMR**, read from the source of 0.10.9.
+`KernelAbstractions.CPU` is an alias for `POCLBackend`: a CPU kernel is
+compiled by GPUCompiler to SPIR-V, and PoCL runs it on Julia's default
+thread pool through ThreadTeams. The native CPU backend is gone, and
+four things follow.
+
+1. *There is no static schedule.* `CPU(; static=true)` is a
+   `MethodError`, and `launch_by_owner!` calls it: on 0.10.5 that call
+   was 932 of the suite's 966 failures (2026-11-07). KA splits a
+   launch's workgroups the way `Threads.@threads :static` does, by the
+   same `divrem` as `equalsplit`, with block `k` starting on the pool's
+   `k`-th thread, so one block per workgroup would place blocks as
+   `threadchunks` does. But KA decides the schedule for itself. A
+   launch of at most 8192 work-items that took under 4 µs last time runs
+   on the launching task alone. A launch from a threaded region, or
+   while another launch holds the threads, also runs on the launching
+   task. The first launch of a grid, a launch whose number of
+   workgroups changed, and any launch whose last run took 50 µs or more
+   let idle threads steal workgroups from the others. No switch turns
+   stealing off. A right-hand side on a large mesh takes well over
+   50 µs, so it is exactly the launch that may lose its owners.
+2. *A workgroup is capped.* PoCL refuses a workgroup larger than the
+   kernel's maximum, 4096 work-items on the laptop: in the trial below
+   a block of 4394 work-items was refused. A block of `32³` points, at
+   TreeGeneralizedHarmonic's sizes, never fits, so one block per
+   workgroup is not possible in general.
+3. *A function called inside a kernel must compile as device code, on
+   the CPU too.* On 0.9 the CPU ran a kernel as plain Julia and was the
+   forgiving backend; on 0.10 no backend is. A test's initial-data
+   function that reaches `sum` over an array failed to link: PoCL found
+   recursion (`mapreduce_impl`). A downstream's `map_blocks!` body,
+   coordinate function or initial data that runs on the CPU today can
+   stop working, with no change to TreeAMR's API.
+4. *The CPU emitter is gone.* The reasons recorded for three CPU-only
+   choices were measured on it and need measuring again: `@index` must
+   be assigned at statement level ("Rules that span several files" in
+   [CODE.md](CODE.md#code-structure)); the copy kernels launch shaped
+   on the CPU, because flat cost the scatter 2.3x ("The copy kernels on
+   a device"); and the device folds avoid barriers because the CPU
+   split the kernel at each one (the comment above the device
+   reductions in `src/state.jl`).
+
+**The trial** (2026-12-14, the laptop, 3 threads, KA 0.10.9 against
+0.9.42). `launch_by_owner!` was patched to one block per workgroup on
+0.10, falling back to KA's default workgroup for a block over 4096.
+`tree_tests` and `group_tests` then passed but for the one testset of
+item 3. They took 77 s on 0.10 and 75 s on 0.9, so compilation of this
+sample did not change: GPUCompiler's SPIR-V costs about what the native
+path did. PoCL's own on-disk kernel cache (`~/.cache/pocl`, 163 MB after
+those two files) changed it by only 6 s. Not measured: the whole
+suite, the compile times of `test/mpi_workload.jl`, and the speed of
+any kernel under PoCL.
+
+**Decided** (Erik, 2026-12-14): every function a kernel calls must
+compile as device code, on the CPU too, and a migration note says so;
+the port is TreeAMR 0.4.0, with KernelAbstractions 0.10 only, so that
+downstreams move when they choose to and there is one CPU path and one
+test matrix (a 0.3.x release that widened the bound would move every
+downstream to PoCL on its next resolve, since the resolver takes 0.10
+wherever it can); and measurement decides the two questions below.
+
+- **(open)** *The owner launch.* (A) KA's own split: one block per
+  workgroup where it fits, and otherwise a block split along its last
+  point axis into `W` workgroups. Ownership is then exact only when
+  `W` is 1, and stealing can move any block of a long launch. (B)
+  TreeAMR's own split: a `Threads.@threads :static` loop over
+  `threadchunks(nblocks)` in which each task launches its own block
+  range, with a block offset as a kernel argument. KA runs a launch
+  from a threaded region on the launching task, so every block stays on
+  its owner and nothing is stolen. The cost is a block offset in every
+  by-owner kernel and `nthreads()` launches a pass instead of one. A
+  caller's own threaded region falls back as it does today. B keeps
+  the rule exact without depending on KA's heuristics; A is less code.
+  Step 3 decides.
+- **(open)** *The shaped CPU launch and the fold's barriers*: kept,
+  or dropped in favour of the device's forms, by step 3's numbers.
+
+**Steps.**
+
+1. *Port.* The owner launch, with both A and B built so that step 3
+   can compare them; the `static` uses in `bench/stream.jl` and
+   `bench/affinity.jl`; the KA bound. The suite passes on 0.10: every
+   test function that does not compile as device code is rewritten and
+   listed (step 5's migration note uses the list).
+2. *The laptop.* The local run on 0.10 against 0.9, with
+   `TREE_TEST_VERBOSE=1` to find any file or testset whose time
+   changed, and the
+   `--trace-compile-timing` comparison of `test/mpi_workload.jl`
+   against `main`. The device half on Metal 1.12.1 or later.
+3. *Symmetry.* `bench/threads.jl` and `bench/affinity_mesh.jl` at 1
+   to 64 threads, `bench/copies.jl` and `bench/fold.jl` on the CPU, on
+   0.9 and on 0.10 with A and B, pinned and unpinned (KA recommends
+   ThreadPinning.jl's `pinthreads`). This decides the owner launch and
+   the CPU forms. The results go to `CODE.md`, "Parallelism".
+4. *Devices.* The gate on CUDA 6.5.1 or later; `jobs/mpi-gpu.toml`;
+   AMDGPU 2.11 or later on Frontier, by Erik, after checking which ROCm
+   it needs against Frontier's modules.
+5. *Downstreams and the companion.* Each Tree* package's KA bound, a
+   migration note for item 3, TreeIOHDF5's suite and a release of it
+   with 0.4.0 in its `[compat]`, and the downstream suites as cluster
+   jobs.
+
+*Done when* the suite passes on 0.10 in every tier on every backend;
+thread scaling on Symmetry at 64 threads and the compile times of
+`test/mpi_workload.jl` are no worse than on 0.9, or the loss is
+measured, recorded and accepted by Erik; and TreeAMR 0.4.0,
 TreeIOHDF5 and the downstreams are released with `"0.10"` in their
 `[compat]`.
 
