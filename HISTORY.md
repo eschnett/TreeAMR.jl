@@ -8559,6 +8559,21 @@ submitted the CPU spec as it is. The GPU half took two steps by hand:
   the login node installed them, and the second precompile job
   (8344538) finished in 9 min 13. Why they were missing was not found.
 
+The gate first ran on Rorqual (Erik, 2026-12-13) on the head of the pull
+request that gave the specs their Rorqual tables (#88, d49cf5c), with
+SimLaunch's Rorqual profile from eschnett/SimLaunch.jl#7, not yet
+released, put on `PATH` for `ci/gate.sh` as a `simlaunch` that runs that
+checkout. Both specs ran as they are, `ci/gate.sh submit --site rorqual
+--post` doing it all, the precompile job on a GPU node (29314131)
+included. The CPU job (29313964, a 192-core EPYC 9654 node) took 344 s
+bounds-checked, 344 s on threads and 228 s under MPI; the GPU job
+(29314507, three H100s, one a run, each with 16 cores of a Xeon 6448Y)
+460 s and 492 s for `Float64` and `Float32` and 196 s for the device MPI
+test. The first dry run had refused `jobs/gate-gpu.toml` on one GPU:
+each run of a GPU job there takes its GPUs from an `srun` step of its
+own, so three runs side by side need three, and one after the other they
+would have taken about 25 minutes by Fir's times.
+
 The other nine repositories changed over between 2026-12-03 and
 2026-12-09, one pull request each, in the order `TESTING.md` planned:
 those furthest over the quick budget first, then the rest, which mostly

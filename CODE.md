@@ -8923,7 +8923,14 @@ with `srun`, which SimLaunch refuses for a GPU job, so `ci/gate.sh
 submit --site fir` submits the CPU job and stops at the GPU spec; the
 GPU job needs a site profile whose recipe starts them with `mpiexec`
 ([HISTORY.md](HISTORY.md#development-environment-and-ci) has the
-profile and the run). It has since run on Trillium too, its CPU half
+profile and the run). On Rorqual both specs run as they are: there a
+GPU job's runs take their GPUs from `srun` steps of their own, whose
+tasks are the ranks of the site's default recipe, so the GPU half asks
+for three H100s, one a run. On a 192-core EPYC 9654 node the CPU job
+took 344 s bounds-checked, 344 s on threads and 228 s under MPI; the GPU
+job, an H100 with 16 cores of a Xeon 6448Y a run, took 460 s and 492 s
+for the two element types and 196 s for the device MPI test. It has
+since run on Trillium too, its CPU half
 there and its GPU half on Symmetry, which is what `ci/gate.sh submit
 --site trillium --gpu-site symmetry` does; on Nibi it has not run
 **(open)**.
