@@ -8170,6 +8170,19 @@ passing: TreeWave 422 tests in 2m07 (job 635558), TreeHydro 12,725 in
 (29f6554), its `[compat]` extended to 0.3.10 in the copy, since no
 registered TreeIOHDF5 accepts it.
 
+**Against AMR-23 (0.3.12, 2026-12-13).** TreeGRRMHD from a scratch copy
+whose `[sources]` named the pull request's head f776218 (version 0.3.11
+then), its gate tier at 8 threads on Symmetry (`jobs/downstream.toml`),
+twice: from its `main` before its step 29 merged (942a29a), 103,580 tests
+passing and 34 broken in 14m51 (job 638024); and from the `main` that
+merged it (fb73b5c), 103,709 passing and 36 broken in 17m00 (job
+638179), whose `prerequisite_tests.jl` logs "AMR-23 landed": the vector
+potential's chart group adapts as an element of the several-set form on
+the seven-patch ball, with the ball as its atlas. Both took TreeIOHDF5
+from its `main` (b776b16, 0.2.11), since no registered TreeIOHDF5
+accepts TreeAMR 0.3.11. TreeWave and TreeHydro were not run: both call
+only the one-set form, which the change leaves as it was.
+
 ## Development environment and CI
 
 **Julia floor.** The floor was 1.10 (the LTS) through 0.1.2 and was
@@ -8975,6 +8988,10 @@ documented; it adds to the API, and so is a patch release.
 0.3.11 (2026-12-12) compiles point location and the chain rule through
 an atlas on a device for a forest of patches without folds, the full
 thirteen-patch ball, which no release since 0.3.1 did; a fix, and so a
-patch release. The
+patch release.
+0.3.12 (2026-12-14) takes a group or a pair as an element of
+`adapt_to_initial_data!`'s several-set form (TreeGRRMHD's AMR-23), and
+refuses a tuple as that form's `boundary`, as `regrid!` does since
+0.3.10; it adds to the API, and so is a patch release. The
 repository keeps no changelog;
 the release commit says what changed.
