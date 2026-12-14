@@ -153,8 +153,8 @@ minutes what a GitHub runner needs an hour for, and it is the only
 pre-merge place with a GPU and the site's MPI.
 
 - On the head commit of the pull request, on any one of Symmetry, Fir,
-  Nibi or Trillium. Two SimLaunch specs, a job each, since a job is
-  either CPU nodes or GPUs. `jobs/gate.toml`, on one CPU node, with its
+  Nibi, Rorqual or Trillium. Two SimLaunch specs, a job each, since a job
+  is either CPU nodes or GPUs. `jobs/gate.toml`, on one CPU node, with its
   runs side by side (`mode = "parallel"`), each given its share of the
   node's cores as its budget:
   - the gate tier at one thread with `--check-bounds=yes`;

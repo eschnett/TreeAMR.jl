@@ -28,6 +28,10 @@ resources = { gpus = 1 }
 time = "1:00:00"
 resources = { gpus = 1 }
 
+[site.rorqual]                      # one H100
+time = "1:00:00"
+resources = { gpus = 1 }
+
 # The suite's own Float64/Float32 sweep runs on the device: `gpu_tests.jl`
 # asks the backend which types it supports, and an H200 supports both.
 # The MPI test launches mpiexec inside the allocation: Hydra forks the

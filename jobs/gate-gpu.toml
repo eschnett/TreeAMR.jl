@@ -29,6 +29,13 @@ resources = { gpus = 1 }
 time = "20:00"
 resources = { gpus = 1 }
 
+[site.rorqual]                      # three H100s, one a run
+time = "20:00"
+resources = { gpus = 3 }
+# Each run takes its GPUs from an `srun` step of its own, so runs side by
+# side cannot share one GPU, and one after the other on one GPU they would
+# not fit the twenty minutes (on Fir 568 s, 577 s and 358 s).
+
 # `gpu_tests.jl` on the device, one process an element type: both types
 # and the CPU backend in one process took 17 minutes on an H200 (job
 # 623611), nearly all of it compilation, which two processes share out.

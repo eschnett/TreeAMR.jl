@@ -25,6 +25,10 @@ resources = { gpus = 1 }
 time = "1:00:00"
 resources = { gpus = 1 }
 
+[site.rorqual]                      # one H100
+time = "1:00:00"
+resources = { gpus = 1 }
+
 [[run]]
 label = "uniform-n16"
 vars = { TREEAMR_BENCH_MESH = "uniform", TREEAMR_BENCH_N = "16" }

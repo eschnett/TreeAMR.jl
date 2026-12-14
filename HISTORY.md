@@ -891,6 +891,30 @@ instructions that came out of it.
   | Open MPI directly, `srun` | 1.48 µs | 8.52 µs | 24.6 GB/s |
   | MPICH_jll, `srun --mpi=pmi2` | 13.5 µs | 41.1 µs | 5.04 GB/s |
 
+- *Rorqual* (2026-12-12 and 13, with SimLaunch's site profile for it,
+  eschnett/SimLaunch.jl#7), over the same Open MPI 4.1.5 of `StdEnv/2023`
+  through mpi_abi_wrapper 1.2.1 (`~/claude/openmpi-4.1.5-mpi-abi`), with
+  Julia 1.13.5 patched by `setrpaths.sh`; juliaup's Julia could not load
+  the wrapper, which needs `libze_loader.so.1`, as on Nibi. The recipe
+  starts its ranks with `srun --mpi=pmix` and loads `cuda/12.9` as well.
+  `test/mpi_tests.jl` passed and `bench/mpi.jl` ran 16 ranks on two CPU
+  nodes (job 29232654). On a GPU node (four H100 SXM, NVLink between every
+  pair) a run takes its GPUs from an `srun` step whose tasks are its
+  ranks, so the default recipe serves GPU jobs too, which Fir's does not.
+  `jobs/mpi-gpu.toml` passed there (job 29308297) after two changes to
+  the profile: `--gpu-bind=none` on the step, since with `closest` a task
+  saw only the pair of GPUs nearest its cores and messages between the
+  pairs went through the host (32 against 123 GB/s, probe jobs 29302957
+  and 29303724); and `JULIA_CUDA_MEMORY_POOL=none`, since UCX staged the
+  stream-ordered pool's memory through the host (35 GB/s) where it moves
+  plain device memory over NVLink with cuda_ipc (123 GB/s). The two-level
+  right-hand side at four GPUs then took 2.84 ms direct and 3.09 ms
+  staged, against 2.76 and 2.92 on Symmetry's H200s. A run that starts
+  its own `mpiexec` (`test/mpi_device_tests.jl`) is one task of its
+  step, so Open MPI counts one slot there and needs
+  `OMPI_MCA_rmaps_base_oversubscribe=1`, as the gate's runs have. No
+  ping-pong was measured.
+
 MPIPreferences 0.1.12 does not recognize the wrapper's version string
 (`impl = "unknown"`), so `abi = "MPIABI"` has to be given.
 
@@ -8534,6 +8558,21 @@ submitted the CPU spec as it is. The GPU half took two steps by hand:
   them. `Pkg.instantiate()` in the study's `envs/default-test+cuda` on
   the login node installed them, and the second precompile job
   (8344538) finished in 9 min 13. Why they were missing was not found.
+
+The gate first ran on Rorqual (Erik, 2026-12-13) on the head of the pull
+request that gave the specs their Rorqual tables (#88, d49cf5c), with
+SimLaunch's Rorqual profile from eschnett/SimLaunch.jl#7, not yet
+released, put on `PATH` for `ci/gate.sh` as a `simlaunch` that runs that
+checkout. Both specs ran as they are, `ci/gate.sh submit --site rorqual
+--post` doing it all, the precompile job on a GPU node (29314131)
+included. The CPU job (29313964, a 192-core EPYC 9654 node) took 344 s
+bounds-checked, 344 s on threads and 228 s under MPI; the GPU job
+(29314507, three H100s, one a run, each with 16 cores of a Xeon 6448Y)
+460 s and 492 s for `Float64` and `Float32` and 196 s for the device MPI
+test. The first dry run had refused `jobs/gate-gpu.toml` on one GPU:
+each run of a GPU job there takes its GPUs from an `srun` step of its
+own, so three runs side by side need three, and one after the other they
+would have taken about 25 minutes by Fir's times.
 
 The other nine repositories changed over between 2026-12-03 and
 2026-12-09, one pull request each, in the order `TESTING.md` planned:
