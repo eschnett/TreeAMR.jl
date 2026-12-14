@@ -8,6 +8,7 @@ flag_blocks
 buffered_flags
 complete_marks
 regrid!
+kept_blocks
 adapt_to_initial_data!
 total_mass
 firing_boxes

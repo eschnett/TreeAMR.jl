@@ -5194,20 +5194,28 @@ interpolated mode as a `Bool` and an always-present region list, one
 specialization rather than two.
 
 **No refinement boundary at a glue.** A coarse-fine face, edge or
-corner touching a glued face is refused by `GhostSchedule` for an
-interpolated set, and `regrid!` keeps every block touching a glued face
-at its level: their own flags are dropped, and a change that 2:1
-balance would carry into one of them is refused, saying which block and
-why. So are the blocks the schedule's glue stencils read: their sources
-and the neighbors whose copies or restrictions fill the ghosts they
-read (`GluePlan.reads`, gathered over the ranks), so that whatever
+corner touching a kinked glued face is refused by `GhostSchedule` for an
+interpolated set, and `regrid!` keeps every block touching a kinked
+glued face at its level: their own flags are dropped, and a change that
+2:1 balance would carry into one of them is refused, saying which block
+and why. So are the blocks the schedule's glue stencils read: their
+sources and the neighbors whose copies or restrictions fill the ghosts
+they read (`GluePlan.reads`, gathered over the ranks), so that whatever
 `regrid!` accepts, the schedule builds again. So every block within
 reach of a glue, on either side, is at one level, the interpolated
 ghosts never interpolate across levels, and stage A's members are on
-one level. The guard is on whenever
-a set `regrid!` moves is interpolated across a glue; it drops the marks
-after the buffer has recruited, so a buffer reaching a glued face is
-dropped there too. Lifting
+one level. A turned face and a mirror keep nothing (*Regridding* under
+[Symmetries on patches](#symmetries-on-patches)). The guard is on
+whenever a set `regrid!` moves is interpolated across a glue; it drops
+the marks after the buffer has recruited, so a buffer reaching a glued
+face is dropped there too. The faces are `kinked_faces`, shared by the
+schedule's refusal (`check_glue_levels`) and the regrid's
+(`check_glue_kept`), and the kept blocks `glue_kept_mask`, from which
+both `regrid!` and the public `kept_blocks` take them: an application
+that keeps its refinement clear of the glues, as one following a
+feature must, asks `kept_blocks` rather than restating the rule, since a
+restated rule that treated every face of a reduced ball's cube as glued
+froze its mirror plane and its seam. Lifting
 this — interpolating from a leaf at another level, which a located
 point finds anyway, and a mean over copies of two levels — is not in
 M22; it is a limitation M21's multi-block forests inherit.
@@ -7543,7 +7551,9 @@ Three consequences:
 **Regridding.** Flagging is local and the decision is replicated.
 
 1. `flag_blocks` and `firing_boxes` iterate the local blocks, and
-   `regrid!` takes the local flags.
+   `regrid!` takes the local flags. `kept_blocks` answers by local block
+   too, from the replicated mask after the glue stencils' reads are
+   gathered.
 2. Each rank reduces its flags to the canonical mark, `markbox`'s flag
    and box, which is an `isbits` value, and `allgatherv` assembles the
    global vector in curve order. A caller's flag vector may be

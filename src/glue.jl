@@ -180,6 +180,19 @@ function glued_faces(conn::Patches{D}, k::MortonKey{D}) where {D}
             if (s == 1 ? g[e] == 0 : g[e] == (n[e] << lvl) - 1) && isglued(conn, p, e, s)]
 end
 
+# The glued faces of its patch that leaf `k` lies on whose glue is kinked
+# (turn 0), as `(dim, side)`: the faces a set interpolated across a glue
+# keeps at one level (M20), in the schedule's refusal and in `regrid!`.
+# A turned face (M21) is aligned, copied for every set, and may meet a
+# refinement boundary; a mirror is no glue (CODE.md, "Finite differences
+# across a glue", *No refinement boundary at a glue*).
+function kinked_faces(forest::Forest{D}, k::MortonKey{D}) where {D}
+    conn = patch_conn(forest)
+    p = patch(forest, k)
+    return filter(((e, s),) -> conn.glue[glue_slot(p, e, s, D)].turn == 0,
+                  glued_faces(conn, k))
+end
+
 # Whether the ghost region of leaf `k` in direction `δ` lies across a
 # glue and nowhere else: it leaves `k`'s patch, through glued faces only.
 # Such a region is interpolated; one that leaves through an outer face
@@ -209,14 +222,11 @@ end
 # the interface in direction `δ` touches it unless `δ` points away from
 # it.
 function check_glue_levels(forest::Forest{D}, range) where {D}
-    conn = patch_conn(forest)
     for b in range
         k = forest.leaves[b]
         p = patch(forest, k)
         lvl = level(k)
-        # A turned face (M21) is aligned and may meet a refinement boundary.
-        touched = filter(((e, s),) -> conn.glue[glue_slot(p, e, s, D)].turn == 0,
-                         glued_faces(conn, k))
+        touched = kinked_faces(forest, k)
         isempty(touched) && continue
         for δ in alldirections(Val(D))
             any(((e, s),) -> δ[e] != (s == 1 ? 1 : -1), touched) || continue

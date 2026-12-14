@@ -986,19 +986,23 @@ function glue_read_leaves(forest::Forest, sets)
     return sort!(unique!(reads))
 end
 
-# Drop the marks of the leaves on a glued face and of those the glue
-# stencils read, whatever asked for them, the application or the buffer.
-function keep_glued!(marks::Vector{RegridFlag}, forest::Forest{D},
-                     read::Vector{Int}) where {D}
-    conn = patch_conn(forest)
-    # A turned face (M21) is aligned, copied for every set, and regrids
-    # freely: only a kinked one keeps its leaves.
-    for (i, k) in enumerate(forest.leaves)
-        p = patch(forest, k)
-        any(f -> conn.glue[glue_slot(p, f[1], f[2], D)].turn == 0, glued_faces(conn, k)) &&
-            (marks[i] = Keep)
+# The leaves a regrid keeps at their level once it is guarded, one entry
+# per leaf of the forest, replicated: those on a kinked glued face
+# (`kinked_faces`) and those the glue stencils read (`read`). `regrid!`
+# and `kept_blocks` both take it from here, so that the query and the
+# regrid cannot disagree.
+function glue_kept_mask(forest::Forest, read::Vector{Int})
+    kept = [!isempty(kinked_faces(forest, k)) for k in forest.leaves]
+    kept[read] .= true
+    return kept
+end
+
+# Drop the marks of the kept leaves, whatever asked for them, the
+# application or the buffer.
+function keep_glued!(marks::Vector{RegridFlag}, forest::Forest, read::Vector{Int})
+    for (i, kept) in enumerate(glue_kept_mask(forest, read))
+        kept && (marks[i] = Keep)
     end
-    foreach(i -> marks[i] = Keep, read)
     return marks
 end
 
@@ -1006,7 +1010,6 @@ end
 # stencils read: what 2:1 balance carried there from a refinement nearby.
 function check_glue_kept(forest::Forest{D}, newleaves::Vector{MortonKey{D}},
                          read::Vector{Int}) where {D}
-    conn = patch_conn(forest)
     for i in read
         k = forest.leaves[i]
         insorted(k, newleaves) && continue
@@ -1020,10 +1023,7 @@ function check_glue_kept(forest::Forest{D}, newleaves::Vector{MortonKey{D}},
             "patches' glued faces"))
     end
     for k in forest.leaves
-        # A turned face (M21) regrids freely: kinked faces only.
-        p = patch(forest, k)
-        faces = filter(((e, s),) -> conn.glue[glue_slot(p, e, s, D)].turn == 0,
-                       glued_faces(conn, k))
+        faces = kinked_faces(forest, k)
         isempty(faces) && continue
         insorted(k, newleaves) && continue
         e, s = first(faces)
@@ -1036,6 +1036,42 @@ function check_glue_kept(forest::Forest{D}, newleaves::Vector{MortonKey{D}},
             "a glue\"); keep the refinement further from the patches' glued faces"))
     end
     return nothing
+end
+
+"""
+    kept_blocks(forest, pairs) -> Vector{Bool}
+
+Which of this rank's blocks [`regrid!`](@ref)`(forest, pairs; flags)`
+keeps at their level whatever `flags` asks: one entry per local block,
+in the order `flags` takes them, `true` for a block whose flag, or the
+buffer's, the regrid drops. `pairs` is what `regrid!` takes, checked as
+it checks it.
+
+A block is kept when some set in `pairs` is interpolated across a glue
+(`glue = :interpolate`) and the block lies on a kinked glued face of its
+patch, or the sets' glue stencils read it: a source of one, or a
+neighbor whose copies or restrictions fill the ghosts one reads. A
+turned face, such as a symmetry's seam, and a mirror plane keep nothing,
+so a refinement may cross both. Without such a set, and on a forest
+without patches, nothing is kept. Since a refinement that 2:1 balance
+would carry into a kept block is refused, an application that wants its
+refinement to follow a feature needs it to stay clear of these blocks.
+
+Over a forest distributed between ranks the call is collective, as
+`regrid!` is: the stencils' reads are gathered over the ranks, and an
+argument some ranks refuse is refused on all of them. The answer is the
+one `regrid!` acts on, taken from the same function; it holds until the
+forest or a schedule changes. See "Finite differences across a glue",
+*No refinement boundary at a glue*, in `CODE.md`.
+"""
+function kept_blocks(forest::Forest, pairs)
+    sets = pairs isa Union{Pair,RotationPair,SetGroup} ? (pairs,) : pairs
+    range = blockrange(forest)
+    collective_checks(forest, "kept_blocks") do
+        check_regrid(forest, sets, fill(Keep, length(range)), 0, false, nothing)
+    end
+    ispatched(forest) && glue_guarded(forest, sets) || return fill(false, length(range))
+    return glue_kept_mask(forest, glue_read_leaves(forest, sets))[range]
 end
 
 # The argument checks of `regrid!`, run on every rank before anything is
@@ -1344,10 +1380,13 @@ end
 ```
 
 Over a forest of patches, if any set moved is interpolated across a
-glue (`glue = :interpolate`), every block on a glued face keeps its
-level: its flag, or the buffer's, is dropped, and a refinement that 2:1
-balance would carry into it is refused, saying which block, so that no
-refinement boundary reaches a glue. See "Finite differences across a glue" in `CODE.md`.
+glue (`glue = :interpolate`), every block on a kinked glued face, and
+every block the sets' glue stencils read, keeps its level: its flag, or
+the buffer's, is dropped, and a refinement that 2:1 balance would carry
+into it is refused, saying which block, so that no refinement boundary
+reaches a glue. A turned face (a symmetry's seam) and a mirror keep
+nothing. [`kept_blocks`](@ref) says which blocks these are before the
+call. See "Finite differences across a glue" in `CODE.md`.
 
 Set `transfer = false` to rebuild the mesh and storage without moving
 data at all — what the initial-data cycle wants, since it re-evaluates

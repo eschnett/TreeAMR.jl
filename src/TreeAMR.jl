@@ -54,6 +54,8 @@ export staterange, stateview
 # Regridding (M4)
 export RegridFlag, Refine, Coarsen, Keep, flag_blocks, buffered_flags, complete_marks,
        regrid!, adapt_to_initial_data!, total_mass
+# The blocks a regrid keeps at their level beside a glue (M20)
+export kept_blocks
 
 # GPU (M6)
 export firing_boxes
