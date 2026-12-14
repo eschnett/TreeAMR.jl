@@ -281,6 +281,64 @@ on_glue(forest, k) = !isempty(TreeAMR.glued_faces(forest.conn, k))
                                                                    flags=flags)
 end
 
+# The leaves of `forest` on a kinked glued face of their patch.
+on_kinked(forest, k) = !isempty(TreeAMR.kinked_faces(forest, k))
+
+@testset "kept_blocks names the blocks regrid! keeps: a kinked glue's, not a mirror's or a seam's" begin
+    # Guards the public form of the rule `regrid!` keeps blocks by: a
+    # downstream that restated it kept a reduced ball's mirror plane and
+    # half-turn seam, which regrid freely, and refused the refinement that
+    # crosses them. On the kinked strip, full, mirrored at y = 0 and cut
+    # there by a half turn, the blocks `kept_blocks` names must be the
+    # blocks a regrid asking every block to refine leaves unrefined, every
+    # block on a kinked glued face among them, and the blocks on the plane
+    # y = 0 away from the kinks must refine, and the schedule build again.
+    # Over simulated ranks each rank's answer is its slice of the serial
+    # one, by local block.
+    n = 4
+    for kind in (:full, :mirror, :half)
+        forest = strip_forest(kind; n=n)
+        sym = kind === :full ? :mirror : kind
+        fs, sched = strip_set(forest, sym, vertexcentered(2); full=kind === :full)
+        kept = kept_blocks(forest, fs => sched)
+        @test kept isa Vector{Bool} && length(kept) == nblocks(fs)
+        kinked = [on_kinked(forest, k) for k in forest.leaves]
+        @test any(kinked) && all(kept[kinked])
+        # Without a schedule only the kinked faces' blocks; without a set
+        # interpolated across a glue, none.
+        @test kept_blocks(forest, fs => nothing) == kinked
+        kw = kind === :full ? (;) : strip_keywords(Val(sym))
+        copied = FieldSet(forest, fs.nvars; G=3, centering=vertexcentered(2), kw...)
+        @test !any(kept_blocks(forest, copied => nothing))
+        @test_throws "regrid! takes `fs => schedule` pairs" kept_blocks(forest, (fs,))
+        # The centre's blocks on the plane y = 0, the mirror or the seam
+        # of a reduced strip, two roots or more from its kinked faces.
+        plane = kind === :full ? n : 0
+        middle = [patch(forest, k) == 1 && patch_leafbox(forest, k)[1][2] == plane &&
+                  2 <= patch_leafbox(forest, k)[1][1] < 2n - 2 for k in forest.leaves]
+        @test count(middle) == 2n - 4
+        @test !any(kept[middle])
+
+        comms = gather_ranks(3)
+        ranked = on_ranks(3) do r
+            local_forest = glue_rank_forest(forest, comms[r])
+            lfs, lsched = strip_set(local_forest, sym, vertexcentered(2);
+                                    full=kind === :full)
+            return kept_blocks(local_forest, lfs => lsched) ==
+                   kept[blockrange(local_forest)]
+        end
+        @test all(ranked)
+
+        before = copy(forest.leaves)
+        @test regrid!(forest, fs => sched; flags=fill(Refine, nblocks(fs)), transfer=false)
+        @test Set(k for k in forest.leaves if level(k) == 0) == Set(before[kept])
+        @test all(k -> level(k) <= 1, forest.leaves)
+        # Every one of the centre's blocks on the plane refined.
+        @test !any(in(Set(forest.leaves)), before[middle])
+        @test GhostSchedule(fs, KINKED_OPS; atlas=STRIP) isa GhostSchedule
+    end
+end
+
 @testset "fill_by_coordinates! fills every own point of a kinked set in every form" begin
     # Guards the initial-data path across a kinked glue: the face planes
     # are state too. Each form of the callback fills every own point with

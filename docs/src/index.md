@@ -620,6 +620,17 @@ plane back into the reduced domain, and [`interpolate!`](@ref) folds a
 point the same way. The reduced balls themselves are TreeMultiPatch's.
 See "Symmetries on patches" in the design document.
 
+A set interpolated across a glue never interpolates across levels, so
+[`regrid!`](@ref) keeps the blocks on a kinked glued face, and those the
+glue stencils read, at their level, and refuses a refinement that 2:1
+balance would carry into them. A turned face and a mirror plane keep
+nothing: a refinement may cross a reduced ball's seam and mirror plane.
+[`kept_blocks`](@ref)`(forest, pairs)`, with the pairs `regrid!` takes,
+says which of your blocks these are, one `Bool` per local block, for a
+refinement that must stay clear of them. Ask it rather than working the
+rule out from the faces. See "Finite differences across a glue" in the
+design document.
+
 ### Chart components and groups
 
 On a forest of patches a number that belongs to a mesh element — the

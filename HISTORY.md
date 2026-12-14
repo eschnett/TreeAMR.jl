@@ -460,6 +460,23 @@ A group's and a pair's hooks in `regrid!` are TreeGRRMHD's AMR-22, which its ste
 
 A group and a pair as elements of the several-set initial-data cycle are TreeGRRMHD's AMR-23, which its step 29 (rung P5, the balls) found, implemented on 2026-12-13: `evolve!`'s adaptive run adapts every set in one cycle of the tuple form, which took `FieldSet` elements only, while on a ball the vector potential's chart members are refused one by one across the kinked glues that exchange axes, so an adaptive run on a ball was refused downstream. The one-set group form and `regrid!`'s group element (AMR-22) already held the cycle's pieces. A review of the request against the source the same day, sent to the downstream session at Erik's request, found that its bit-for-bit condition, "a forest without a kinked glue", was wrong across a turned glue that copies, where a member reads from the member the glue carries it onto, and that the request left open what the criterion receives in a group's slot, what a member whose hook is `nothing` gets, whether one callback may serve every member, and where the hooks act when the cycle's `regrid!` moves no data; and it proposed a pair element alike and a test of the hooks with a negative control. The downstream session took all seven points into the request, and Erik had them implemented here: the criterion receives the group or the pair itself, not its members spread as the state functions spread them, so that slot `i` stays element `i`; a member without a hook takes `boundary`, as in `regrid!`; one callback serves every member, as in the one-set form; and a tuple as the call's `boundary` is refused, as `regrid!` refuses it since AMR-22. The acceptance places a vertex set beside the group, not the request's cell set, because a cell set with ghosts reaches the disk's patch corners at `N = 4`.
 
+`kept_blocks` was added on 2026-12-14 for TreeGeneralizedHarmonic,
+whose plan for its binary (H5) runs the orbit on the ball reduced by the
+half turn about `z` and the mirror in `z`, a quarter of the cost of the
+full ball. Its `glue_frozen` and `glue_kept` restated the rule `regrid!`
+keeps blocks by, and treated every face of the cube as glued, so they
+froze the mirror plane and the seam, which M21 lets regrid freely, and
+its mesh builder refused the quarter ball's mesh. `glue_kept` also
+called the internal `glue_read_leaves`. A query for the kinked faces
+alone (`on_kinked_glue`) was proposed first; Erik asked for the property
+itself, which blocks a regrid keeps, so the query takes the pairs
+`regrid!` takes and answers from the mask `regrid!` acts on. A
+downstream caller that has no schedule yet, such as a mesh built before
+its field sets, cannot ask it, since the stencils' reads depend on the
+schedule: its check moves to where the schedule exists, rather than
+TreeAMR offering half the answer. The rule's kinked-face filter, written
+out three times, became `kinked_faces`.
+
 An element set's regrid coarsens by the exact `L²` projection (M16,
 decided in its specification on 2026-10-30). The ghost fill's `R` was
 the alternative, one table fewer; it was rejected because it loses a
