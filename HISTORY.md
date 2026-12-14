@@ -8224,6 +8224,17 @@ from its `main` (b776b16, 0.2.11), since no registered TreeIOHDF5
 accepts TreeAMR 0.3.11. TreeWave and TreeHydro were not run: both call
 only the one-set form, which the change leaves as it was.
 
+**Against `kept_blocks` (0.3.12, 2026-12-14).** TreeWave, TreeHydro and
+TreeGRRMHD from their `main` (9a07272, 287a04c, fb73b5c), each a scratch
+copy whose `[sources]` named the pull request's head 842897c, which holds
+both of 0.3.12's changes, their gate tiers at 8 threads on Trillium (an
+EPYC 9655 node, `jobs/downstream.toml` with a Trillium section in the
+copy, since Symmetry's AMD queues were full), all passing: TreeWave 422
+tests in 1m07 (job 3121460), TreeHydro 12,725 in 2m55 (job 3121472) and
+TreeGRRMHD 103,709 (36 broken, as on its `main`) in 8m42 (job 3121491).
+TreeHydro and TreeGRRMHD took TreeIOHDF5 0.2.12 from its release branch
+(14ca083), before it was registered.
+
 ## Development environment and CI
 
 **Julia floor.** The floor was 1.10 (the LTS) through 0.1.2 and was
@@ -9048,6 +9059,10 @@ patch release.
 0.3.12 (2026-12-14) takes a group or a pair as an element of
 `adapt_to_initial_data!`'s several-set form (TreeGRRMHD's AMR-23), and
 refuses a tuple as that form's `boundary`, as `regrid!` does since
-0.3.10; it adds to the API, and so is a patch release. The
+0.3.10; it also adds `kept_blocks`, the blocks a regrid keeps at their
+level beside a glue, for TreeGeneralizedHarmonic's reduced balls
+([Regridding](#regridding)). It adds to the API, and so is a patch
+release; its registration, first opened on the merge of the first
+change, was moved to the merge of the second. The
 repository keeps no changelog;
 the release commit says what changed.
