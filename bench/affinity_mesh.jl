@@ -91,7 +91,7 @@ const VARIANT = get(ENV, "TREEAMR_AFFINITY_VARIANT", "owner")
 
 if VARIANT == "spawn"
     @eval TreeAMR function launch_by_owner!(kernel, backend::KernelAbstractions.CPU,
-                                            args...; ndrange)
+                                            args...; ndrange, workgroupsize=nothing)
         kernel(backend)(args...; ndrange=ndrange)
         return nothing
     end
@@ -101,6 +101,8 @@ if VARIANT == "spawn"
         end
         return nothing
     end
+    # The fill's owner loop (KernelAbstractions 0.10), the same way.
+    @eval TreeAMR owner_foreach(f, n::Integer) = threaded_chunks(f, n)
 elseif VARIANT != "owner"
     error("TREEAMR_AFFINITY_VARIANT is `owner` or `spawn`, not $VARIANT")
 end

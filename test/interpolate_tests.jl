@@ -229,9 +229,12 @@ end
     forest = faces_forest(kinds)
     roots = D == 1 ? 3 : 2
     walls = ntuple(d -> kinds[d] === :reflect_hi ? Float64(roots) : 0.0, D)
-    fac(x, v, d) = parity_factor(kinds[d], v, d, x[d], walls[d])
-    f(x, v) = prod(fac(x, v, d)[1] for d in 1:D)
-    dm(x, v, m) = prod(fac(x, v, d)[m[d] + 1] for d in 1:D)
+    # The kinds as codes and the products over tuples: `f` runs in a
+    # kernel, which takes no `Symbol` and no reduction over a range (M18).
+    codes = map(kindcode, kinds)
+    fac(x, v, d) = parity_factor(codes[d], v, d, x[d], walls[d])
+    f(x, v) = prod(ntuple(d -> fac(x, v, d)[1], Val(length(x))))
+    dm(x, v, m) = prod(ntuple(d -> fac(x, v, d)[m[d] + 1], Val(length(x))))
     single(k) = k === :reflect_lo || k === :reflect_hi
     parity = [ntuple(d -> single(kinds[d]) ? (v == 1 ? EvenParity : OddParity) :
                           kinds[d] === :reflect_both ? EvenParity : NoParity, D)
@@ -617,7 +620,8 @@ end
                     extents=ntuple(d -> (0.0, d == 1 ? 4.0 : 2.0), D))
     refine!(forest, filter(k -> block_extent(forest, k)[1][1] in (1.0, 2.0), forest.leaves))
     balance!(forest)
-    g(x, v) = exp(-(x[1] - 2)^2) * prod(ntuple(d -> d == 1 ? 1.0 : cos(x[d]), D)) + v
+    g(x, v) = exp(-(x[1] - 2)^2) *               # `Val`: `g` runs in a kernel (M18)
+              prod(ntuple(d -> d == 1 ? 1.0 : cos(x[d]), Val(length(x)))) + v
     for C in (vertexcentered(D), facecentered(D, 1), cellcentered(D))
         fs = FieldSet(forest, 2; G=3, centering=C)
         fill_by_coordinates!(g, fs)

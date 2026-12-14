@@ -401,11 +401,10 @@ end
     @inbounds transfer_store!(dest, scaled(acc, factors, v, fcol), tidx, v, tblock)
 end
 
-# Launch one group's transfers `range` — the whole group by default.
-# `single` asks KernelAbstractions for a *single* workgroup, so the
-# launch runs inline on the calling task instead of spawning its own:
-# that is what lets a phase be one parallel loop over slices rather than
-# a nest of parallel loops.
+# Launch one group's transfers `range` — the whole group by default. On
+# the CPU a launch from `run_phase!`'s owner loop runs inline on the
+# calling task (see `owner_foreach`): that is what lets a phase be one
+# parallel loop over slices rather than a nest of parallel loops.
 #
 # `tables` are the field set's or the pair's `MapTables` (M25), or
 # `nothing` over a forest that applies no map but the identity; a group
@@ -421,7 +420,7 @@ end
 # `flat` is the launch's form, flat on a device and shaped on the CPU
 # unless a test asks otherwise (see `launch_shape`).
 function run_group!(dest, src, group::TransferGroup{T,D}, nvars::Integer, backend;
-                    range=1:ntransfers(group), single::Bool=false,
+                    range=1:ntransfers(group),
                     tables=nothing, srcs=(src,), scale::Bool=true,
                     flat::Bool=flatlaunch(backend)) where {T,D}
     n = length(range)
@@ -485,12 +484,12 @@ function run_group!(dest, src, group::TransferGroup{T,D}, nvars::Integer, backen
     if group.turned
         rsrc = rotated_source(group, srcs[turned_member(tables, group.mapcol)],
                               tables.vars)
-        launch_transfer!(backend, flat, extents, single, kdest, rsrc, group.targetblocks,
+        launch_transfer!(backend, flat, extents, kdest, rsrc, group.targetblocks,
                          group.sourceblocks, srcstarts, weights, singles, unit, tfirst,
                          first(range) - 1, gfactors, fcol, bounded, Val(orders), Val(D))
         return nothing
     end
-    launch_transfer!(backend, flat, extents, single, kdest, ksrc, group.targetblocks,
+    launch_transfer!(backend, flat, extents, kdest, ksrc, group.targetblocks,
                      group.sourceblocks, srcstarts, weights, singles, unit, tfirst,
                      first(range) - 1, gfactors, fcol, bounded, Val(orders), Val(D))
     return nothing
@@ -519,18 +518,17 @@ turned_member(::Nothing, col::Integer) = throw(ArgumentError(
 # `singles` for `nothing`, so a device's kernel takes the full sum (see
 # `stencil_sum`); behind the inference barrier the different argument
 # type costs the shaped launch nothing.
-@inline function launch_transfer!(backend, flat::Bool, extents, single::Bool,
+@inline function launch_transfer!(backend, flat::Bool, extents,
                                   dest, src, targetblocks, sourceblocks, srcstarts,
                                   weights, singles, args...)
     if flat
         shape, ndrange = launch_shape(true, extents)
         kernel! = Base.inferencebarrier(transfer_kernel!(backend))
         kernel!(shape, dest, src, targetblocks, sourceblocks, srcstarts, weights, nothing,
-                args...; ndrange=ndrange, workgroupsize=(single ? ndrange : nothing))
+                args...; ndrange=ndrange)
     else
         transfer_kernel!(backend)(nothing, dest, src, targetblocks, sourceblocks, srcstarts,
-                                  weights, singles, args...; ndrange=extents,
-                                  workgroupsize=(single ? extents : nothing))
+                                  weights, singles, args...; ndrange=extents)
     end
     return nothing
 end
@@ -552,8 +550,8 @@ run_group!(fs::FieldSet{T,D}, group::TransferGroup{T,D}, backend) where {T,D} =
 #
 # So on the CPU the phase is one parallel loop over threads, and each
 # thread takes its share of *every* group: the transfers whose target
-# block it owns (see `threadchunks`), launched as single inline
-# workgroups. A thread therefore fills the ghosts of the blocks it
+# block it owns (see `threadchunks`), each launched inline on its
+# owner's task (`owner_foreach`). A thread therefore fills the ghosts of the blocks it
 # scatters into and computes on, which is the other half of the reason
 # for the loop: a block whose ghosts were written by a different core
 # than the one about to read them streams at a fraction of the rate on
@@ -592,14 +590,13 @@ function run_phase!(dest, src, groups, nvars::Integer, backend::CPU;
         end
         return nothing
     end
-    threaded_chunks(nb) do _, owned
+    owner_foreach(nb) do _, owned
         for group in groups
             owners = ownerblocks(group, dest)
             lo = searchsortedfirst(owners, first(owned))
             hi = searchsortedlast(owners, last(owned))
             lo <= hi && run_group!(dest, src, group, nvars, backend;
-                                   range=lo:hi, single=true, tables=tables, srcs=srcs,
-                                   scale=scale)
+                                   range=lo:hi, tables=tables, srcs=srcs, scale=scale)
         end
     end
     return nothing

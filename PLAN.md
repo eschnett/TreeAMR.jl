@@ -202,7 +202,9 @@ the port is TreeAMR 0.4.0, with KernelAbstractions 0.10 only, so that
 downstreams move when they choose to and there is one CPU path and one
 test matrix (a 0.3.x release that widened the bound would move every
 downstream to PoCL on its next resolve, since the resolver takes 0.10
-wherever it can); and measurement decides the two questions below.
+wherever it can); 0.4.0 holds the port and nothing else, leaving the
+compatibility shims (`forest.reflecting`, `RotationPair`'s old field
+names) as they are; and measurement decides the two questions below.
 
 - **(open)** *The owner launch.* (A) KA's own split: one block per
   workgroup where it fits, and otherwise a block split along its last

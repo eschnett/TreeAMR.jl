@@ -478,7 +478,8 @@ end
 
 function burgers_case(tag, forest::Forest{D}; G, ops, steps) where {D}
     state = FieldSet(forest, 1; G=G)
-    initial = (x, v) -> 1.0 + 0.5 * tanh(sin(2π * sum(x) / forest.roots[1]) / 0.1)
+    R = forest.roots[1]                 # not `forest`: `initial` runs in a kernel (M18)
+    initial = (x, v) -> 1.0 + 0.5 * tanh(sin(2π * sum(x) / R) / 0.1)
     fill_by_coordinates!(initial, state)
     sched = GhostSchedule(state, ops)
     fluxes = ntuple(d -> FieldSet(forest, 1; G=0, centering=facecentered(D, d)), D)

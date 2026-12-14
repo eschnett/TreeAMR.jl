@@ -115,4 +115,9 @@ include("atlas.jl")
 include("grids.jl")
 include("precompile.jl")
 
+function __init__()
+    init_owner_launch()
+    return nothing
+end
+
 end

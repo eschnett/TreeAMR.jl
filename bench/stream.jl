@@ -10,9 +10,12 @@
 #
 # Modes: `static` is `Threads.@threads :static` over per-thread chunks;
 # `spawn` is one `Threads.@spawn` per chunk under `@sync`, which is what
-# the KernelAbstractions CPU backend does; `ka` is the KernelAbstractions
-# triad kernel of bench/threads.jl; `ka_static` is the same kernel with
-# the backend's static scheduling.
+# KernelAbstractions 0.9's CPU backend did; `ka` is the KernelAbstractions
+# triad kernel of bench/threads.jl, on PoCL's own partition (0.10); and
+# `ka_owner` is the same kernel launched once per chunk from a
+# `@threads :static` loop, each launch on its own task, which is
+# TreeAMR's owner launch B (M18 in PLAN.md). Before 0.10 the last mode
+# was `ka_static`, the backend's static schedule, which 0.10 removed.
 
 using KernelAbstractions: @kernel, @index, @Const, CPU, synchronize
 using Printf: @printf
@@ -46,8 +49,10 @@ function spawn!(c, a, b)
     return nothing
 end
 
+# The tuple index, not the linear one: under a ranged ndrange KA counts
+# the linear index from the range's start.
 @kernel function triad_kernel!(c, @Const(a), @Const(b))
-    i = @index(Global, Linear)
+    i, = @index(Global, NTuple)
     c[i] = a[i] + 2 * b[i]
 end
 
@@ -57,9 +62,12 @@ function ka!(c, a, b)
     return nothing
 end
 
-function ka_static!(c, a, b)
-    triad_kernel!(CPU(; static=true))(c, a, b; ndrange=length(c))
-    synchronize(CPU(; static=true))
+function ka_owner!(c, a, b)
+    ch = chunks(length(c))
+    Threads.@threads :static for t in 1:nt
+        triad_kernel!(CPU())(c, a, b; ndrange=(ch[t],))
+    end
+    synchronize(CPU())
     return nothing
 end
 
@@ -83,7 +91,7 @@ function main()
     static!(c, a, b)        # writes c
     @printf("threads=%d n=%d bytes_per_array=%.0f MB\n", nt, n, 8n / 1e6)
     for (name, f) in (("static", static!), ("spawn", spawn!), ("ka", ka!),
-                      ("ka_static", ka_static!))
+                      ("ka_owner", ka_owner!))
         t = best(() -> f(c, a, b))
         @printf("%d\t%s\t%.6f\t%.1f GB/s\n", nt, name, t, 3 * 8n / t / 1e9)
     end

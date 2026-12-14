@@ -814,19 +814,23 @@ end
     # its primary's value — across the periodic wrap the data at `x = 1`,
     # which this bump is not periodic in (a difference of 3.3e-4 there
     # before 2026-12-01, when every copy held the data at its own
-    # position).
+    # position). To rounding, not bit for bit: the data were evaluated in
+    # a kernel, and the CPU's kernels (PoCL, M18) take their `sin` and
+    # `exp` from another library than the host's.
     for (fs, f, s) in ((a, matter, schedules[1]), (g, (x, v) -> metric.f(x)[v], schedules[2]))
-        worst = 0.0
+        worst = scale = 0.0
         mask = primary_mask(fs)
         for b in 1:nblocks(fs), v in 1:fs.nvars
             blk = blockview(fs, b, v)
             for idx in CartesianIndices(ntuple(d -> (fs.G[d] + 1):(fs.G[d] + forest.N),
                                                D))
                 isprimary(mask, (Tuple(idx) .- fs.G)..., b) || continue
-                worst = max(worst, abs(blk[idx] - f(coordinates(fs, b, Tuple(idx)), v)))
+                want = f(coordinates(fs, b, Tuple(idx)), v)
+                worst = max(worst, abs(blk[idx] - want))
+                scale = max(scale, abs(want))
             end
         end
-        @test worst == 0
+        @test worst <= 4 * eps(scale)
         u = statevector(fs)
         gather!(u, fs)
         @test isunified(u, fs, s)

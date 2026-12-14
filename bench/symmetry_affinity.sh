@@ -55,18 +55,18 @@ stream8x8() {  # stream8x8 <tag> <modes> <numactl memory policy for domain $i>
 }
 
 echo "=== stream: one 64-thread process, launch paths and chunk maps"
-M=static,static_rot,static_scalar,spawn,ka,ka_static,persist,persist_stagger2,static
+M=static,static_rot,static_scalar,spawn,ka,ka_owner,persist,persist_stagger2,static
 stream64 u64 $M
 stream64 p64 $M,static_alt1,static_alt8,static_alt32 JULIA_EXCLUSIVE=1
 echo "=== stream: hysteresis after one rotated window (pinned, interleaved)"
 stream64 hyst static,static,static_rot,static,static,static,static JULIA_EXCLUSIVE=1
 echo "=== stream: the same, first touch in the static partition (no numactl)"
 TREEAMR_AFFINITY_START=$(start 60) TREEAMR_AFFINITY_TAG=ft JULIA_EXCLUSIVE=1 \
-    TREEAMR_AFFINITY_MODES=static,static_rot,static,spawn,ka,ka_static TREEAMR_STREAM_N=$BIG \
+    TREEAMR_AFFINITY_MODES=static,static_rot,static,spawn,ka,ka_owner TREEAMR_STREAM_N=$BIG \
     julia -t 64 --project=. bench/affinity.jl
 echo "=== stream: eight 8-thread processes, synchronized"
-stream8x8 i static,static_rot,spawn,ka,ka_static '--interleave=all'
-stream8x8 l static,static_rot,spawn,ka,ka_static '--membind=$i'
+stream8x8 i static,static_rot,spawn,ka,ka_owner '--interleave=all'
+stream8x8 l static,static_rot,spawn,ka,ka_owner '--membind=$i'
 
 echo "=== owner: idle latency and bandwidth by previous owner"
 JULIA_EXCLUSIVE=1 numactl --membind=0 julia -t 64 --project=. bench/owner.jl

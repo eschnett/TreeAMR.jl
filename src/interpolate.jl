@@ -1605,9 +1605,11 @@ function launch_interpolation!(values, excluded, fs::FieldSet{T,D}, u, xs, g, ba
     # `MIN_POINTS_PER_TASK` points, since a task per handful of points
     # costs more than it saves (measured on a 64-core node: the 496-point
     # horizon batch took 0.29 ms at 64 threads and 0.14 ms at 16).
+    # PoCL caps a workgroup's work-items, so a large batch's share is too.
     kernel! = backend isa CPU ?
-              interpolate_kernel!(backend, max(MIN_POINTS_PER_TASK,
-                                               cld(npts, Threads.nthreads()))) :
+              interpolate_kernel!(backend,
+                  min(max(MIN_POINTS_PER_TASK, cld(npts, Threads.nthreads())),
+                      KernelAbstractions.KernelInterface.max_work_group_size(backend))) :
               interpolate_kernel!(backend)
     rotvars = seam_rotvars(fs)
     swapped = rotvars === nothing ? nothing : swapped_derivs(fs.forest, ms)
