@@ -103,16 +103,17 @@ ball_face_point(b::TestBall, ξ, k, s) =
 
 function TreeAMR.chart_map(b::TestBall, ξ, p)
     D = length(ξ)
-    p == 1 && return ntuple(j -> (2b.Lc / b.n) * ξ[j] - b.Lc, D)
+    V = Val(D)                  # a constant length: this runs in a kernel (M18)
+    p == 1 && return ntuple(j -> (2b.Lc / b.n) * ξ[j] - b.Lc, V)
     k, s, outer = ball_shell(b, p)
     f = ball_face_point(b, ξ, k, s)
     nf = sqrt(sum(abs2, f))
     if outer
         r = b.Rm + (b.R1 - b.Rm) * ξ[k] / b.m′
-        return ntuple(i -> r * f[i] / nf, D)
+        return ntuple(i -> r * f[i] / nf, V)
     end
     ρ = ξ[k] / b.m
-    return ntuple(i -> (1 - ρ) * f[i] + ρ * b.Rm * f[i] / nf, D)
+    return ntuple(i -> (1 - ρ) * f[i] + ρ * b.Rm * f[i] / nf, V)
 end
 
 # The maps' Jacobians, `J[i][a] = ∂xⁱ/∂ξᵃ`, for an interpolation's
@@ -121,8 +122,9 @@ end
 # `(e_j − f f_j/|f|²)/|f|`.
 function TreeAMR.chart_jacobian(b::TestBall, ξ, p)
     D = length(ξ)
+    V = Val(D)                  # a constant length: this runs in a kernel (M18)
     s0 = 2b.Lc / b.n
-    p == 1 && return ntuple(i -> ntuple(a -> i == a ? s0 : 0.0, D), D)
+    p == 1 && return ntuple(i -> ntuple(a -> i == a ? s0 : 0.0, V), V)
     k, s, outer = ball_shell(b, p)
     f = ball_face_point(b, ξ, k, s)
     nf = sqrt(sum(abs2, f))
@@ -130,30 +132,42 @@ function TreeAMR.chart_jacobian(b::TestBall, ξ, p)
     if outer
         r = b.Rm + (b.R1 - b.Rm) * ξ[k] / b.m′
         return ntuple(i -> ntuple(a -> a == k ? (b.R1 - b.Rm) / b.m′ * f[i] / nf :
-                                          s0 * r * unit(i, a), D), D)
+                                          s0 * r * unit(i, a), V), V)
     end
     ρ = ξ[k] / b.m
     return ntuple(i -> ntuple(a -> a == k ? (b.Rm / nf - 1) * f[i] / b.m :
                                       s0 * ((1 - ρ) * (i == a) + ρ * b.Rm * unit(i, a)),
-                              D), D)
+                              D), V)
 end
 
 # The cube if `x` is in it; else the shell over the face `x` is parallel
 # to, `k` the first dimension of largest `|x_k|`, with the tangential
 # coordinates from `c = x/|x_k|` and the radial one from `|x_k|` (inner)
 # or `|x|` (outer); nothing past the outer sphere.
+# The index of the first largest entry of a tuple: `findfirst`'s, without
+# its `nothing`, which device code cannot index with, and in a function of
+# its own, since a loop variable a closure captures is boxed (M18).
+function first_largest(t)
+    k = 1
+    for j in 2:length(t)
+        t[j] > t[k] && (k = j)
+    end
+    return k
+end
+
 function TreeAMR.chart_locate(b::TestBall, x)
     n, Lc = b.n, b.Lc
     D = length(x)
+    V = Val(D)                  # a constant length: this runs in a kernel (M18)
     ax = abs.(x)
-    k = findfirst(==(maximum(ax)), ax)
-    ax[k] <= Lc && return ntuple(j -> clamp((x[j] + Lc) * n / (2Lc), 0.0, n * 1.0), D), 1
+    k = first_largest(ax)
+    ax[k] <= Lc && return ntuple(j -> clamp((x[j] + Lc) * n / (2Lc), 0.0, n * 1.0), V), 1
     s = x[k] < 0 ? -1 : 1
-    c = ntuple(j -> x[j] / ax[k], D)
+    c = ntuple(j -> x[j] / ax[k], V)
     nc = sqrt(sum(abs2, c))
     r2 = sum(abs2, x)
-    ξ = ntuple(j -> clamp(n * (c[j] + 1) / 2, 0.0, n * 1.0), D)
-    radial(ξk) = ntuple(j -> j == k ? ξk : ξ[j], D)
+    ξ = ntuple(j -> clamp(n * (c[j] + 1) / 2, 0.0, n * 1.0), V)
+    radial(ξk) = ntuple(j -> j == k ? ξk : ξ[j], V)
     if b.m′ == 0 || r2 <= b.Rm^2
         r2 <= (b.Rm * (1 + 8eps()))^2 || return nothing
         # |x_k| = Lc (1 + ρ (Rm/(Lc |c|) - 1))
