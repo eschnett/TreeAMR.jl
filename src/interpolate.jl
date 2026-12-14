@@ -1605,12 +1605,9 @@ function launch_interpolation!(values, excluded, fs::FieldSet{T,D}, u, xs, g, ba
     # `MIN_POINTS_PER_TASK` points, since a task per handful of points
     # costs more than it saves (measured on a 64-core node: the 496-point
     # horizon batch took 0.29 ms at 64 threads and 0.14 ms at 16).
-    # PoCL caps a workgroup's work-items, so a large batch's share is too.
-    kernel! = backend isa CPU ?
-              interpolate_kernel!(backend,
-                  min(max(MIN_POINTS_PER_TASK, cld(npts, Threads.nthreads())),
-                      KernelAbstractions.KernelInterface.max_work_group_size(backend))) :
-              interpolate_kernel!(backend)
+    # PoCL caps a workgroup's work-items, so a large batch's share is too
+    # (`point_workgroup`).
+    kernel! = pointkernel(interpolate_kernel!, backend, npts)
     rotvars = seam_rotvars(fs)
     swapped = rotvars === nothing ? nothing : swapped_derivs(fs.forest, ms)
     kernel!(values, excluded, blocks, xs, leaves, lows, bases, spacings, src,
@@ -1843,9 +1840,14 @@ end
 # The kernel of a launch over `npts` points on `backend`, with the CPU's
 # workgroup sized as `launch_interpolation!` explains.
 pointkernel(kernel, backend, npts) =
-    backend isa CPU ? kernel(backend, max(MIN_POINTS_PER_TASK,
-                                          cld(npts, Threads.nthreads()))) :
-    kernel(backend)
+    backend isa CPU ? kernel(backend, point_workgroup(backend, npts)) : kernel(backend)
+
+# The CPU's workgroup for `npts` points: a share for every thread, but not
+# below `MIN_POINTS_PER_TASK` points, nor above PoCL's cap on a
+# workgroup's work-items.
+point_workgroup(backend::CPU, npts::Integer) =
+    min(max(MIN_POINTS_PER_TASK, cld(npts, Threads.nthreads())),
+        KernelAbstractions.KernelInterface.max_work_group_size(backend))
 
 """
     locate([T,] forest, xs; atlas = nothing, outside = :error,

@@ -32,18 +32,26 @@ five_disk(n, m) = TestBall(1.0, 2.5, 2.5, n, m, 0, 2)
 ball_shells(b::TestBall) = Tuple((k, s) for k in 1:(b.D) for s in (-1, 1))
 ball_patches(b::TestBall) = b.m′ == 0 ? 1 + 2b.D : 1 + 4b.D
 
+# The `i`-th of `ball_shells`, formed rather than looked up: `chart_map`
+# reaches it inside a kernel, where nothing may allocate (M18).
+ball_shell_face(i) = ((i + 1) ÷ 2, isodd(i) ? -1 : 1)
+
 # The cube face `(k, s)` patch `p` lies over, `k = 0` for the cube, and
 # whether it is an outer shell.
 function ball_shell(b::TestBall, p)
     p == 1 && return 0, 1, false
-    p <= 1 + 2b.D && return ball_shells(b)[p - 1]..., false
-    return ball_shells(b)[p - 1 - 2b.D]..., true
+    p <= 1 + 2b.D && return ball_shell_face(p - 1)..., false
+    return ball_shell_face(p - 1 - 2b.D)..., true
 end
 
-function ball_roots(b::TestBall, p)
+ball_roots(b::TestBall, p) = ntuple(j -> ball_root(b, p, j), b.D)
+
+# Patch `p`'s roots along dimension `j`, which a function run in a kernel
+# takes one at a time, since `ball_roots`' tuple has a run-time length
+# there (M18).
+function ball_root(b::TestBall, p, j)
     k, _, outer = ball_shell(b, p)
-    k == 0 && return ntuple(_ -> b.n, b.D)
-    return ntuple(j -> j == k ? (outer ? b.m′ : b.m) : b.n, b.D)
+    return j == k ? (outer ? b.m′ : b.m) : b.n
 end
 
 # The glue, both directions of each gluing: the cube's face onto the

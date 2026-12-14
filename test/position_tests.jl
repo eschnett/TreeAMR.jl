@@ -201,8 +201,9 @@ end
         @test mesh_fold(mismatch, +, 0, fs; primaries=false) == 0
         @test sum(TreeAMR._block_fold(mismatch, +, 0, fs.work, fs, fs.G, 1:D, nothing,
                                       4)) == 0
-        @test sum(first, firing_boxes((w, idx, b, x) ->
-                                          x !== ntuple(d -> w[idx..., d, b], D), fs)) == 0
+        @test sum(first, firing_boxes((w, idx, b, x) ->     # `Val`: in a kernel (M18)
+                                          x !== ntuple(d -> w[idx..., d, b], Val(length(x))),
+                                      fs)) == 0
         # Every outer ghost the hook writes is its own position.
         fill_ghosts!(fs, GhostSchedule(fs, P == 0 ?
                                            Operators(prolongation=2, restriction=2) :

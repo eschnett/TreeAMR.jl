@@ -73,7 +73,7 @@ end
         fs = FieldSet(forest, 1; G=1)
         # Rough data that are a function of position alone: the fill runs
         # threaded, so a random stream would differ between the two runs.
-        fill_by_coordinates!((x, v) -> mod(sum(d -> 97.13 * (d + 0.37) * x[d], 1:D), 1), fs)
+        fill_by_coordinates!((x, v) -> mod(sum(ntuple(d -> 97.13 * (d + 0.37) * x[d], Val(length(x)))), 1), fs)
         sched = GhostSchedule(fs, o)
         @test all(g -> g.bounded == TreeAMR.UNBOUNDED, Iterators.flatten(sched.phase2))
         fill_ghosts!(fs, sched)
@@ -98,7 +98,7 @@ end
     h = 2 / n
     U = rand(MersenneTwister(40 + D), n * ones(Int, D)...)
     fs = FieldSet(forest, 1; G=1)
-    fill_by_coordinates!((x, v) -> U[coarse_cell(x, h, n)[1]], fs)
+    fill_on_host!((x, v) -> U[coarse_cell(x, h, n)[1]], fs)       # a table (M18)
     @test regrid!(forest, fs => GhostSchedule(fs, BOUNDED);
                   flags=fill(Refine, nleaves(forest)))
     worst = 0.0
@@ -187,7 +187,7 @@ end
         forest = nested_forest(Val(D); N=D == 3 ? 4 : 8, periodic=ntuple(_ -> true, D))
         fs = FieldSet(forest, 1; G=1)
         rng = MersenneTwister(60 + D)
-        fill_by_coordinates!((x, v) -> initial[data](x, rng), fs)
+        fill_on_host!((x, v) -> initial[data](x, rng), fs)    # a random stream (M18)
         lower = data === :surface ? 1.0e-13 : 0.0
         before = total_mass(fs)
         ops = BOUNDED
@@ -256,7 +256,7 @@ end
     n, h = 2N, 2.0f0 / 2N
     U = rand(MersenneTwister(70), Float32, n, n)
     fs = FieldSet{Float32}(forest, 1; G=1)
-    fill_by_coordinates!((x, v) -> U[coarse_cell(x, h, n)[1]], fs)
+    fill_on_host!((x, v) -> U[coarse_cell(x, h, n)[1]], fs)       # a table (M18)
     @test regrid!(forest, fs => GhostSchedule(fs, BOUNDED);
                   flags=fill(Refine, nleaves(forest)))
     @test eltype(fs.work) === Float32
@@ -309,7 +309,8 @@ end
 
 # Monotone in every coordinate, and a cubic, so the order-4 interpolant
 # reproduces it and its value lies strictly inside every bracket.
-monotone_cubic(D) = (x, v) -> v + sum(d -> 0.4d * x[d] + 0.05 * x[d]^3, 1:D)
+monotone_cubic(D) =                             # over a tuple: runs in a kernel (M18)
+    (x, v) -> v + sum(ntuple(d -> 0.4d * x[d] + 0.05 * x[d]^3, Val(length(x))))
 
 @testset "Bounded point values: width 2 is bounded already and changes nothing: D=$D" for
         D in (1, 2, 3)
@@ -322,7 +323,7 @@ monotone_cubic(D) = (x, v) -> v + sum(d -> 0.4d * x[d] + 0.05 * x[d]^3, 1:D)
         results = map((plain, ops)) do o
             forest = nested_forest(Val(D); N=8, periodic=ntuple(_ -> true, D))
             fs = FieldSet(forest, 1; G=1, centering=C)
-            fill_by_coordinates!((x, v) -> mod(sum(d -> 97.13 * (d + 0.37) * x[d], 1:D), 1),
+            fill_by_coordinates!((x, v) -> mod(sum(ntuple(d -> 97.13 * (d + 0.37) * x[d], Val(length(x)))), 1),
                                  fs)
             sched = GhostSchedule(fs, o)
             @test all(g -> g.bounded == TreeAMR.UNBOUNDED,
@@ -354,7 +355,7 @@ end
     fs = FieldSet(forest, 1; G=2, centering=C)
     at(x) = CartesianIndex(ntuple(d -> mod1(round(Int, x[d] / h + (cen === :cell ? 0.5 : 1)),
                                             n), D))
-    fill_by_coordinates!((x, v) -> U[at(x)], fs)
+    fill_on_host!((x, v) -> U[at(x)], fs)                         # a table (M18)
     @test regrid!(forest, fs => GhostSchedule(fs, BOUNDED_PV);
                   flags=fill(Refine, nleaves(forest)))
     worst, nclamped = 0.0, 0
@@ -407,7 +408,7 @@ end
         forest = nested_forest(Val(D); N=8, periodic=ntuple(_ -> true, D))
         fs = FieldSet(forest, 1; G=G, centering=C)
         rng = MersenneTwister(90 + D)
-        fill_by_coordinates!((x, v) -> initial[data](x, rng), fs)
+        fill_on_host!((x, v) -> initial[data](x, rng), fs)    # a random stream (M18)
         fill_ghosts!(fs, GhostSchedule(fs, BOUNDED_PV))
         lower = data === :surface ? 1.0e-13 : 0.0
         lo, hi = extrema(fs.work)

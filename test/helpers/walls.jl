@@ -5,8 +5,10 @@
 # Point symmetric about the centre of a `faces_forest` box of side `L`,
 # so even under every reflection of a dimension through the centre, and
 # with no polynomial structure.
-point_symmetric(D, L) = (x, v) -> prod(d -> cos(1.7 * (x[d] - L / 2)) +
-                                            0.3 * (x[d] - L / 2)^2, 1:D) + v
+# (Over a tuple, not `1:D`: it runs in a kernel, M18.)
+point_symmetric(D, L) = (x, v) -> prod(ntuple(d -> cos(1.7 * (x[d] - L / 2)) +
+                                                   0.3 * (x[d] - L / 2)^2,
+                                              Val(length(x)))) + v
 
 # The worst difference between every stored value of `fs` and the value
 # its mirror block holds at the mirrored index, under the point

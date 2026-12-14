@@ -95,7 +95,7 @@ end
     # gets each its own position; a periodic one would agree to rounding.)
     for (name, forest) in closed_forests(D), C in closed_centerings(D)
         fs = FieldSet(forest, 1; G=1, centering=C)
-        fill_by_coordinates!((x, v) -> sum(d -> sin(3x[d] + d), 1:D), fs)
+        fill_by_coordinates!((x, v) -> sum(ntuple(d -> sin(3x[d] + d), Val(length(x)))), fs)
         byposition = Dict{Any,Vector{Float64}}()
         for b in 1:nblocks(fs), I in CartesianIndices(TreeAMR.interiorranges(fs))
             x = coordinates(fs, b, Tuple(I))
@@ -439,7 +439,7 @@ end
         for (name, forest) in refined_forests(D; N=N), C in closed_centerings(D)
             any(forest.periodic) && continue        # the data is linear, not periodic
             fs = FieldSet(forest, 1; G=G, centering=C)
-            data = (x, v) -> 1.0 + sum(d -> d * x[d], 1:D)
+            data = (x, v) -> 1.0 + sum(ntuple(d -> d * x[d], Val(length(x))))
             fill_by_coordinates!(data, fs)
             fill_ghosts!(fs, GhostSchedule(fs, ops); boundary=boundary_by_coordinates(data))
             _, _, ok = refined_copies_ok(fs, closed_point_groups(fs))
@@ -840,7 +840,8 @@ function closed_rk4!(u, fs, sched, hook, dt, steps; skip=false, unify=true)
 end
 
 # A box `[0, 1]^D` with outer faces, a pulse symmetric about its centre.
-closed_pulse(x, v) = v == 1 ? exp(-sum(d -> (x[d] - 0.5)^2, 1:length(x)) / 0.02) : 0.0
+closed_pulse(x, v) =                            # over a tuple: runs in a kernel (M18)
+    v == 1 ? exp(-sum(ntuple(d -> (x[d] - 0.5)^2, Val(length(x)))) / 0.02) : 0.0
 
 # The largest difference between the copies of every own point, over the
 # state vector (no fill: what the integrator holds).
@@ -914,7 +915,7 @@ end
     # block whose corner is exact, and a pulse about the centre.
     L = 3.0
     forest = Forest(ntuple(_ -> 3, D); N=8, extents=ntuple(_ -> (0.0, L), D))
-    pulse = x -> exp(-sum(d -> (x[d] - L / 2)^2, 1:D) / 0.2)
+    pulse = x -> exp(-sum(ntuple(d -> (x[d] - L / 2)^2, Val(length(x)))) / 0.2)
     data = (x, v) -> v == 1 ? pulse(x) : zero(x[1])
     hooks = ("evolved" => boundary_by_coordinates(data),
              "prescribed" => boundary_by_coordinates(data; wall=:prescribed),

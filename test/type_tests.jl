@@ -366,7 +366,7 @@ end
     @test coordinates(fs, 1, ntuple(_ -> 1, D)) isa NTuple{D,T}
     sched = GhostSchedule(fs, ops)
     @test all(g -> all(s -> eltype(s.weights) === T, g.stencils), sched.phase1)
-    poly(deg) = (x, v) -> v + sum(d -> (x[d] + d)^deg, 1:D)
+    poly(deg) = (x, v) -> v + sum(ntuple(d -> (x[d] + d)^deg, Val(length(x))))  # kernel (M18)
     integral(deg) = T(1 + sum(d -> (big(d + 1)^(deg + 1) - big(d)^(deg + 1)) //
                                    (deg + 1), 1:D))
     scale(deg) = 1 + D * (D + 1)^deg

@@ -860,7 +860,7 @@ end
     P = 3
     forest = Forest(ntuple(_ -> 2, D); N=8, extents=ntuple(_ -> (0.0, 1.0), D))
     fs = FieldSet(forest, 1; G=1, centering=elementcentered(D), P=P)
-    bump = (x, v) -> exp(-sum((x[d] - 0.3)^2 for d in 1:D) / (2 * 0.1^2))
+    bump = (x, v) -> exp(-sum(ntuple(d -> (x[d] - 0.3)^2, Val(length(x)))) / (2 * 0.1^2))
     function flag(b, k)
         ext = block_extent(forest, k)
         inside = all(d -> ext[d][1] <= 0.3 <= ext[d][2], 1:D)
@@ -874,8 +874,11 @@ end
     @test converged && passes > 1
     @test maxlevel(forest) == 2
     @test schedule.P == P
-    @test all(b -> all(I -> fs.work[(Tuple(I) .+ 1)..., 1, b] ===
-                            bump(coordinates(fs, b, Tuple(I) .+ 1), 1),
+    # To rounding: the data were formed in a kernel, whose `exp` on the
+    # CPU is PoCL's, not Julia's (M18).
+    @test all(b -> all(I -> isapprox(fs.work[(Tuple(I) .+ 1)..., 1, b],
+                                     bump(coordinates(fs, b, Tuple(I) .+ 1), 1);
+                                     rtol=4eps()),
                        CartesianIndices(ntuple(_ -> 8, D))), 1:nblocks(fs))
 end
 

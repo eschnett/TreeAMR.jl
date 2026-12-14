@@ -564,9 +564,10 @@ end
         nv = length(strip_data(Val(sym), (0.0, 0.0)))
         fs = FieldSet(forest, nv; G=1, centering=elementcentered(2), P=3,
                       (full ? (;) : strip_keywords(Val(sym)))...)
+        sv = Val(sym)                   # not a `Symbol`: runs in a kernel (M18)
         fill_by_coordinates!(WithPatch((ξ, p, v) ->
-                                           strip_data(Val(sym),
-                                                      TreeAMR.chart_map(STRIP, ξ, p))[v]), fs)
+                                           strip_data(sv, TreeAMR.chart_map(STRIP, ξ, p))[v]),
+                             fs)
         return fs
     end
     fsr = element_strip(strip_forest(sym), false)
@@ -636,9 +637,10 @@ end
         nv = length(strip_data(Val(sym), (0.0, 0.0)))
         fs = FieldSet(forest, nv; G=1, centering=elementcentered(2), P=3,
                       (full ? (;) : strip_keywords(Val(sym)))...)
+        sv = Val(sym)                   # not a `Symbol`: runs in a kernel (M18)
         fill_by_coordinates!(WithPatch((ξ, p, v) ->
-                                           strip_data(Val(sym),
-                                                      TreeAMR.chart_map(STRIP, ξ, p))[v]), fs)
+                                           strip_data(sv, TreeAMR.chart_map(STRIP, ξ, p))[v]),
+                             fs)
         return fs
     end
     xs = [(-1.9 + 3.8 * ((7j) % 31) / 31, -0.75 + 1.5 * ((11j) % 29) / 29) for j in 1:60]
