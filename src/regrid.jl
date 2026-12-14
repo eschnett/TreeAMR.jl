@@ -1626,6 +1626,17 @@ before the criterion runs; `flags` receives the tuple of field sets, in
 the order of `pairs`. It returns `(schedules, passes, converged)` with
 one schedule per element, `nothing` for a set only resized.
 
+A [`SetGroup`](@ref) or a [`RotationPair`](@ref) is an element too,
+whose members cannot be filled alone: `group => operators`, `group =>
+(operators, hooks)` with one hook for every member or a tuple of one per
+member, a member whose hook is `nothing` taking `boundary`, or `group =>
+nothing`. Its `initial` entry is one callback for every member or a
+tuple of one per member; `flags` receives the group or the pair itself
+in its slot, and its schedules come back as a tuple in its place.
+`boundary` is one hook: a tuple of hooks belongs in a group's element.
+The hooks run in the cycle's fills, before the criterion and on the
+final mesh, not in its `regrid!`, which moves no data.
+
 Over a distributed forest (M7) the cycle is collective, as every
 [`regrid!`](@ref) in it is: `flag` is called for this rank's blocks,
 `flags` returns the flags of this rank's blocks, and every rank leaves
@@ -1718,22 +1729,33 @@ end
 
 # The several-set form (for TreeGRRMHD): the same cycle over every set of
 # the tuple, each filled with its own initial data and its own hook, and
-# the forest regridded once per pass for all of them.
+# the forest regridded once per pass for all of them. A group or a pair
+# is an element as in `regrid!` (TreeGRRMHD's AMR-23): its members filled
+# with their callbacks and as a whole with their hooks, the criterion
+# handed the group or the pair itself in its slot.
 function adapt_to_initial_data!(pairs::Tuple{Vararg{Pair}}; initial::Tuple,
                                 flag=nothing, flags=nothing, buffer::Integer=0,
                                 maxpasses::Integer=10, boundary=nothing, atlas=nothing)
     criterion = adapt_criterion(flag, flags)
+    # As in `regrid!` (AMR-22): a tuple of hooks is a group's or a pair's,
+    # and belongs in its element.
+    boundary isa Tuple && throw(ArgumentError(
+        "the several-set form's `boundary` is one hook, the one every set that brings " *
+        "none of its own is filled with; got a tuple of $(length(boundary)). A group or " *
+        "a RotationPair brings a hook per member in its own element, `group => " *
+        "(operators, hooks)`, and a set its own as `fs => (operators, hook)`."))
     entries = adapt_entries(pairs, initial)
-    sets = map(e -> e.fs, entries)
-    forest = first(sets).forest
-    build() = map(e -> e.ops === nothing ? nothing :
-                       GhostSchedule(e.fs, e.ops; atlas=atlas), entries)
-    refill() = foreach(e -> e.init === nothing || fill_by_coordinates!(e.init, e.fs),
-                       entries)
+    sets = map(e -> e.x, entries)
+    forest = adapted_forest(sets)
+    build() = map(e -> e.ops === nothing ? nothing : adapt_schedule(e.x, e.ops, atlas),
+                  entries)
+    refill() = foreach(e -> e.init === nothing || adapt_refill!(e.x, e.init), entries)
     function fillall()
         for (e, sched) in zip(entries, schedules)
             sched === nothing && continue
-            fill_ghosts!(e.fs, sched; boundary=(e.hook === nothing ? boundary : e.hook))
+            # A member without a hook of its own takes `boundary`, as in
+            # `regrid!` (AMR-22).
+            fill_ghosts!(e.x, sched; boundary=fill_hook(e.hook, boundary))
         end
     end
     schedules = build()
@@ -1741,7 +1763,9 @@ function adapt_to_initial_data!(pairs::Tuple{Vararg{Pair}}; initial::Tuple,
 
     for pass in 1:maxpasses
         fillall()
-        changed = regrid!(forest, map((e, sched) -> e.fs => sched, entries, schedules);
+        # Without a transfer nothing is filled, so the elements need no
+        # hooks here: they act in the cycle's own fills.
+        changed = regrid!(forest, map((e, sched) -> e.x => sched, entries, schedules);
                           flags=criterion(sets), buffer=buffer, transfer=false)
         schedules = build()
         refill()
@@ -1754,47 +1778,83 @@ function adapt_to_initial_data!(pairs::Tuple{Vararg{Pair}}; initial::Tuple,
     return (schedules, Int(maxpasses), false)
 end
 
+# The schedules of an element of the several-set form, and its refill from
+# the initial data, member by member for a group or a pair: a pair's as
+# its one-set form builds them, a set's each its own.
+adapt_schedule(fs::FieldSet, ops, atlas) = GhostSchedule(fs, ops; atlas=atlas)
+adapt_schedule(group::SetGroup, ops, atlas) = GhostSchedule(group, ops; atlas=atlas)
+adapt_schedule(pair::RotationPair, ops, atlas) =
+    (GhostSchedule(pair.a, ops; atlas=atlas), GhostSchedule(pair.b, ops; atlas=atlas))
+adapt_refill!(fs::FieldSet, init) = fill_by_coordinates!(init, fs)
+adapt_refill!(x::Union{SetGroup,RotationPair}, inits::Tuple) =
+    foreach((init, fs) -> fill_by_coordinates!(init, fs), inits, members_of(x))
+
 # The elements of the several-set form, checked and taken apart: each
-# set with its operators (or `nothing`), its own hook, and its initial
-# data.
+# set, group or pair with its operators (or `nothing`), its own hook (a
+# tuple of one per member for a group or a pair, `nothing` for a member
+# that takes `boundary`), and its initial data (a tuple of one callback
+# per member for a group or a pair).
 function adapt_entries(pairs::Tuple, initial::Tuple)
     isempty(pairs) && throw(ArgumentError(
         "adapt_to_initial_data! needs at least one `fs => operators` element"))
     length(initial) == length(pairs) || throw(ArgumentError(
-        "initial has $(length(initial)) entries for $(length(pairs)) field sets: give " *
-        "one callback per set, in the order of the pairs, and `nothing` for a set " *
-        "that is only resized"))
+        "initial has $(length(initial)) entries for $(length(pairs)) elements: give " *
+        "one callback per set (one per member, or one for every member, for a group " *
+        "or a pair), in the order of the pairs, and `nothing` for an element that is " *
+        "only resized"))
     forest = nothing
     return ntuple(length(pairs)) do i
         p = pairs[i]
-        p.first isa FieldSet || throw(ArgumentError(
-            "element $i is a `$(typeof(p.first)) => …`; the several-set form takes " *
-            "`fs => operators` with a FieldSet. A RotationPair adapts through its own " *
-            "form, `adapt_to_initial_data!(pair, operators; …)`"))
-        fs = p.first
-        forest === nothing && (forest = fs.forest)
-        fs.forest === forest || throw(ArgumentError(
-            "field set $i is over a different forest from field set 1: the sets adapt " *
-            "together, so they must share the forest"))
-        x = p.second
-        ops, hook = x isa Operators ? (x, nothing) :
-                    x === nothing ? (nothing, nothing) :
-                    x isa Tuple{Operators,Any} ? (x[1], x[2]) :
+        x = p.first
+        x isa Union{FieldSet,SetGroup,RotationPair} || throw(ArgumentError(
+            "element $i is a `$(typeof(x)) => …`; the several-set form takes " *
+            "`fs => operators` with a FieldSet, `group => operators` with a SetGroup, " *
+            "or `pair => operators` with a RotationPair"))
+        for fs in members_of(x)
+            forest === nothing && (forest = fs.forest)
+            fs.forest === forest || throw(ArgumentError(
+                "field set $i is over a different forest from field set 1: the sets " *
+                "adapt together, so they must share the forest"))
+        end
+        what = x isa FieldSet ? "fs" : x isa SetGroup ? "group" : "pair"
+        hookform = x isa FieldSet ? "(operators, hook)` with a boundary hook of the " *
+                                    "set's own" :
+                   "(operators, hooks)` with one boundary hook for every member or a " *
+                   "tuple of one per member"
+        s = p.second
+        ops, hook = s isa Operators ? (s, nothing) :
+                    s === nothing ? (nothing, nothing) :
+                    s isa Tuple{Operators,Any} ? (s[1], s[2]) :
                     throw(ArgumentError(
-                        "element $i is `fs => ` a $(typeof(x)); write " *
-                        "`fs => operators`, `fs => (operators, hook)` with a boundary " *
-                        "hook of the set's own, or `fs => nothing` for a set that is " *
-                        "only resized"))
+                        "element $i is `$what => ` a $(typeof(s)); write " *
+                        "`$what => operators`, `$what => $hookform, or `$what => " *
+                        "nothing` for $(x isa FieldSet ? "a set" : "members") that " *
+                        "only resize"))
         init = initial[i]
         (ops === nothing) == (init === nothing) || throw(ArgumentError(
             ops === nothing ?
-            "field set $i is only resized (`fs => nothing`) but has initial data: a " *
-            "set without operators has no schedule to fill ghosts with, so give it " *
+            "element $i is only resized (`$what => nothing`) but has initial data: an " *
+            "element without operators has no schedule to fill ghosts with, so give it " *
             "operators, or `nothing` as its initial data" :
-            "field set $i has operators but `nothing` as its initial data: the cycle " *
-            "re-evaluates every set with operators on each new mesh, so give it a " *
-            "callback, or write `fs => nothing` to resize it only"))
-        return (fs=fs, ops=ops, hook=hook, init=init)
+            "element $i has operators but `nothing` as its initial data: the cycle " *
+            "re-evaluates every element with operators on each new mesh, so give it a " *
+            "callback, or write `$what => nothing` to resize it only"))
+        x isa FieldSet && return (x=x, ops=ops, hook=hook, init=init)
+        # A group or a pair: a hook and a callback for every member, or a
+        # tuple of one per member, as its one-set form takes them.
+        M = length(members_of(x))
+        hooks = hook isa Tuple ? hook : hook === nothing ? nothing : ntuple(_ -> hook, M)
+        hooks === nothing || length(hooks) == M || throw(ArgumentError(
+            "the hooks of element $i are one hook for every member or a tuple of one " *
+            "per member, in the members' order, as `fill_ghosts!` takes them: got a " *
+            "tuple of $(length(hooks)) for $M members"))
+        init === nothing && return (x=x, ops=ops, hook=hooks, init=nothing)
+        inits = init isa Tuple ? init : ntuple(_ -> init, M)
+        length(inits) == M || throw(ArgumentError(
+            "the initial data of element $i is one callback for every member or a " *
+            "tuple of one per member, in the members' order: got a tuple of " *
+            "$(length(inits)) for $M members"))
+        return (x=x, ops=ops, hook=hooks, init=inits)
     end
 end
 
@@ -1811,7 +1871,7 @@ end
 adapted_forest(fs::FieldSet) = fs.forest
 adapted_forest(pair::RotationPair) = pair.a.forest
 adapted_forest(group::SetGroup) = first(group.sets).forest
-adapted_forest(sets::Tuple) = first(sets).forest
+adapted_forest(sets::Tuple) = adapted_forest(first(sets))
 
 """
     total_mass(fs::FieldSet, var=1)

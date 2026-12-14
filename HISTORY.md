@@ -458,6 +458,8 @@ Per-set boundary hooks in `regrid!` (`fs => (schedule, hook)`) and the several-s
 
 A group's and a pair's hooks in `regrid!` are TreeGRRMHD's AMR-22, which its step 28 (rung P4, the kinked glue in 2D) found, implemented on 2026-12-11: M25's `group => schedules` filled a group before its transfers with the call's single `boundary`, while each of the vector potential's chart members has hooks of its own (its Dirichlet data, its prescribed walls), so its rung P5, a ball refined across an outer sphere, could not regrid with the outer condition. The request proposed `group => (schedules, hooks)`. A review the same day found that a tuple as the call's `boundary` already reached the group's fill unchecked, since `regrid!` passed it through to `fill_ghosts!(group, …)`, but that every set in the call without a hook of its own would be handed the tuple too; and that AMR-2's alternative, a fill with the hooks just before `regrid!`, still holds, at a fill per regrid. Erik took the request's form with the review's additions: the pair's form, `pair => ((schedule_a, schedule_b), hooks)`, through the same code path; `group => (nothing, hooks)` refused as `fs => (nothing, hook)` is; a hooks tuple of the wrong length refused among the collective checks; a member whose hook is `nothing` taking `boundary`, as a set without one does; and a tuple as `boundary` refused, saying where the hooks go. The request's acceptance, a group of two sets on a brick regridded with its hooks against its members alone with theirs, was kept and strengthened: the same regrid on the brick cut in two with swapped axes, where a member fills only with its group, against the brick, refining a corner block whose prolongation reads its parent's outer ghosts, with a negative control in which, without the hooks, the `NaN` those ghosts held reaches the created block. The gate on the head a9d5da3, on Symmetry, passed: bounds 504 s, threads 502 s, MPI 624 s, device `Float64` 523 s, `Float32` 548 s, device MPI 226 s; the downstream suites are under [Downstream checks](#downstream-checks).
 
+A group and a pair as elements of the several-set initial-data cycle are TreeGRRMHD's AMR-23, which its step 29 (rung P5, the balls) found, implemented on 2026-12-13: `evolve!`'s adaptive run adapts every set in one cycle of the tuple form, which took `FieldSet` elements only, while on a ball the vector potential's chart members are refused one by one across the kinked glues that exchange axes, so an adaptive run on a ball was refused downstream. The one-set group form and `regrid!`'s group element (AMR-22) already held the cycle's pieces. A review of the request against the source the same day, sent to the downstream session at Erik's request, found that its bit-for-bit condition, "a forest without a kinked glue", was wrong across a turned glue that copies, where a member reads from the member the glue carries it onto, and that the request left open what the criterion receives in a group's slot, what a member whose hook is `nothing` gets, whether one callback may serve every member, and where the hooks act when the cycle's `regrid!` moves no data; and it proposed a pair element alike and a test of the hooks with a negative control. The downstream session took all seven points into the request, and Erik had them implemented here: the criterion receives the group or the pair itself, not its members spread as the state functions spread them, so that slot `i` stays element `i`; a member without a hook takes `boundary`, as in `regrid!`; one callback serves every member, as in the one-set form; and a tuple as the call's `boundary` is refused, as `regrid!` refuses it since AMR-22. The acceptance places a vertex set beside the group, not the request's cell set, because a cell set with ghosts reaches the disk's patch corners at `N = 4`.
+
 An element set's regrid coarsens by the exact `L²` projection (M16,
 decided in its specification on 2026-10-30). The ghost fill's `R` was
 the alternative, one table fewer; it was rejected because it loses a
@@ -8192,6 +8194,19 @@ passing: TreeWave 422 tests in 2m07 (job 635558), TreeHydro 12,725 in
 (29f6554), its `[compat]` extended to 0.3.10 in the copy, since no
 registered TreeIOHDF5 accepts it.
 
+**Against AMR-23 (0.3.12, 2026-12-13).** TreeGRRMHD from a scratch copy
+whose `[sources]` named the pull request's head f776218 (version 0.3.11
+then), its gate tier at 8 threads on Symmetry (`jobs/downstream.toml`),
+twice: from its `main` before its step 29 merged (942a29a), 103,580 tests
+passing and 34 broken in 14m51 (job 638024); and from the `main` that
+merged it (fb73b5c), 103,709 passing and 36 broken in 17m00 (job
+638179), whose `prerequisite_tests.jl` logs "AMR-23 landed": the vector
+potential's chart group adapts as an element of the several-set form on
+the seven-patch ball, with the ball as its atlas. Both took TreeIOHDF5
+from its `main` (b776b16, 0.2.11), since no registered TreeIOHDF5
+accepts TreeAMR 0.3.11. TreeWave and TreeHydro were not run: both call
+only the one-set form, which the change leaves as it was.
+
 ## Development environment and CI
 
 **Julia floor.** The floor was 1.10 (the LTS) through 0.1.2 and was
@@ -9012,6 +9027,10 @@ documented; it adds to the API, and so is a patch release.
 0.3.11 (2026-12-12) compiles point location and the chain rule through
 an atlas on a device for a forest of patches without folds, the full
 thirteen-patch ball, which no release since 0.3.1 did; a fix, and so a
-patch release. The
+patch release.
+0.3.12 (2026-12-14) takes a group or a pair as an element of
+`adapt_to_initial_data!`'s several-set form (TreeGRRMHD's AMR-23), and
+refuses a tuple as that form's `boundary`, as `regrid!` does since
+0.3.10; it adds to the API, and so is a patch release. The
 repository keeps no changelog;
 the release commit says what changed.
