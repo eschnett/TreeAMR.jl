@@ -278,7 +278,9 @@ end
         forest = faces_forest(kinds; T=T, N=8)
         parity = [ntuple(_ -> EvenParity, D),
                   ntuple(d -> kinds[d] === :reflect_both ? OddParity : EvenParity, D)]
-        f = (x, v) -> oftype(x[1], v) + sum(d -> x[d] * x[d] / 8, 1:D)
+        # Over a tuple, not `1:D`: `f` runs in a kernel, the CPU's too, where
+        # a reduction over a range recurses, which device code may not (M18).
+        f = (x, v) -> oftype(x[1], v) + sum(ntuple(d -> x[d] * x[d] / 8, Val(length(x))))
         works = map((CPU(), backend)) do be
             fs = FieldSet{T}(forest, 2; G=1, centering=vertexcentered(D), parity=parity,
                              backend=be)
@@ -310,7 +312,9 @@ end
     # The hook passes `f` to its kernel, so it takes its element type
     # from `x` rather than closing over `T`, which is not `isbits`, and
     # does its arithmetic in that type: Metal has no `Float64`.
-    f = x -> oftype(x[1], 0.3) + sum(d -> oftype(x[1], 2 + d) / 10 * x[d], 1:D)
+    # And over a tuple, not `1:D` (M18).
+    f = x -> oftype(x[1], 0.3) + sum(ntuple(d -> oftype(x[1], 2 + d) / 10 * x[d],
+                                            Val(length(x))))
     for C in allcenterings(Val(D))
         fs = FieldSet{T}(forest, 1; G=ghosts_for(C, 4), centering=C, backend=backend)
         fill!(fs.work, T(NaN))
