@@ -170,6 +170,22 @@ function (r::LaunchRecorder)(backend)
     end
 end
 
+# A stand-in kernel whose own workgroup cap is `cap` work-items: PoCL
+# refuses a larger workgroup with this `ArgumentError` before the launch.
+struct CappedRecorder
+    cap::Int
+    calls::Vector{Tuple{Int,Any,Any}}
+end
+CappedRecorder(cap) = CappedRecorder(cap, Tuple{Int,Any,Any}[])
+(r::CappedRecorder)(backend) = r
+function (r::CappedRecorder)(args...; ndrange, workgroupsize=nothing)
+    push!(r.calls, (Threads.threadid(), ndrange, workgroupsize))
+    prod(workgroupsize) > r.cap && throw(ArgumentError(
+        "Work-group size $workgroupsize has more than $(r.cap) work-items, the maximum " *
+        "for this kernel"))
+    return nothing
+end
+
 @testset "Every per-block pass runs a block on the thread that owns it" begin
     # The block-ownership policy (CODE.md, "What one process loses"):
     # block `b` belongs to the thread whose chunk of
@@ -178,11 +194,8 @@ end
     # core from one pass to the next streams at a fraction of the rate
     # on a many-core node. Only a threaded run can tell the difference;
     # single-threaded, everything runs on the calling thread. The
-    # launches are checked as `launch_by_owner!` makes them: under owner
-    # launch B, one per chunk, from the chunk's owner, whose launch
-    # KernelAbstractions runs on the launching task; under A, one launch
-    # with a block per workgroup, which PoCL splits as `threadchunks`
-    # does (M18).
+    # launches are checked as `launch_by_owner!` makes them, since a kernel
+    # cannot name its thread (M18).
     forest = nested_forest(Val(2))
     fs = FieldSet(forest, 1; G=1)
     nb = nblocks(fs)
@@ -209,28 +222,26 @@ end
     end
     @test seen == owner
 
+    # One launch, a block per workgroup, which PoCL splits as
+    # `threadchunks` does; a block over the cap in slabs of whole leading
+    # axes.
     N = forest.N
-    mode = TreeAMR.OWNER_LAUNCH[]
-    try
-        TreeAMR.OWNER_LAUNCH[] = :B
-        r = LaunchRecorder()
-        TreeAMR.launch_by_owner!(r, CPU(); ndrange=(N, N, nb))
-        @test length(r.calls) == length(threadchunks(nb))
-        @test Set(last(c[2]) for c in r.calls) == Set(threadchunks(nb))
-        @test all(c -> all(==(c[1]), owner[last(c[2])]), r.calls)
-        @test all(c -> Base.front(c[2]) == (N, N), r.calls)
-
-        TreeAMR.OWNER_LAUNCH[] = :A
-        r = LaunchRecorder()
-        TreeAMR.launch_by_owner!(r, CPU(); ndrange=(N, N, nb))
-        @test r.calls == [(Threads.threadid(), (N, N, nb), (N, N, 1))]
-        # A block over PoCL's cap goes in slabs of whole leading axes.
-        @test TreeAMR.owner_workgroup((32, 32, 32), 4096) == (32, 32, 4)
-        @test TreeAMR.owner_workgroup((16, 16, 16), 4096) == (16, 16, 16)
-        @test TreeAMR.owner_workgroup((5000,), 4096) == (4096,)
-    finally
-        TreeAMR.OWNER_LAUNCH[] = mode
-    end
+    r = LaunchRecorder()
+    TreeAMR.launch_by_owner!(r, CPU(); ndrange=(N, N, nb))
+    @test r.calls == [(Threads.threadid(), (N, N, nb), (N, N, 1))]
+    @test TreeAMR.owner_workgroup((32, 32, 32), 4096) == (32, 32, 4)
+    @test TreeAMR.owner_workgroup((16, 16, 16), 4096) == (16, 16, 16)
+    @test TreeAMR.owner_workgroup((5000,), 4096) == (4096,)
+    # A kernel whose own cap is lower is launched again with half the
+    # work-items until it fits, and the next launch starts from what fit.
+    c = CappedRecorder(N + 1)
+    TreeAMR.launch_by_owner!(c, CPU(); ndrange=(N, N, nb))
+    fit = last(c.calls)[3]
+    @test length(c.calls) > 1 && prod(fit) <= N + 1 && last(fit) == 1
+    @test all(call -> prod(call[3]) > N + 1, c.calls[1:(end - 1)])
+    n = length(c.calls)
+    TreeAMR.launch_by_owner!(c, CPU(); ndrange=(N, N, nb))
+    @test length(c.calls) == n + 1 && last(c.calls)[3] == fit
 end
 
 @testset "Per-block passes still run inside a caller's own threaded loop" begin

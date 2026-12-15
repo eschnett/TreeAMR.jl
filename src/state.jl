@@ -97,20 +97,20 @@ end
 # fifth of the memory bandwidth ("The copy kernels on a device" in
 # CODE.md). On the CPU the launch is block-shaped as before. The state
 # vector is read and written linearly either way, at the launch's own
-# linear index (`kernel_linear`), which is the state vector's under both.
+# linear index, which is the state vector's under both launches.
 @kernel function scatter_kernel!(shape, work, @Const(state), ::Val{D},
                                  ::Val{G}) where {D,G}
     J = @index(Global, NTuple)
+    n = @index(Global, Linear)
     I = kernel_position(shape, J)                  # (i1..iD, var, block)
-    n = kernel_linear(shape, J)                    # the state vector's index
     @inbounds work[ntuple(d -> I[d] + G[d], Val(D))..., I[D + 1], I[D + 2]] = state[n]
 end
 
 @kernel function gather_kernel!(shape, state, @Const(work), ::Val{D},
                                 ::Val{G}) where {D,G}
     J = @index(Global, NTuple)
+    n = @index(Global, Linear)
     I = kernel_position(shape, J)
-    n = kernel_linear(shape, J)
     @inbounds state[n] = work[ntuple(d -> I[d] + G[d], Val(D))..., I[D + 1], I[D + 2]]
 end
 

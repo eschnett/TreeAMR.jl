@@ -57,9 +57,7 @@ Each of them must follow the rules of device code:
 
 ## `map_blocks!` kernels
 
-- Take the block from `@index(Global, NTuple)` (or `Cartesian`), its
-  last entry, as the examples in `map_blocks!`'s docstring do, never from
-  `@index(Global, Linear)`: on the CPU a launch may cover a range of
-  blocks that starts past the first, and KernelAbstractions counts the
-  linear index from the start of the launch.
+- The CPU launches one block per workgroup, or a slab of a block where
+  the whole is over the kernel's workgroup cap, so a `map_blocks!` kernel
+  must not depend on the workgroup size, as before.
 - `workgroupsize` is still for a device only; the CPU ignores it.
