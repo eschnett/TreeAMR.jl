@@ -1283,7 +1283,9 @@ centre_root_flags(forest, n) =
     # returned in its place.
     D = ball.D
     ops = Operators(prolongation=2, restriction=2, glue=2)
-    sines(x, v) = prod(d -> sin(d * x[d]), 1:D)
+    # Over the tuple, not `1:D`: initial data runs in a kernel, and a
+    # reduction over a range recurses, which device code may not (M18).
+    sines(x, v) = prod(ntuple(d -> sin(d * x[d]), Val(length(x))))
     initials = ntuple(m -> (x, v) -> m + sines(x, v), D)
     flags_of(forest) = sets -> centre_root_flags(forest, ball.n)
 

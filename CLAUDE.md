@@ -456,9 +456,13 @@ the one that says why.
   (M22) is the one fill kernel that is not `transfer_kernel!`, behind a
   barrier ("Seams" under "Closed blocks").
 - **The copy kernels launch flat on a device, shaped on the CPU**; a new
-  copy-like kernel goes the same way. KA's CPU emitter only rewrites
-  `@index` at statement level, so assign it before passing it to a
-  function.
+  copy-like kernel goes the same way.
+- **Kernel code is device code on the CPU too** (KernelAbstractions
+  0.10's CPU is PoCL): every function a kernel calls, the tests' and
+  benches' included, compiles under GPUCompiler — no reduction over a
+  range, no capture of a non-bits value, no allocation — and an explicit
+  CPU workgroup goes through `launch_by_slab!`, which retries under a
+  kernel's own cap ("The CPU backend" in `CODE.md`).
 - **Phased ghost fill**: the boundary hook runs *between* the phases,
   not last; the relative hook's regions run after the stage that fills
   what they read ("Ghost filling"). Prolongation levels run as groups

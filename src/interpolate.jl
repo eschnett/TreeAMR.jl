@@ -1228,9 +1228,6 @@ function check_derivs(basis, derivs, ::Val{D}) where {D}
     return map(m -> ntuple(d -> Int(m[d]), D), derivs)
 end
 
-# The smallest share of a batch worth a task of its own on the CPU.
-const MIN_POINTS_PER_TASK = 32
-
 function check_stencil_fits(fs::FieldSet{T,D}, basis) where {T,D}
     n = stencilwidth(basis)
     S = size(fs.work)[1:D]
@@ -1599,16 +1596,8 @@ function launch_interpolation!(values, excluded, fs::FieldSet{T,D}, u, xs, g, ba
     M = maximum(m -> maximum(m), ms)
     src, G, S = stencil_source(fs, u)
     # One launch over the points. They are not blocks, so this is not a
-    # by-owner launch; on the CPU the workgroup is sized to give every
-    # thread a share, since a batch is a few hundred points and one
-    # default-sized workgroup would run it on one thread — but not below
-    # `MIN_POINTS_PER_TASK` points, since a task per handful of points
-    # costs more than it saves (measured on a 64-core node: the 496-point
-    # horizon batch took 0.29 ms at 64 threads and 0.14 ms at 16).
-    kernel! = backend isa CPU ?
-              interpolate_kernel!(backend, max(MIN_POINTS_PER_TASK,
-                                               cld(npts, Threads.nthreads()))) :
-              interpolate_kernel!(backend)
+    # by-owner launch (see `pointkernel`).
+    kernel! = pointkernel(interpolate_kernel!, backend, npts)
     rotvars = seam_rotvars(fs)
     swapped = rotvars === nothing ? nothing : swapped_derivs(fs.forest, ms)
     kernel!(values, excluded, blocks, xs, leaves, lows, bases, spacings, src,
@@ -1838,12 +1827,16 @@ end
     locate_one!(leaf, patch, ξs, ys, codes, inside, xs, leaves, g, table, atlas, j)
 end
 
-# The kernel of a launch over `npts` points on `backend`, with the CPU's
-# workgroup sized as `launch_interpolation!` explains.
-pointkernel(kernel, backend, npts) =
-    backend isa CPU ? kernel(backend, max(MIN_POINTS_PER_TASK,
-                                          cld(npts, Threads.nthreads()))) :
-    kernel(backend)
+# The kernel of a launch over `npts` points on `backend`, with the
+# backend's own workgroup. On KernelAbstractions 0.9's CPU backend one
+# default workgroup ran a batch of a few hundred points on one thread, so
+# the CPU's workgroup was sized to give every thread a share of at least
+# 32 points (the 496-point horizon batch: 0.29 ms at 64 threads, 0.14 ms
+# at 16, `HISTORY.md`, M11). PoCL (0.10) splits a launch into about one
+# workgroup per thread itself, runs a short launch on the calling task,
+# and caps each kernel's workgroup at a size of its own, which an explicit
+# size could exceed (M18). `npts` is kept for the call sites' sake.
+pointkernel(kernel, backend, npts) = kernel(backend)
 
 """
     locate([T,] forest, xs; atlas = nothing, outside = :error,

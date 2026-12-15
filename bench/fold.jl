@@ -169,22 +169,25 @@ function main()
 
     report(name, t, k=1) = @printf("%-22s %10.3f ms  %8.3f ns/point\n", name, 1e3 * t,
                                    1e9 * t / (k * npoints))
-    t1 = best(() -> mesh_mapreduce(x -> x * x, +, zero(R), fs; vars=HAM))
+    t1 = best(() -> mesh_mapreduce(x -> x * x, +, zero(R), fs; primaries=true, vars=HAM))
     report("reduce, one slot", t1)
     tk = best(() -> for i in 1:REDUCTIONS
                   v = 1 + i % length(SLOTS)
-                  isodd(i) ? mesh_mapreduce(x -> x * x, +, zero(R), fs; vars=v) :
-                  mesh_mapreduce(abs, max, zero(R), fs; vars=v)
+                  isodd(i) ?
+                  mesh_mapreduce(x -> x * x, +, zero(R), fs; primaries=true, vars=v) :
+                  mesh_mapreduce(abs, max, zero(R), fs; primaries=true, vars=v)
               end, max(1, REPS ÷ 2))
     report("reduce, $REDUCTIONS slots", tk)
     @printf("%-22s %10d bytes\n", "  shell accumulator", sizeof(sinit))
-    ts = best(() -> mesh_fold(shells, combine, sinit, fs; vars=SLOTS))
+    ts = best(() -> mesh_fold(shells, combine, sinit, fs; primaries=true, vars=SLOTS))
     report("fold shells", ts)
-    tl = best(() -> mesh_fold(Levels(), combine, linit, fs; vars=SLOTS, tag=band))
+    tl = best(() -> mesh_fold(Levels(), combine, linit, fs; primaries=true, vars=SLOTS,
+                              tag=band))
     report("fold levels", tl)
     finit = (shells = sinit, levels = linit)
     @printf("%-22s %10d bytes\n", "  fused accumulator", sizeof(finit))
-    tf = best(() -> mesh_fold(Fused(shells), combine, finit, fs; vars=SLOTS, tag=band))
+    tf = best(() -> mesh_fold(Fused(shells), combine, finit, fs; primaries=true,
+                              vars=SLOTS, tag=band))
     report("fold fused", tf)
     return nothing
 end

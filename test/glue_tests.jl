@@ -415,7 +415,11 @@ end
                 fs, ops; atlas=StretchedPair(a))
         else
             atlas = StretchedPair(a)
-            f(ξ, p) = (x = TreeAMR.chart_map(atlas, ξ, p); 1 + x[1] - 2x[1]^2 * x[2]^3)
+            # A `let`: `atlas`, assigned in the loop, would be boxed, which a
+            # kernel does not take (M18).
+            f = let atlas = atlas
+                (ξ, p) -> (x = TreeAMR.chart_map(atlas, ξ, p); 1 + x[1] - 2x[1]^2 * x[2]^3)
+            end
             sched = GhostSchedule(fs, ops; atlas=atlas)
             fill_from_owned!(fs, sched, f;
                              boundary=CellBoundary(WithPatch((x, p, v, δ) -> f(x, p))))

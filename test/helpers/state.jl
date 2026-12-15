@@ -34,3 +34,18 @@ function poisoned_fieldset(::Val{D}, nvars; N=4, G=2, seed=7) where {D}
     end
     return fs
 end
+
+# `fill_by_coordinates!` evaluated on the host, for data a kernel cannot
+# form: a random stream, a table, a `Dict` of functions. Under
+# KernelAbstractions 0.10 a function `fill_by_coordinates!` calls is
+# device code on the CPU too (M18). Every own point of every block, at the
+# position `coordinates` gives it, in block order, then point, then
+# variable.
+function fill_on_host!(f, fs::FieldSet{T,D}) where {T,D}
+    own = ntuple(d -> fs.forest.N + staggers(fs)[d], D)
+    for b in 1:nblocks(fs), I in CartesianIndices(own), v in 1:(fs.nvars)
+        i = Tuple(I) .+ fs.G
+        fs.work[i..., v, b] = f(coordinates(fs, b, i), v)
+    end
+    return fs
+end

@@ -12,7 +12,7 @@
 # (M22) leaves them as they are.
 function ball_poly(ball)
     return function (ξ, p)
-        u = ξ ./ ball_roots(ball, p)
+        u = ntuple(d -> ξ[d] / ball_root(ball, p, d), Val(length(ξ)))   # kernel (M18)
         return 0.5 + p * prod(ntuple(d -> u[d]^2 * (1 - u[d])^2 * (1 + u[d]), 3))
     end
 end

@@ -33,6 +33,44 @@ function owned_points(fs::FieldSet{T,D}, b) where {T,D}
             for I in CartesianIndices(ntuple(d -> fs.forest.N + staggers(fs)[d], D))]
 end
 
+# The reducing function of the next testset, with what it checks each
+# point against, formed on the host: every owned point's position by
+# `coordinates` (`xs[I..., d, b]`), the stored array, and each block's
+# spacing and level. A callable struct, not a closure over the field set:
+# it runs in a kernel, which takes neither a field set nor an array
+# captured in a closure, while `@adapt_structure` hands its arrays on
+# (M18).
+struct PointCheck{X,W,H,L,G}
+    xs::X
+    work::W
+    hs::H
+    levels::L
+    G::G
+end
+TreeAMR.Adapt.@adapt_structure PointCheck
+
+function PointCheck(fs::FieldSet{T,D}) where {T,D}
+    own = ntuple(d -> fs.forest.N + staggers(fs)[d], D)
+    xs = zeros(T, own..., D, nblocks(fs))
+    for b in 1:nblocks(fs), (I, _, x) in owned_points(fs, b), d in 1:D
+        xs[I..., d, b] = x[d]
+    end
+    hs = [spacing(Float64, fs.forest, blockkey(fs, b)) for b in 1:nblocks(fs)]
+    levels = [level(blockkey(fs, b)) for b in 1:nblocks(fs)]
+    return PointCheck(xs, fs.work, hs, levels, fs.G)
+end
+
+function (c::PointCheck)(acc, p)
+    K = Val(length(p.I))
+    return combine(acc,
+        (n = Sum(1),
+         xerr = Max(maximum(ntuple(d -> abs(p.x[d] - c.xs[p.I..., d, p.b]), K))),
+         uerr = Max(maximum(ntuple(v -> abs(p.u[v] - c.work[(p.I .+ c.G)..., v, p.b]),
+                                   Val(2)))),
+         wrong = Sum(Int(p.h != c.hs[p.b]) + Int(p.level != c.levels[p.b])),
+         Ilo = Min(minimum(p.I)), Ihi = Max(maximum(p.I))))
+end
+
 @testset "A fold visits every owned point once, where coordinates puts it: D=$D, $cname" for
         D in (1, 2, 3), (cname, centering) in (("cell", cellcentered),
                                                ("vertex", vertexcentered))
@@ -45,14 +83,7 @@ end
     forest, G = fs.forest, fs.G
     init = (n = Sum(0), xerr = Max(0.0), uerr = Max(0.0), wrong = Sum(0),
             Ilo = Min(typemax(Int)), Ihi = Max(typemin(Int)))
-    rf(acc, p) = combine(acc,
-        (n = Sum(1),
-         xerr = Max(maximum(abs.(p.x .- coordinates(fs, p.b, p.I .+ G)))),
-         uerr = Max(maximum(v -> abs(p.u[v] - fs.work[(p.I .+ G)..., v, p.b]), 1:2)),
-         wrong = Sum(Int(p.h != spacing(Float64, forest, blockkey(fs, p.b))) +
-                     Int(p.level != level(blockkey(fs, p.b)))),
-         Ilo = Min(minimum(p.I)), Ihi = Max(maximum(p.I))))
-    r = mesh_fold(rf, combine, init, fs; primaries=false)
+    r = mesh_fold(PointCheck(fs), combine, init, fs; primaries=false)
     own = prod(d -> forest.N + staggers(fs)[d], 1:D)         # closed blocks (M22)
     @test r.n.value == nblocks(fs) * own
     @test r.xerr.value == 0                        # bit for bit

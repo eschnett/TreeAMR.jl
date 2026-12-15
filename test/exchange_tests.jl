@@ -406,8 +406,11 @@ end
     data = exchange_data(MersenneTwister(9), Float64, size(sfs.work))
     copyto!(sfs.work, data)
     fill_ghosts!(sfs, GhostSchedule(sfs, XOPS4); boundary=exchange_hook())
-    whole = CellBoundary(AllVariables((x, δ) -> ntuple(v -> exchange_hook().g(x, v, δ),
-                                                       Val(nvars))))
+    # The count as a `Val` and the hook's function taken first: the
+    # closure runs in a kernel, which forms no type at run time (M18).
+    whole = let NV = Val(nvars), g = exchange_hook().g
+        CellBoundary(AllVariables((x, δ) -> ntuple(v -> g(x, v, δ), NV)))
+    end
     box = Mailbox()
     forests = [Forest(serial.roots; N=serial.N, periodic=serial.periodic,
                       reflecting=TreeAMR.reflecting_faces(serial),

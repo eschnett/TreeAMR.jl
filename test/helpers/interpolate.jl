@@ -89,13 +89,19 @@ showerrors() = get(ENV, "TREEAMR_SHOW_ERRORS", "") == "1"
 # admit — with its first and second derivatives. Its natural continuation
 # beyond the wall *is* the mirror image, so the analytic polynomial is the
 # oracle there.
-function parity_factor(kind, v, d, y, wall)
+#
+# The kind is a `Symbol` or its `kindcode`, which a function evaluated in
+# a kernel takes instead, since device code takes no `Symbol` (M18).
+parity_factor(kind::Symbol, v, d, y, wall) = parity_factor(kindcode(kind), v, d, y, wall)
+function parity_factor(kind::Integer, v, d, y, wall)
     s = y - wall
-    (kind === :periodic || kind === :reflect_both) && return (1 + d / 10, 0.0, 0.0)
-    kind === :outer && return (0.3 + 0.2y + 0.1y^2 + 0.05y^3, 0.2 + 0.2y + 0.15y^2,
-                               0.2 + 0.3y)
+    kind == 1 && return (1 + d / 10, 0.0, 0.0)
+    kind == 2 && return (0.3 + 0.2y + 0.1y^2 + 0.05y^3, 0.2 + 0.2y + 0.15y^2,
+                         0.2 + 0.3y)
     return v == 1 ? (0.5 + 0.3s^2, 0.6s, 0.6) : (0.7s + 0.2s^3, 0.7 + 0.6s^2, 1.2s)
 end
+kindcode(kind::Symbol) = kind === :periodic || kind === :reflect_both ? 1 :
+                         kind === :outer ? 2 : 3
 
 # The `m`-th derivative of every Lagrange basis polynomial on `nodes` at
 # `ξ`, exactly: each `ℓₖ` expanded into its coefficients, differentiated

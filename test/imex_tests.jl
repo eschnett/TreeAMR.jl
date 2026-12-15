@@ -74,11 +74,6 @@ state_mass(fs::FieldSet{T,D}, u) where {T,D} =
     mesh_mapreduce(identity, +, zero(T), fs, u;
                    weight=key -> spacing(T, fs.forest, key)^D)
 
-@kernel function owner_thread_kernel!(tid)
-    I = @index(Global, NTuple)
-    tid[I[end]] = Threads.threadid()
-end
-
 @testset "The partition gives each state entry to the thread that runs its block" begin
     # The failure mode is a partition that covers the state exactly — so
     # IMEXRungeKutta accepts it and every result is still right — but
@@ -90,15 +85,15 @@ end
     part = state_partition(fs)
     @test length(part) == Threads.nthreads()
     @test reduce(vcat, collect.(part)) == 1:statelength(fs)
-    tid = zeros(Int, nblocks(fs))
-    map_blocks!(owner_thread_kernel!, fs, tid)
-    offset = Threads.threadpoolsize(:interactive)
+    # `map_blocks!` runs chunk `c` of `threadchunks` on default-pool
+    # thread `c` (`thread_tests.jl` checks its launches; a kernel cannot
+    # name its own thread, M18), and IMEXRungeKutta places range `c` on
+    # that thread too: so range `c` holds the blocks of chunk `c`. One
+    # thread runs everything on the calling task.
+    chunks = TreeAMR.threadchunks(nblocks(fs))
     L = statelength(fs) ÷ nblocks(fs)
     for (c, r) in enumerate(part), b in unique(cld.(r, L))
-        # IMEXRungeKutta places range `c` on default-pool thread `c`, as
-        # TreeAMR's `threaded_chunks` does; one thread runs everything
-        # on the calling task, whichever thread that is.
-        Threads.nthreads() > 1 && @test tid[b] == offset + c
+        Threads.nthreads() > 1 && @test b in chunks[c]
     end
 end
 

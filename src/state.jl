@@ -100,7 +100,7 @@ end
 # linear index, which is the state vector's under both launches.
 @kernel function scatter_kernel!(shape, work, @Const(state), ::Val{D},
                                  ::Val{G}) where {D,G}
-    J = @index(Global, NTuple)           # (KA's CPU emitter wants it on its own)
+    J = @index(Global, NTuple)
     n = @index(Global, Linear)
     I = kernel_position(shape, J)                  # (i1..iD, var, block)
     @inbounds work[ntuple(d -> I[d] + G[d], Val(D))..., I[D + 1], I[D + 2]] = state[n]
@@ -1018,8 +1018,7 @@ end
                                      tags, mask, firstvar::Int,
                                      ::Val{D}, ::Val{G}, ::Val{C}, ::Val{E}, ::Val{NV},
                                      ::Val{W}) where {D,G,C,E,NV,W}
-    g = @index(Global)
-    b, l = divrem(g - 1, W) .+ 1
+    l, b = @index(Global, NTuple)        # (lane, block): the block axis last, by owner
     lo, B, h = lows[b], bases[b], spacings[b]
     lev, tag = levels[b], tags[b]
     cells = CartesianIndices(E)
@@ -1111,7 +1110,7 @@ function launch_fold!(backend, partials, array, rf, init, lows, bases, spacings,
         launch_by_owner!(fold_points_kernel!, backend, partials, array, rf, init, lows,
                          bases, spacings, nodes, levels, tags, mask, firstvar, Val(D),
                          Val(g), Val(staggers(fs)), Val(ownextents(fs)), nv, w;
-                         ndrange=(W * nblocks(fs),))
+                         ndrange=(W, nblocks(fs)))
     end
     return nothing
 end

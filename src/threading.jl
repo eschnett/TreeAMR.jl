@@ -164,18 +164,19 @@ Launch the KernelAbstractions `kernel` over a block-shaped `ndrange`,
 whose last axis is the block index, so that on the CPU every block runs
 on the thread that owns it (see [`threadchunks`](@ref)).
 
-On the CPU that is the backend's static schedule with one block per
-workgroup: KernelAbstractions then splits the blocks exactly as
-`threadchunks(nblocks)` does and puts chunk `c` on thread `c`, the same
-thread [`threaded_chunks`](@ref) uses. A kernel launched this way must
-not depend on the workgroup size. The static schedule is
-`Threads.@threads :static` underneath, which refuses to run inside
-another threaded region, so there — a caller's own `@threads` loop — the
-launch falls back to the default schedule and simply loses the affinity.
 A device backend is launched as it always was, with the caller's
-`workgroupsize` if it gives one. The CPU ignores `workgroupsize`: there
-the workgroup *is* the block, which is what puts it on its owner's
-thread.
+`workgroupsize` if it gives one. The CPU ignores `workgroupsize`, and a
+kernel launched this way must not depend on it.
+
+On the CPU (PoCL, KernelAbstractions 0.10) the launch is one block per
+workgroup, or a leading slab of the block where the whole is over the
+kernel's cap (`launch_by_slab!`). PoCL splits a launch's workgroups by
+`threadchunks`' arithmetic, `divrem` with the remainder to the first
+threads, block `k` starting on the pool's `k`-th thread, so a block runs
+on its owner; idle threads may take workgroups from a long launch. The
+other way M18 measured, a `@threads :static` loop launching each owner's
+range, was slower at full occupancy and needs a kernel to avoid
+`@index(Global, Linear)` (M18 in `PLAN.md`).
 """
 function launch_by_owner!(kernel, backend::Backend, args...; ndrange,
                           workgroupsize=nothing)
@@ -193,13 +194,87 @@ end
 
 function launch_by_owner!(kernel, backend::CPU, args...; ndrange, workgroupsize=nothing)
     any(iszero, ndrange) && return nothing
-    if Threads.nthreads() == 1 || ccall(:jl_in_threaded_region, Cint, ()) != 0
-        kernel(backend)(args...; ndrange=ndrange)
-    else
-        kernel(CPU(; static=true))(args...; ndrange=ndrange,
-                                   workgroupsize=(Base.front(ndrange)..., 1))
+    launch_by_slab!(kernel(backend), args...; ndrange=ndrange)
+    return nothing
+end
+
+"""
+    owner_foreach(f, n)
+
+Call `f(c, range)` once per chunk of [`threadchunks`](@ref), chunk `c` on
+the `c`-th thread of the default pool, as [`threaded_chunks`](@ref)
+does, but from a `Threads.@threads :static` loop: inside its threaded
+region a KernelAbstractions CPU launch runs on the launching task, so a
+kernel launched from `f` runs on the chunk's owner and nowhere else.
+Inside a caller's own threaded region, where `@threads` cannot nest, the
+chunks run one after another on the calling task.
+"""
+function owner_foreach(f, n::Integer)
+    chunks = threadchunks(n)
+    if length(chunks) <= 1 || ccall(:jl_in_threaded_region, Cint, ()) != 0
+        for (c, range) in enumerate(chunks)
+            f(c, range)
+        end
+        return nothing
+    end
+    Threads.@threads :static for c in eachindex(chunks)
+        f(c, chunks[c])
     end
     return nothing
+end
+
+# A CPU launch of the kernel object `k` over `ndrange` whose workgroup is
+# the leading slab of `front(ndrange)` that fits the kernel's cap
+# (`owner_workgroup`): a block per workgroup, for a launch by owner.
+#
+# PoCL's cap is the kernel's own (lower where it estimates more stack, and
+# bounds-checked), which KernelAbstractions gives only through internal
+# functions; so a launch over it is retried with half as many work-items,
+# and the cap that worked is kept for the kernel's type.
+function launch_by_slab!(k, args...; ndrange)
+    cap = kernel_cap(k)
+    while true
+        wg = (owner_workgroup(Base.front(ndrange), cap)..., 1)
+        try
+            k(args...; ndrange=ndrange, workgroupsize=wg)
+            return nothing
+        catch err
+            (err isa ArgumentError && occursin("Work-group size", err.msg) && cap > 1) ||
+                rethrow()
+            cap = max(prod(wg) ÷ 2, 1)
+            remember_cap!(k, cap)
+        end
+    end
+end
+
+# The caps PoCL refused a launch over, by kernel type: read without a lock
+# on every launch, replaced whole under one on the rare refusal.
+mutable struct KernelCaps
+    @atomic caps::Base.ImmutableDict{DataType,Int}
+end
+const KERNEL_CAPS = KernelCaps(Base.ImmutableDict{DataType,Int}())
+const KERNEL_CAPS_LOCK = ReentrantLock()
+
+kernel_cap(k) = get(@atomic(:acquire, KERNEL_CAPS.caps), typeof(k),
+                    KernelAbstractions.KernelInterface.max_work_group_size(CPU()))
+
+function remember_cap!(k, cap::Int)
+    @lock KERNEL_CAPS_LOCK begin
+        caps = @atomic :acquire KERNEL_CAPS.caps
+        @atomic :release KERNEL_CAPS.caps = Base.ImmutableDict(caps, typeof(k) => cap)
+    end
+    return nothing
+end
+
+# The largest leading slab of a block of extents `front` with at most
+# `cap` items: whole axes from the first while they fit, then as much of
+# the next as fits, then 1. The block itself whenever it fits.
+owner_workgroup(front::Tuple, cap::Integer) = _owner_workgroup(front, Int(cap))
+_owner_workgroup(::Tuple{}, room::Int) = ()
+function _owner_workgroup(front::Tuple, room::Int)
+    n = Int(first(front))
+    m = clamp(room, 1, n)
+    return (m, _owner_workgroup(Base.tail(front), m == n ? room ÷ m : 1)...)
 end
 
 # A launch flattened to one axis on a device, for the copy kernels.
@@ -225,8 +300,9 @@ end
 # running along a row. So a kernel launched through `launch_positional!`
 # takes its position from `kernel_position(shape, I)`: `shape` is
 # `nothing` on the CPU, where `I` is already the position, and a
-# `LinearShape` on a device, where the launch is flat. One kernel serves
-# both.
+# `LinearShape` on a device, where the launch is flat. One kernel serves both. The 2.3x was
+# measured on KernelAbstractions 0.9's CPU backend; whether it holds under
+# PoCL is open (M18 in `PLAN.md`).
 #
 # `LinearShape` holds the inverses of the first `K` extents of a `K + 1`-
 # axis shape; the last extent needs none, since nothing is divided by it.
@@ -266,6 +342,7 @@ end
 @inline kernel_position(::Nothing, I::Tuple) = I
 @inline kernel_position(s::LinearShape, I::Tuple{Integer}) = linear_position(s, first(I))
 
+
 # The launch of `kernel_position`'s two forms: the shape and the ndrange for
 # `extents`. `nothing` and the extents themselves for a shaped launch, a
 # `LinearShape` and the product for a flat one. A device launches flat and
@@ -279,8 +356,8 @@ launch_shape(flat::Bool, extents::Tuple) =
 # `launch_by_owner!` for a kernel that takes its position through
 # `kernel_position`: `shape` is its first argument, and `extents` the shaped
 # ndrange, block index last. A shaped launch goes by owner as it is; a flat
-# one on the CPU, which only the suite asks for, is one block per workgroup
-# on KernelAbstractions' default schedule, not by owner.
+# one on the CPU, which only the suite asks for, takes KernelAbstractions'
+# default workgroup, not by owner.
 function launch_positional!(kernel, backend::Backend, args...; extents::Tuple,
                             flat::Bool=flatlaunch(backend))
     any(iszero, extents) && return nothing          # a rank without blocks (M7)
@@ -291,11 +368,7 @@ function launch_positional!(kernel, backend::Backend, args...; extents::Tuple,
     # not for all three (see `run_group!`).
     shape, ndrange = launch_shape(true, extents)
     launch = Base.inferencebarrier(kernel(backend))
-    if backend isa CPU
-        launch(shape, args...; ndrange=ndrange, workgroupsize=prod(Int, Base.front(extents)))
-    else
-        launch(shape, args...; ndrange=ndrange)
-    end
+    launch(shape, args...; ndrange=ndrange)
     return nothing
 end
 

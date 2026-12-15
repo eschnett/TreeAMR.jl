@@ -1027,7 +1027,11 @@ periodic on `[0, 2]`, a general one, or one even (`odd = false`) or odd
 about 0. `poly = p` keeps it a polynomial of degree `< p` (a periodic
 one is then constant).
 """
-function outofplane_factor(x, D, rotating, other, odd::Bool; poly::Int=0)
+# `other` may come as a `Val`, the form a function run in a kernel
+# captures, since device code takes no `Symbol` (M18).
+outofplane_factor(x, D, rotating, ::Val{other}, odd::Bool; poly::Int=0) where {other} =
+    outofplane_factor(x, D, rotating, other, odd; poly=poly)
+function outofplane_factor(x, D, rotating, other::Symbol, odd::Bool; poly::Int=0)
     D == 2 && return one(eltype(x))
     t = x[outofplane(D, rotating)]
     keep(e) = poly == 0 || e < poly
@@ -1272,7 +1276,8 @@ function rotating_pair_vs_quadrupled(::Val{D}; rotating, other=:periodic, N=8, p
     quad, full = quadrant_and_full(Val(D); rotating=rotating, other=other, N=N)
     ops = Operators(prolongation=p, restriction=p)
     field(x, k) = covariant_vector(x[d1], x[d2], k)
-    zf(x, odd) = outofplane_factor(x, D, rotating, other, odd)
+    ov = Val(other)                     # not a `Symbol`: runs in a kernel (M18)
+    zf(x, odd) = outofplane_factor(x, D, rotating, ov, odd)
     B(x, e) = field(x, 1)[e] * zf(x, false)
     F(x, e) = field(x, 2)[e] * zf(x, true)
     fa(x, v) = v == 1 ? B(x, 1) : F(x, 1)            # (B_{d1}, F_{d1})
@@ -1387,7 +1392,8 @@ function rotating_regrid_vs_quadrupled(::Val{D}; rotating, other=:periodic, N=8,
         swap(t) = Base.setindex(Base.setindex(t, t[d2], d1), t[d1], d2)
         Ga = ghosts_for(Ca, p)
         field(x, k) = covariant_vector(x[d1], x[d2], k)
-        zf(x, odd) = outofplane_factor(x, D, rotating, other, odd)
+        ov = Val(other)                 # not a `Symbol`: runs in a kernel (M18)
+        zf(x, odd) = outofplane_factor(x, D, rotating, ov, odd)
         fa = (x, v) -> v == 1 ? field(x, 1)[1] * zf(x, false) : field(x, 2)[1] * zf(x, true)
         fb = (x, v) -> v == 1 ? field(x, 2)[2] * zf(x, true) : field(x, 1)[2] * zf(x, false)
         parity(odd) = other === :reflect_lo ?

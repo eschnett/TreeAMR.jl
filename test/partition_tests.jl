@@ -58,7 +58,9 @@ end
     slows, sbases = block_lows(serial), block_bases(serial)
     sspacings = block_spacings(serial)
     sflags = flag_blocks((b, k) -> (b, k), serial)
-    f(x, v) = v + sum(d -> d * x[d]^2, 1:D)
+    # Over a tuple, not `1:D`: this runs in a kernel, where a reduction
+    # over a range recurses, which device code may not (M18).
+    f(x, v) = v + sum(ntuple(d -> d * x[d]^2, Val(length(x))))
     fill_by_coordinates!(f, sfs)
     for P in (1, 2, 3, 5, n + 2)
         ranges = UnitRange{Int}[]
@@ -97,7 +99,8 @@ end
             # The per-block reductions are per local block.
             @test block_mapreduce(abs, max, 0.0, fs; primaries=false) ==
                   block_mapreduce(abs, max, 0.0, sfs; primaries=false)[range]
-            fires(work, idx, b, x) = x[1] < 0.6 * sum(serial.extents[1])
+            xfire = 0.6 * sum(serial.extents[1])   # not `serial`: runs in a kernel (M18)
+            fires(work, idx, b, x) = x[1] < xfire
             @test firing_boxes(fires, fs) == firing_boxes(fires, sfs)[range]
         end
         @test reduce(vcat, collect.(ranges); init=Int[]) == collect(1:n)

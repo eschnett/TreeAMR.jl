@@ -335,7 +335,9 @@ end
                         extents=ntuple(_ -> (0.0, 1.0), D))
         fs = FieldSet(forest, 2; G=2, centering=vertexcentered(D))
         ops = Operators(prolongation=4, restriction=4)
-        f(x, v) = exp(-20 * sum(d -> (x[d] - 0.5)^2, 1:D)) + v * sin(2π * x[1])
+        # Over a tuple, not `1:D`: `f` runs in a kernel (M18).
+        f(x, v) = exp(-20 * sum(ntuple(d -> (x[d] - 0.5)^2, Val(length(x))))) +
+                  v * sin(2π * x[1])
         raw = (fill_by_coordinates!(f, fs); u = statevector(fs); gather!(u, fs); u)
         @test !isunified(raw, fs, GhostSchedule(fs, ops))
         flag(b, k) = level(k) == 0 &&

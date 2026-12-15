@@ -153,9 +153,37 @@ end
     @test all(g -> issorted(g.targetblocks), groups)
 end
 
-@kernel function threadid_kernel!(ids)
-    I = @index(Global, NTuple)
-    ids[I...] = Threads.threadid()
+# A stand-in for a kernel: `launch_by_owner!` calls
+# `kernel(backend)(args...; ndrange, …)`, and this records the thread
+# that made each call, its ndrange and its workgroup size. A kernel
+# itself cannot say which thread runs it: device code has no
+# `threadid` (M18).
+struct LaunchRecorder
+    calls::Vector{Tuple{Int,Any,Any}}
+    lock::ReentrantLock
+end
+LaunchRecorder() = LaunchRecorder(Tuple{Int,Any,Any}[], ReentrantLock())
+function (r::LaunchRecorder)(backend)
+    return function (args...; ndrange, workgroupsize=nothing)
+        @lock r.lock push!(r.calls, (Threads.threadid(), ndrange, workgroupsize))
+        return nothing
+    end
+end
+
+# A stand-in kernel whose own workgroup cap is `cap` work-items: PoCL
+# refuses a larger workgroup with this `ArgumentError` before the launch.
+struct CappedRecorder
+    cap::Int
+    calls::Vector{Tuple{Int,Any,Any}}
+end
+CappedRecorder(cap) = CappedRecorder(cap, Tuple{Int,Any,Any}[])
+(r::CappedRecorder)(backend) = r
+function (r::CappedRecorder)(args...; ndrange, workgroupsize=nothing)
+    push!(r.calls, (Threads.threadid(), ndrange, workgroupsize))
+    prod(workgroupsize) > r.cap && throw(ArgumentError(
+        "Work-group size $workgroupsize has more than $(r.cap) work-items, the maximum " *
+        "for this kernel"))
+    return nothing
 end
 
 @testset "Every per-block pass runs a block on the thread that owns it" begin
@@ -165,7 +193,9 @@ end
     # kernel launches must both put it there, since data that changes
     # core from one pass to the next streams at a fraction of the rate
     # on a many-core node. Only a threaded run can tell the difference;
-    # single-threaded, everything runs on the calling thread.
+    # single-threaded, everything runs on the calling thread. The
+    # launches are checked as `launch_by_owner!` makes them, since a kernel
+    # cannot name its thread (M18).
     forest = nested_forest(Val(2))
     fs = FieldSet(forest, 1; G=1)
     nb = nblocks(fs)
@@ -184,20 +214,40 @@ end
         end
     end
     @test seen == owner
+    seen .= 0
+    TreeAMR.owner_foreach(nb) do _, range
+        for b in range
+            seen[b] = Threads.threadid()
+        end
+    end
+    @test seen == owner
 
+    # One launch, a block per workgroup, which PoCL splits as
+    # `threadchunks` does; a block over the cap in slabs of whole leading
+    # axes.
     N = forest.N
-    ids = zeros(Int, N, N, nb)
-    map_blocks!(threadid_kernel!, fs, ids)
-    @test all(b -> all(==(owner[b]), view(ids, :, :, b)), 1:nb)
-    ids = zeros(Int, size(fs.work, 1), size(fs.work, 2), nb)
-    map_blocks!(threadid_kernel!, fs, ids; stored=true)
-    @test all(b -> all(==(owner[b]), view(ids, :, :, b)), 1:nb)
+    r = LaunchRecorder()
+    TreeAMR.launch_by_owner!(r, CPU(); ndrange=(N, N, nb))
+    @test r.calls == [(Threads.threadid(), (N, N, nb), (N, N, 1))]
+    @test TreeAMR.owner_workgroup((32, 32, 32), 4096) == (32, 32, 4)
+    @test TreeAMR.owner_workgroup((16, 16, 16), 4096) == (16, 16, 16)
+    @test TreeAMR.owner_workgroup((5000,), 4096) == (4096,)
+    # A kernel whose own cap is lower is launched again with half the
+    # work-items until it fits, and the next launch starts from what fit.
+    c = CappedRecorder(N + 1)
+    TreeAMR.launch_by_owner!(c, CPU(); ndrange=(N, N, nb))
+    fit = last(c.calls)[3]
+    @test length(c.calls) > 1 && prod(fit) <= N + 1 && last(fit) == 1
+    @test all(call -> prod(call[3]) > N + 1, c.calls[1:(end - 1)])
+    n = length(c.calls)
+    TreeAMR.launch_by_owner!(c, CPU(); ndrange=(N, N, nb))
+    @test length(c.calls) == n + 1 && last(c.calls)[3] == fit
 end
 
 @testset "Per-block passes still run inside a caller's own threaded loop" begin
-    # The static schedule behind `launch_by_owner!` is `@threads
+    # The owner loop behind `launch_by_owner!` and the fill is `@threads
     # :static`, which refuses to run inside another threaded region, so
-    # there the launch has to fall back to the default schedule rather
+    # there the loop has to fall back to the calling task rather
     # than throw; and `threaded_chunks` uses sticky tasks of its own
     # precisely so that it nests. Both must give the same answer as the
     # unnested call.

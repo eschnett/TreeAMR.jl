@@ -40,7 +40,14 @@ function relative_defect(fs::FieldSet{T,D}, schedule, f) where {T,D}
     return worst, n, ncorner
 end
 
-relative_case(D) = x -> sum(d -> sin(1.3 * x[d] + d), 1:D)
+# A cubic in each coordinate, summed over a tuple. The hook runs in a
+# kernel and the tests' oracles on the host, and on the CPU the two take
+# `sin` and the like from different libraries (PoCL's and Julia's, M18),
+# which may round differently; arithmetic alone agrees bit for bit. And
+# over a tuple, not `1:D`, since a reduction over a range recurses, which
+# device code may not.
+relative_case(D) = x -> sum(ntuple(d -> 0.4 * x[d]^3 - 1.3 * x[d]^2 + 0.7d * x[d] + 0.1d,
+                                   Val(length(x))))
 
 @testset "Every hook ghost is the relative condition, corner rows included: D=$D" for
         D in (1, 2, 3)
@@ -100,7 +107,7 @@ end
     # hook ghost, since `u(x_r) − f(x_r)` is zero, and to rounding where
     # the interpolated ghosts it reads come in. Every centering, refined.
     forest = nested_forest(Val(D); N=8)
-    f = x -> 0.3 + sum(d -> (0.2 + 0.1d) * x[d], 1:D)
+    f = x -> 0.3 + sum(ntuple(d -> (0.2 + 0.1d) * x[d], Val(length(x))))
     for C in allcenterings(Val(D))
         fs = FieldSet(forest, 1; G=ghosts_for(C, 4), centering=C)
         fill_by_coordinates!((x, v) -> f(x), fs)

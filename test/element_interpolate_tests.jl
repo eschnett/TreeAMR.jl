@@ -264,7 +264,11 @@ end
     fs = element_interp_set(2, 2, f)
     atlas = SinhAtlas{2}()
     lat = element_lattice(fs, 2; atlas=atlas)
-    @test Array(positions(lat)) == [TreeAMR.chart_map(atlas, ξ, 1) for ξ in Array(lat.ξ)]
+    # To rounding: the kernel's `sinh` is the device's, which on the CPU
+    # is PoCL's, not Julia's (M18).
+    got, want = Array(positions(lat)), [TreeAMR.chart_map(atlas, ξ, 1) for ξ in Array(lat.ξ)]
+    @test maximum(maximum(abs.(a .- b)) for (a, b) in zip(got, want)) <=
+          4 * eps(maximum(maximum(abs, w) for w in want))
     pts = locate(fs.forest, [(0.3, -0.2)]; atlas=atlas)
     @test all(Array(positions(pts))[1] .≈ (0.3, -0.2))
 end

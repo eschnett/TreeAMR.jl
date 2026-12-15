@@ -28,8 +28,10 @@
 #                     next one, 32 to the other socket)
 #     static_scalar   `static` with a loop the compiler cannot vectorize
 #     spawn           one `Threads.@spawn` per chunk under `@sync`
-#     ka, ka_static   the KernelAbstractions CPU backend's own partition,
-#                     default and static schedule, timed per task
+#     ka              the KernelAbstractions CPU backend (PoCL) on its own
+#                     partition, timed as a whole
+#     ka_owner        a launch per chunk from `@threads :static`, timed
+#                     per chunk (TreeAMR's owner launch B)
 #     persist         long-lived tasks spinning on a counter, no launch
 #                     at all; persist_stagger<µs> staggers their starts
 #
@@ -48,7 +50,7 @@ const nt = Threads.nthreads()
 const START = parse(Float64, ENV["TREEAMR_AFFINITY_START"])
 const WIN = parse(Float64, get(ENV, "TREEAMR_AFFINITY_WIN", "4"))
 const GAP = parse(Float64, get(ENV, "TREEAMR_AFFINITY_GAP", "2"))
-const MODES = split(get(ENV, "TREEAMR_AFFINITY_MODES", "static,static_rot,spawn,ka,ka_static"), ",")
+const MODES = split(get(ENV, "TREEAMR_AFFINITY_MODES", "static,static_rot,spawn,ka,ka_owner"), ",")
 const TAG = get(ENV, "TREEAMR_AFFINITY_TAG", "")
 getcpu() = ccall(:sched_getcpu, Cint, ())
 
@@ -118,28 +120,29 @@ function spawn!(c, a, b, ch)
     return nothing
 end
 
+# The tuple index, not the linear one: under a ranged ndrange KA counts
+# the linear index from the range's start.
 @kernel function triad_kernel!(c, @Const(a), @Const(b))
-    i = @index(Global, Linear)
+    i, = @index(Global, NTuple)
     c[i] = a[i] + 2 * b[i]
 end
-# KernelAbstractions' own `__run` for the CPU (src/cpu.jl), with each
-# task's loop over its workgroups wrapped in the recorders. The
-# partition and the launch are the backend's, unchanged.
-function ka!(c, a, b, static)
-    obj = triad_kernel!(CPU(; static))
-    ndrange, _, iterspace, dynamic = KernelAbstractions.launch_config(obj, length(c), nothing)
-    len, rem = divrem(length(iterspace), nt)
-    args = (c, a, b)
-    go(tid) = KernelAbstractions.__thread_run(tid, len, rem, obj, ndrange, iterspace,
-                                               args, dynamic)
-    if static
-        Threads.@threads :static for tid in 1:nt
-            rec0(tid); go(tid); rec1(tid)
-        end
-    else
-        @sync for tid in 1:nt
-            Threads.@spawn begin rec0(tid); go(tid); rec1(tid) end
-        end
+# The KernelAbstractions CPU backend (PoCL, 0.10). `ka` is one launch on
+# PoCL's own partition, recorded as a whole on slot 1, since PoCL's
+# placement of its workgroups is not visible from here. `ka_owner` is one
+# launch per chunk from a `@threads :static` loop, each run on its own
+# task, which is TreeAMR's owner launch B (M18 in PLAN.md), recorded per
+# chunk. KernelAbstractions 0.9's per-task recording of its own `__run`
+# (modes `ka` and `ka_static`) went with that backend.
+function ka!(c, a, b)
+    rec0(1)
+    triad_kernel!(CPU())(c, a, b; ndrange=length(c))
+    rec1(1)
+    return nothing
+end
+
+function ka_owner!(c, a, b, ch)
+    Threads.@threads :static for t in 1:nt
+        rec0(t); triad_kernel!(CPU())(c, a, b; ndrange=(ch[t],)); rec1(t)
     end
     return nothing
 end
@@ -233,9 +236,9 @@ function main()
         elseif m == "spawn"
             () -> spawn!(c, a, b, ch)
         elseif m == "ka"
-            () -> ka!(c, a, b, false)
-        elseif m == "ka_static"
-            () -> ka!(c, a, b, true)
+            () -> ka!(c, a, b)
+        elseif m == "ka_owner"
+            () -> ka_owner!(c, a, b, ch)
         elseif startswith(m, "persist")
             s = m == "persist" ? 0 : parse(Int, m[16:end])     # persist_stagger<µs>
             (tend -> persist!(c, a, b, ch, tend, 1000s),)

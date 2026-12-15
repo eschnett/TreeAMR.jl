@@ -32,18 +32,26 @@ five_disk(n, m) = TestBall(1.0, 2.5, 2.5, n, m, 0, 2)
 ball_shells(b::TestBall) = Tuple((k, s) for k in 1:(b.D) for s in (-1, 1))
 ball_patches(b::TestBall) = b.m′ == 0 ? 1 + 2b.D : 1 + 4b.D
 
+# The `i`-th of `ball_shells`, formed rather than looked up: `chart_map`
+# reaches it inside a kernel, where nothing may allocate (M18).
+ball_shell_face(i) = ((i + 1) ÷ 2, isodd(i) ? -1 : 1)
+
 # The cube face `(k, s)` patch `p` lies over, `k = 0` for the cube, and
 # whether it is an outer shell.
 function ball_shell(b::TestBall, p)
     p == 1 && return 0, 1, false
-    p <= 1 + 2b.D && return ball_shells(b)[p - 1]..., false
-    return ball_shells(b)[p - 1 - 2b.D]..., true
+    p <= 1 + 2b.D && return ball_shell_face(p - 1)..., false
+    return ball_shell_face(p - 1 - 2b.D)..., true
 end
 
-function ball_roots(b::TestBall, p)
+ball_roots(b::TestBall, p) = ntuple(j -> ball_root(b, p, j), b.D)
+
+# Patch `p`'s roots along dimension `j`, which a function run in a kernel
+# takes one at a time, since `ball_roots`' tuple has a run-time length
+# there (M18).
+function ball_root(b::TestBall, p, j)
     k, _, outer = ball_shell(b, p)
-    k == 0 && return ntuple(_ -> b.n, b.D)
-    return ntuple(j -> j == k ? (outer ? b.m′ : b.m) : b.n, b.D)
+    return j == k ? (outer ? b.m′ : b.m) : b.n
 end
 
 # The glue, both directions of each gluing: the cube's face onto the
@@ -95,16 +103,17 @@ ball_face_point(b::TestBall, ξ, k, s) =
 
 function TreeAMR.chart_map(b::TestBall, ξ, p)
     D = length(ξ)
-    p == 1 && return ntuple(j -> (2b.Lc / b.n) * ξ[j] - b.Lc, D)
+    V = Val(D)                  # a constant length: this runs in a kernel (M18)
+    p == 1 && return ntuple(j -> (2b.Lc / b.n) * ξ[j] - b.Lc, V)
     k, s, outer = ball_shell(b, p)
     f = ball_face_point(b, ξ, k, s)
     nf = sqrt(sum(abs2, f))
     if outer
         r = b.Rm + (b.R1 - b.Rm) * ξ[k] / b.m′
-        return ntuple(i -> r * f[i] / nf, D)
+        return ntuple(i -> r * f[i] / nf, V)
     end
     ρ = ξ[k] / b.m
-    return ntuple(i -> (1 - ρ) * f[i] + ρ * b.Rm * f[i] / nf, D)
+    return ntuple(i -> (1 - ρ) * f[i] + ρ * b.Rm * f[i] / nf, V)
 end
 
 # The maps' Jacobians, `J[i][a] = ∂xⁱ/∂ξᵃ`, for an interpolation's
@@ -113,8 +122,9 @@ end
 # `(e_j − f f_j/|f|²)/|f|`.
 function TreeAMR.chart_jacobian(b::TestBall, ξ, p)
     D = length(ξ)
+    V = Val(D)                  # a constant length: this runs in a kernel (M18)
     s0 = 2b.Lc / b.n
-    p == 1 && return ntuple(i -> ntuple(a -> i == a ? s0 : 0.0, D), D)
+    p == 1 && return ntuple(i -> ntuple(a -> i == a ? s0 : 0.0, V), V)
     k, s, outer = ball_shell(b, p)
     f = ball_face_point(b, ξ, k, s)
     nf = sqrt(sum(abs2, f))
@@ -122,30 +132,42 @@ function TreeAMR.chart_jacobian(b::TestBall, ξ, p)
     if outer
         r = b.Rm + (b.R1 - b.Rm) * ξ[k] / b.m′
         return ntuple(i -> ntuple(a -> a == k ? (b.R1 - b.Rm) / b.m′ * f[i] / nf :
-                                          s0 * r * unit(i, a), D), D)
+                                          s0 * r * unit(i, a), V), V)
     end
     ρ = ξ[k] / b.m
     return ntuple(i -> ntuple(a -> a == k ? (b.Rm / nf - 1) * f[i] / b.m :
                                       s0 * ((1 - ρ) * (i == a) + ρ * b.Rm * unit(i, a)),
-                              D), D)
+                              D), V)
 end
 
 # The cube if `x` is in it; else the shell over the face `x` is parallel
 # to, `k` the first dimension of largest `|x_k|`, with the tangential
 # coordinates from `c = x/|x_k|` and the radial one from `|x_k|` (inner)
 # or `|x|` (outer); nothing past the outer sphere.
+# The index of the first largest entry of a tuple: `findfirst`'s, without
+# its `nothing`, which device code cannot index with, and in a function of
+# its own, since a loop variable a closure captures is boxed (M18).
+function first_largest(t)
+    k = 1
+    for j in 2:length(t)
+        t[j] > t[k] && (k = j)
+    end
+    return k
+end
+
 function TreeAMR.chart_locate(b::TestBall, x)
     n, Lc = b.n, b.Lc
     D = length(x)
+    V = Val(D)                  # a constant length: this runs in a kernel (M18)
     ax = abs.(x)
-    k = findfirst(==(maximum(ax)), ax)
-    ax[k] <= Lc && return ntuple(j -> clamp((x[j] + Lc) * n / (2Lc), 0.0, n * 1.0), D), 1
+    k = first_largest(ax)
+    ax[k] <= Lc && return ntuple(j -> clamp((x[j] + Lc) * n / (2Lc), 0.0, n * 1.0), V), 1
     s = x[k] < 0 ? -1 : 1
-    c = ntuple(j -> x[j] / ax[k], D)
+    c = ntuple(j -> x[j] / ax[k], V)
     nc = sqrt(sum(abs2, c))
     r2 = sum(abs2, x)
-    ξ = ntuple(j -> clamp(n * (c[j] + 1) / 2, 0.0, n * 1.0), D)
-    radial(ξk) = ntuple(j -> j == k ? ξk : ξ[j], D)
+    ξ = ntuple(j -> clamp(n * (c[j] + 1) / 2, 0.0, n * 1.0), V)
+    radial(ξk) = ntuple(j -> j == k ? ξk : ξ[j], V)
     if b.m′ == 0 || r2 <= b.Rm^2
         r2 <= (b.Rm * (1 + 8eps()))^2 || return nothing
         # |x_k| = Lc (1 + ρ (Rm/(Lc |c|) - 1))

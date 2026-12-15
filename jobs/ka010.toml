@@ -1,0 +1,222 @@
+# M18's measurement (PLAN.md): the CPU path on KernelAbstractions 0.10
+# (PoCL) against 0.9, on one AMD node, pinned. Three versions, by the
+# label's second word: `base`, a checkout on 0.9 (a variant of the
+# study), and this checkout under each owner launch, `a` (PoCL's own
+# split of one launch) and `b` (a launch per owner from a
+# `@threads :static` loop), chosen by `TREEAMR_OWNER_LAUNCH`.
+#
+#     simlaunch snapshot . --study <study> --variant base=<checkout on 0.9>
+#     simlaunch prepare <study> --site symmetry --spec jobs/ka010.toml
+#     simlaunch submit <study> jobs/ka010.toml --site symmetry
+#
+# - `threads-`: `bench/threads.jl`, the per-evaluation phases and the
+#   regrid-frequency passes, at 1 to 64 threads, at 512 blocks of `16³`
+#   (`n16`, every block fits PoCL's workgroup cap of 4096) and 64 blocks
+#   of `32³` (`n32`, none does, so `a` splits them).
+# - `copies-`, `fold-`, `rhs-`: `bench/copies.jl`, `bench/fold.jl` and
+#   `bench/rhs.jl` on the CPU at 64 threads, at their default sizes
+#   (TreeGeneralizedHarmonic's). These decide whether the CPU keeps the
+#   shaped copy launch and the fold's barrier-free form.
+#
+# - `probe-`: the follow-up to the first job's 64-thread result, where
+#   `threads.jl`'s single-variable phases ran 2.2–2.8x slower on 0.10 than
+#   on 0.9 under both owner launches, though faster at 32 threads and
+#   faster at 64 in `rhs.jl`: the thread counts between one socket and
+#   two (48, 56, 63), and 64 unpinned with pages interleaved, at `n16`.
+# - `spin-`: the second probe, after the first showed 0.10 matching 0.9 at
+#   48 threads and 2–3x slower from 56 on: at 63 threads, idle workers
+#   not spinning (`TREEAMR_BENCH_SPIN=0`), PoCL held to one thread of its
+#   own (`POCL_MAX_PTHREAD_COUNT=1`), and both.
+#
+# The compile-time comparison is `jobs/nested.toml`'s `compile-` and
+# `firstcall-` runs, for the same study: `pin` here excludes their
+# `placement`.
+name = "ka010"
+env = "test"                        # the bench scripts' dependencies
+pin = true
+
+[site.symmetry]                     # 64 cores in 8 NUMA domains
+julia = "1.13"
+time = "2:00:00"
+resources = { nodes = 1 }
+
+[[run]]
+label = "threads-base-n16"
+variant = "base"
+cmd = "bench/threads.jl"
+threads = [1, 8, 32, 64]
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8" }
+
+[[run]]
+label = "threads-a-n16"
+cmd = "bench/threads.jl"
+threads = [1, 8, 32, 64]
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "A" }
+
+[[run]]
+label = "threads-b-n16"
+cmd = "bench/threads.jl"
+threads = [1, 8, 32, 64]
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "B" }
+
+[[run]]
+label = "threads-base-n32"
+variant = "base"
+cmd = "bench/threads.jl"
+threads = [1, 8, 32, 64]
+vars = { TREEAMR_BENCH_N = "32", TREEAMR_BENCH_ROOTS = "4" }
+
+[[run]]
+label = "threads-a-n32"
+cmd = "bench/threads.jl"
+threads = [1, 8, 32, 64]
+vars = { TREEAMR_BENCH_N = "32", TREEAMR_BENCH_ROOTS = "4", TREEAMR_OWNER_LAUNCH = "A" }
+
+[[run]]
+label = "threads-b-n32"
+cmd = "bench/threads.jl"
+threads = [1, 8, 32, 64]
+vars = { TREEAMR_BENCH_N = "32", TREEAMR_BENCH_ROOTS = "4", TREEAMR_OWNER_LAUNCH = "B" }
+
+[[run]]
+label = "copies-base"
+variant = "base"
+cmd = "bench/copies.jl"
+threads = 64
+
+[[run]]
+label = "copies-a"
+cmd = "bench/copies.jl"
+threads = 64
+vars = { TREEAMR_OWNER_LAUNCH = "A" }
+
+[[run]]
+label = "copies-b"
+cmd = "bench/copies.jl"
+threads = 64
+vars = { TREEAMR_OWNER_LAUNCH = "B" }
+
+[[run]]
+label = "fold-base"
+variant = "base"
+cmd = "bench/fold.jl"
+threads = 64
+
+[[run]]
+label = "fold-a"
+cmd = "bench/fold.jl"
+threads = 64
+vars = { TREEAMR_OWNER_LAUNCH = "A" }
+
+[[run]]
+label = "fold-b"
+cmd = "bench/fold.jl"
+threads = 64
+vars = { TREEAMR_OWNER_LAUNCH = "B" }
+
+[[run]]
+label = "rhs-base"
+variant = "base"
+cmd = "bench/rhs.jl"
+threads = 64
+
+[[run]]
+label = "rhs-a"
+cmd = "bench/rhs.jl"
+threads = 64
+vars = { TREEAMR_OWNER_LAUNCH = "A" }
+
+[[run]]
+label = "rhs-b"
+cmd = "bench/rhs.jl"
+threads = 64
+vars = { TREEAMR_OWNER_LAUNCH = "B" }
+
+[[run]]
+label = "probe-base-n16"
+variant = "base"
+cmd = "bench/threads.jl"
+threads = [48, 56, 63]
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8" }
+
+[[run]]
+label = "probe-base-n16-il"
+variant = "base"
+cmd = "bench/threads.jl"
+threads = 64
+prefix = "numactl --interleave=all"
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", JULIA_EXCLUSIVE = "0" }
+
+[[run]]
+label = "probe-a-n16"
+cmd = "bench/threads.jl"
+threads = [48, 56, 63]
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "A" }
+
+[[run]]
+label = "probe-a-n16-il"
+cmd = "bench/threads.jl"
+threads = 64
+prefix = "numactl --interleave=all"
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", JULIA_EXCLUSIVE = "0", TREEAMR_OWNER_LAUNCH = "A" }
+
+[[run]]
+label = "probe-b-n16"
+cmd = "bench/threads.jl"
+threads = [48, 56, 63]
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "B" }
+
+[[run]]
+label = "probe-b-n16-il"
+cmd = "bench/threads.jl"
+threads = 64
+prefix = "numactl --interleave=all"
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", JULIA_EXCLUSIVE = "0", TREEAMR_OWNER_LAUNCH = "B" }
+
+[[run]]
+label = "spin-a-default"
+cmd = "bench/threads.jl"
+threads = 63
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "A" }
+
+[[run]]
+label = "spin-a-nospin"
+cmd = "bench/threads.jl"
+threads = 63
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "A", TREEAMR_BENCH_SPIN = "0" }
+
+[[run]]
+label = "spin-a-onepthread"
+cmd = "bench/threads.jl"
+threads = 63
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "A", POCL_MAX_PTHREAD_COUNT = "1" }
+
+[[run]]
+label = "spin-a-both"
+cmd = "bench/threads.jl"
+threads = 63
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "A", TREEAMR_BENCH_SPIN = "0", POCL_MAX_PTHREAD_COUNT = "1" }
+
+[[run]]
+label = "spin-b-default"
+cmd = "bench/threads.jl"
+threads = 63
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "B" }
+
+[[run]]
+label = "spin-b-nospin"
+cmd = "bench/threads.jl"
+threads = 63
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "B", TREEAMR_BENCH_SPIN = "0" }
+
+[[run]]
+label = "spin-b-onepthread"
+cmd = "bench/threads.jl"
+threads = 63
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "B", POCL_MAX_PTHREAD_COUNT = "1" }
+
+[[run]]
+label = "spin-b-both"
+cmd = "bench/threads.jl"
+threads = 63
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "B", TREEAMR_BENCH_SPIN = "0", POCL_MAX_PTHREAD_COUNT = "1" }
