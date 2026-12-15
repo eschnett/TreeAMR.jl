@@ -87,10 +87,12 @@ jobs:
       # kernel a commit did not change. Without it a fresh runner compiles
       # them all, which cost a bounds-checked test file up to 1.8x on the
       # laptop (106 s against 60 for `centering_tests`).
-      - uses: actions/cache@v4
+      # Restored here and saved after the tests even when they fail or run
+      # out of time, so that a cold run still leaves its kernels behind.
+      - uses: actions/cache/restore@v4
         with:
           path: ~/.cache/pocl
-          key: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};${{ github.sha }}
+          key: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};
       - uses: julia-actions/julia-buildpkg@v1
       # `check_bounds: yes` is the action's default, but it is stated
@@ -106,6 +108,11 @@ jobs:
         env:
           JULIA_NUM_THREADS: 1
           TREEAMR_TEST_TIER: quick
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ~/.cache/pocl
+          key: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};${{ github.sha }}-${{ github.run_attempt }}
 
   # Whether the scheduled run has anything to test: on a Monday always,
   # on other days only if `main` got a commit in the last day (25 hours,
@@ -200,10 +207,12 @@ jobs:
       # kernel a commit did not change. Without it a fresh runner compiles
       # them all, which cost a bounds-checked test file up to 1.8x on the
       # laptop (106 s against 60 for `centering_tests`).
-      - uses: actions/cache@v4
+      # Restored here and saved after the tests even when they fail or run
+      # out of time, so that a cold run still leaves its kernels behind.
+      - uses: actions/cache/restore@v4
         with:
           path: ~/.cache/pocl
-          key: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};${{ github.sha }}
+          key: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
@@ -214,6 +223,11 @@ jobs:
           JULIA_NUM_THREADS: ${{ matrix.threads }}
           TREEAMR_TEST_TIER: gate
           TREE_TEST_CORES: ${{ matrix.cores }}
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ~/.cache/pocl
+          key: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};${{ github.sha }}-${{ github.run_attempt }}
       - uses: julia-actions/julia-processcoverage@v1
         if: matrix.coverage == true
       - uses: codecov/codecov-action@v7
