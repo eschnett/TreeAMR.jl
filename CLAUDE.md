@@ -460,10 +460,9 @@ the one that says why.
 - **Kernel code is device code on the CPU too** (KernelAbstractions
   0.10's CPU is PoCL): every function a kernel calls, the tests' and
   benches' included, compiles under GPUCompiler — no reduction over a
-  range, no capture of a non-bits value, no allocation — and a CPU
-  workgroup depends on a launch's shape only, never on the thread
-  (`launch_by_slab!`), or PoCL's host-kernel cache serializes the
-  threads ("The CPU backend" in `CODE.md`).
+  range, no capture of a non-bits value, no allocation — and an explicit
+  CPU workgroup goes through `launch_by_slab!`, which retries under a
+  kernel's own cap ("The CPU backend" in `CODE.md`).
 - **Phased ghost fill**: the boundary hook runs *between* the phases,
   not last; the relative hook's regions run after the stage that fills
   what they read ("Ghost filling"). Prolongation levels run as groups

@@ -225,29 +225,16 @@ end
 
 # A CPU launch of the kernel object `k` over `ndrange` whose workgroup is
 # the leading slab of `front(ndrange)` that fits the kernel's cap
-# (`owner_workgroup`): a block per workgroup for a launch by owner, a
-# transfer per workgroup for the fill's. The workgroup depends on the
-# launch's shape only, never on which thread launches or how much it
-# launches, which keeps PoCL from re-creating its host kernel per launch:
-# it caches one per workgroup size, and every size change takes a lock
-# that the fill's 64 owner threads then queue on (M18 in `PLAN.md`).
+# (`owner_workgroup`): a block per workgroup, for a launch by owner.
 #
 # PoCL's cap is the kernel's own (lower where it estimates more stack, and
 # bounds-checked), which KernelAbstractions gives only through internal
 # functions; so a launch over it is retried with half as many work-items,
 # and the cap that worked is kept for the kernel's type.
-#
-# With `pack`, the last axis holds as many whole items of the front as fit
-# under the cap — transfers, for the fill, whose small boxes (an edge, a
-# corner) one to a workgroup made the fill 1.4–1.6x slower than
-# KernelAbstractions 0.9's at every thread count. The count follows the
-# front alone, not the last axis's extent, which differs by thread; a
-# thread's last workgroup may be partial, which PoCL runs bounds-checked at
-# the same size.
-function launch_by_slab!(k, args...; ndrange, pack::Bool=false)
+function launch_by_slab!(k, args...; ndrange)
     cap = kernel_cap(k)
     while true
-        wg = slab_workgroup(Base.front(ndrange), cap, pack)
+        wg = (owner_workgroup(Base.front(ndrange), cap)..., 1)
         try
             k(args...; ndrange=ndrange, workgroupsize=wg)
             return nothing
@@ -277,13 +264,6 @@ function remember_cap!(k, cap::Int)
         @atomic :release KERNEL_CAPS.caps = Base.ImmutableDict(caps, typeof(k) => cap)
     end
     return nothing
-end
-
-# `launch_by_slab!`'s workgroup for a launch whose items are `front`.
-function slab_workgroup(front::Tuple, cap::Int, pack::Bool)
-    slab = owner_workgroup(front, cap)
-    pack && slab == map(Int, front) || return (slab..., 1)
-    return (slab..., max(cap ÷ prod(slab), 1))
 end
 
 # The largest leading slab of a block of extents `front` with at most

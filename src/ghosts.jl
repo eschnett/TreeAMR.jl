@@ -526,13 +526,6 @@ turned_member(::Nothing, col::Integer) = throw(ArgumentError(
         kernel! = Base.inferencebarrier(transfer_kernel!(backend))
         kernel!(shape, dest, src, targetblocks, sourceblocks, srcstarts, weights, nothing,
                 args...; ndrange=ndrange)
-    elseif backend isa CPU
-        # Whole transfers per workgroup, as many as the box's size allows,
-        # the same on every owner thread, so that PoCL keeps one host
-        # kernel per group (`launch_by_slab!`, M18).
-        launch_by_slab!(transfer_kernel!(backend), nothing, dest, src, targetblocks,
-                        sourceblocks, srcstarts, weights, singles, args...;
-                        ndrange=extents, pack=true)
     else
         transfer_kernel!(backend)(nothing, dest, src, targetblocks, sourceblocks, srcstarts,
                                   weights, singles, args...; ndrange=extents)

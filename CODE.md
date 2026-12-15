@@ -6916,21 +6916,26 @@ went this way, and what it measured, is M18 in `PLAN.md` and
 - **The fill by owner.** `run_phase!` runs each owner's share of every
   group from `owner_foreach`, a `@threads :static` loop over
   `threadchunks`, inside whose threaded region a launch runs on the
-  launching task alone. Each transfer launch gets a workgroup per
-  transfer, `(box…, nvars, 1)` or its slab (`launch_by_slab!`), which
-  depends on the group and never on the thread. That matters because
-  PoCL keeps one host kernel per kernel, for the last workgroup size, and
-  any other size takes the kernel's lock (`host_kernel_slow` in
-  KernelAbstractions' `src/pocl/compiler/execution.jl`): with PoCL's
-  default workgroup, which follows each launch's item count, the 64
-  owner threads queued on that lock, and the fill of 960 blocks of `16³`
-  took 9.7 ms against 0.9's 3.6 (perf: half the cycles in the lock's
-  wait and the scheduler, 200k context switches against 40k). A workgroup
-  per transfer brought it to 5.7 ms. **(open)** The rest of the gap:
-  different groups of one kernel still alternate sizes, and a fill
-  allocates about 2 MB, whose collections lengthen the waits (4.6 ms
-  with the collector off); the upstream fix is a lock-free lookup of
-  every cached size in KernelAbstractions.
+  launching task alone, with PoCL's own workgroup. At
+  TreeGeneralizedHarmonic's sizes (20 variables, 512 blocks of `16³`, 64
+  threads) that fill takes 24.7 ms against 0.9's 26.7, and `unify!` 0.6
+  against 5.8. **(open)** With light kernels at full occupancy it does
+  not hold: PoCL keeps one host kernel per kernel, for the last workgroup
+  size, and any other size takes the kernel's lock (`host_kernel_slow` in
+  KernelAbstractions' `src/pocl/compiler/execution.jl`), and PoCL's
+  default workgroup follows each launch's item count, which differs by
+  thread. In `bench/threads.jl` (one or two variables, 960 blocks of
+  `16³`) the fill takes 0.10's 4.0–5.3 ms against 0.9's 4.0 at 48 threads
+  but 10–15 ms against 3.7–4.7 from 56 threads on (perf: half the cycles
+  waiting on that lock, 200k context switches against 40k; 4.6 ms with
+  the collector off). A workgroup that depends on the transfer's shape
+  only removed that (5.8 ms at 64 threads) but cost a third at every
+  thread count and at the realistic sizes (36 ms), and packing several
+  transfers into one made it worse (17 ms; a thread's share of a group
+  is mostly a partial workgroup, which runs bounds-checked); so the fill
+  keeps PoCL's workgroup. The fix is upstream, a lock-free lookup of
+  every cached size
+  ([JuliaGPU/KernelAbstractions.jl#1020](https://github.com/JuliaGPU/KernelAbstractions.jl/issues/1020)).
 - **Point kernels take PoCL's own workgroup** (`pointkernel`): it splits
   a launch into about one workgroup per thread and runs a short launch on
   the calling task, which is what 0.9's sizing by hand did (M11).
@@ -8039,8 +8044,8 @@ The ideas that span several files and are easy to violate:
 - **Kernel code is device code on every backend** (KernelAbstractions
   0.10's CPU is PoCL): every function a kernel calls compiles under
   GPUCompiler, and a CPU launch with an explicit workgroup goes through
-  `launch_by_slab!`, whose size depends on the launch's shape only, never
-  on the thread ("The CPU backend").
+  `launch_by_slab!`, which retries under a kernel's own cap ("The CPU
+  backend").
 - **Phased ghost fill.** For a layout with a vertex-like dimension,
   stage W (a hook that prescribes the wall) and stage 0 (every secondary
   copy of a shared point from its primary, `UNIFY_TAG`, keyed by
