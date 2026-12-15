@@ -1,0 +1,87 @@
+# M18's third probe (PLAN.md): why the ghost fill on KernelAbstractions
+# 0.10's CPU (PoCL) runs 2-3x slower than on 0.9 from 56 threads on,
+# though not at 48, at `bench/threads.jl`'s `n16` mesh (960 blocks of
+# `16³`), on Symmetry's cn088, pinned. `bench/fill_probe.jl` times the
+# fill and the right-hand side, counts and times every transfer launch per
+# thread, and chooses the launches' workgroup (`TREEAMR_PROBE_WG`):
+#
+# - `fp-base`: 0.9 (a variant of the study), the reference.
+# - `fp-default`: 0.10 as ported, KA's default workgroup per launch.
+# - `fp-transfer`: one workgroup per transfer, `(box..., nvars, 1)`.
+# - `fp-launch`: the whole launch as one workgroup where it fits, as 0.9's
+#   `single` launch did.
+# - `fp-nogc`: `fp-default` with the collector off while timing.
+# - `fp-micro`: `fp-default` plus a launch microbenchmark from inside
+#   `@threads :static`, at 32 to 64 threads.
+# - `fp-rec-*`: `perf record` of the timed fills only (the probe drives
+#   `perf --control` through fifos), with the report printed in the log.
+#
+# The `stat` runs count the timed fills with `perf stat`. Every perf run
+# first prints `kernel.perf_event_paranoid` and runs without perf when it
+# is above 0.
+#
+#     simlaunch snapshot . --study <study> --variant base=<checkout on 0.9>
+#     simlaunch prepare <study> --site symmetry --spec jobs/ka010-probe.toml
+#     simlaunch submit <study> jobs/ka010-probe.toml --site symmetry
+name = "ka010-probe"
+env = "test"
+pin = true
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_BENCH_REPS = "200" }
+# `bench/perfwrap.sh`, found beside the probe, whose path the batch script
+# expands in the Julia command.
+prefix = ["sh", "-c", "for a; do case $a in */bench/fill_probe.jl) d=${a%/fill_probe.jl};; esac; done; exec sh \"$d/perfwrap.sh\" \"$@\"", "sh", "stat"]
+
+[site.symmetry]                     # 64 cores in 8 NUMA domains
+julia = "1.13"
+time = "1:00:00"
+node = "cn088"
+resources = { nodes = 1 }
+
+[[run]]
+label = "fp-base"
+variant = "base"
+cmd = "bench/fill_probe.jl"
+threads = [48, 56, 64]
+
+[[run]]
+label = "fp-default"
+cmd = "bench/fill_probe.jl"
+threads = [48, 56, 64]
+
+[[run]]
+label = "fp-transfer"
+cmd = "bench/fill_probe.jl"
+threads = [48, 56, 64]
+vars = { TREEAMR_PROBE_WG = "transfer" }
+
+[[run]]
+label = "fp-launch"
+cmd = "bench/fill_probe.jl"
+threads = [56, 64]
+vars = { TREEAMR_PROBE_WG = "launch" }
+
+[[run]]
+label = "fp-nogc"
+cmd = "bench/fill_probe.jl"
+threads = 64
+vars = { TREEAMR_PROBE_NOGC = "1" }
+
+[[run]]
+label = "fp-micro"
+cmd = "bench/fill_probe.jl"
+prefix = ["sh", "-c", "for a; do case $a in */bench/fill_probe.jl) d=${a%/fill_probe.jl};; esac; done; exec sh \"$d/perfwrap.sh\" \"$@\"", "sh", "none"]
+threads = [32, 48, 56, 64]
+vars = { TREEAMR_PROBE_MICRO = "1", TREEAMR_BENCH_REPS = "50" }
+
+[[run]]
+label = "fp-rec-default"
+cmd = "bench/fill_probe.jl"
+threads = 64
+prefix = ["sh", "-c", "for a; do case $a in */bench/fill_probe.jl) d=${a%/fill_probe.jl};; esac; done; exec sh \"$d/perfwrap.sh\" \"$@\"", "sh", "record"]
+
+[[run]]
+label = "fp-rec-transfer"
+cmd = "bench/fill_probe.jl"
+threads = 64
+vars = { TREEAMR_PROBE_WG = "transfer" }
+prefix = ["sh", "-c", "for a; do case $a in */bench/fill_probe.jl) d=${a%/fill_probe.jl};; esac; done; exec sh \"$d/perfwrap.sh\" \"$@\"", "sh", "record"]
