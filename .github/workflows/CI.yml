@@ -81,6 +81,17 @@ jobs:
       - uses: julia-actions/cache@v3
         with:
           cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ env.JULIA_CPU_TARGET }}
+      # PoCL's kernel cache (KernelAbstractions 0.10's CPU backend, M18):
+      # each CPU kernel is compiled by PoCL on first use and kept here, by
+      # the kernel's own hash, so the newest earlier cache serves every
+      # kernel a commit did not change. Without it a fresh runner compiles
+      # them all, which cost a bounds-checked test file up to 1.8x on the
+      # laptop (106 s against 60 for `centering_tests`).
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pocl
+          key: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};${{ github.sha }}
+          restore-keys: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};
       - uses: julia-actions/julia-buildpkg@v1
       # `check_bounds: yes` is the action's default, but it is stated
       # here because the package relies on it: the transfer kernel's
@@ -183,6 +194,17 @@ jobs:
       - uses: julia-actions/cache@v3
         with:
           cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ env.JULIA_CPU_TARGET }}
+      # PoCL's kernel cache (KernelAbstractions 0.10's CPU backend, M18):
+      # each CPU kernel is compiled by PoCL on first use and kept here, by
+      # the kernel's own hash, so the newest earlier cache serves every
+      # kernel a commit did not change. Without it a fresh runner compiles
+      # them all, which cost a bounds-checked test file up to 1.8x on the
+      # laptop (106 s against 60 for `centering_tests`).
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pocl
+          key: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};${{ github.sha }}
+          restore-keys: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
         with:
