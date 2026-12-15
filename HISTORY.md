@@ -4956,7 +4956,8 @@ M12 was decided with Erik, after M7 and before M9b.
     sizes; packing transfers into a workgroup was worse (16.7 ms at 64
     threads, partial workgroups running bounds-checked). The fill keeps
     PoCL's workgroup, faster than 0.9 at realistic sizes, with the
-    light-kernel gap open.
+    light-kernel gap open. Erik accepted that gap for 0.4.0
+    (2026-12-15), as the milestone's "done when" allows.
   - *Compile time* (`bench/firstcall.jl`, three runs each): 14.86 s
     against 14.31 traced in all, TreeAMR's own the same, the fill's first
     call 2.34 s against 3.31.

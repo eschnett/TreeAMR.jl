@@ -138,10 +138,10 @@ Done, 2026-11-07 (steps 1–8 and TreeWaveOLDG's acceptance), released in TreeAM
 built and measured 2026-12-14–15, the record in
 [HISTORY.md](HISTORY.md#m18--kernelabstractions-010), the design "The
 CPU backend" in [CODE.md](CODE.md#the-cpu-backend). Owner launch A was
-taken. Left: Erik's acceptance of the light kernels' slowdown at full
-occupancy, open pending
-[JuliaGPU/KernelAbstractions.jl#1020](https://github.com/JuliaGPU/KernelAbstractions.jl/issues/1020);
-TreeIOHDF5's suite and the downstream suites; the releases.)* `[compat]` allows KernelAbstractions 0.9
+taken. The light kernels' slowdown at full occupancy, open pending
+[JuliaGPU/KernelAbstractions.jl#1020](https://github.com/JuliaGPU/KernelAbstractions.jl/issues/1020),
+is accepted for 0.4.0 (Erik, 2026-12-15). Left: TreeIOHDF5's suite and
+the downstream suites; the releases.)* `[compat]` allows KernelAbstractions 0.9
 only, here and in every Tree* package. Every environment that loads
 TreeAMR is therefore held below the releases that require 0.10:
 CUDACore 6.5.1 (CUDA 6.5.1), AMDGPU 2.11, Metal 1.12.1 and GPUArrays
