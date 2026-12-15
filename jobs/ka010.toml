@@ -18,6 +18,12 @@
 #   (TreeGeneralizedHarmonic's). These decide whether the CPU keeps the
 #   shaped copy launch and the fold's barrier-free form.
 #
+# - `probe-`: the follow-up to the first job's 64-thread result, where
+#   `threads.jl`'s single-variable phases ran 2.2–2.8x slower on 0.10 than
+#   on 0.9 under both owner launches, though faster at 32 threads and
+#   faster at 64 in `rhs.jl`: the thread counts between one socket and
+#   two (48, 56, 63), and 64 unpinned with pages interleaved, at `n16`.
+#
 # The compile-time comparison is `jobs/nested.toml`'s `compile-` and
 # `firstcall-` runs, for the same study: `pin` here excludes their
 # `placement`.
@@ -121,3 +127,44 @@ label = "rhs-b"
 cmd = "bench/rhs.jl"
 threads = 64
 vars = { TREEAMR_OWNER_LAUNCH = "B" }
+
+[[run]]
+label = "probe-base-n16"
+variant = "base"
+cmd = "bench/threads.jl"
+threads = [48, 56, 63]
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8" }
+
+[[run]]
+label = "probe-base-n16-il"
+variant = "base"
+cmd = "bench/threads.jl"
+threads = 64
+prefix = "numactl --interleave=all"
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", JULIA_EXCLUSIVE = "0" }
+
+[[run]]
+label = "probe-a-n16"
+cmd = "bench/threads.jl"
+threads = [48, 56, 63]
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "A" }
+
+[[run]]
+label = "probe-a-n16-il"
+cmd = "bench/threads.jl"
+threads = 64
+prefix = "numactl --interleave=all"
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", JULIA_EXCLUSIVE = "0", TREEAMR_OWNER_LAUNCH = "A" }
+
+[[run]]
+label = "probe-b-n16"
+cmd = "bench/threads.jl"
+threads = [48, 56, 63]
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "B" }
+
+[[run]]
+label = "probe-b-n16-il"
+cmd = "bench/threads.jl"
+threads = 64
+prefix = "numactl --interleave=all"
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", JULIA_EXCLUSIVE = "0", TREEAMR_OWNER_LAUNCH = "B" }
