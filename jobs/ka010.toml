@@ -23,6 +23,10 @@
 #   on 0.9 under both owner launches, though faster at 32 threads and
 #   faster at 64 in `rhs.jl`: the thread counts between one socket and
 #   two (48, 56, 63), and 64 unpinned with pages interleaved, at `n16`.
+# - `spin-`: the second probe, after the first showed 0.10 matching 0.9 at
+#   48 threads and 2–3x slower from 56 on: at 63 threads, idle workers
+#   not spinning (`TREEAMR_BENCH_SPIN=0`), PoCL held to one thread of its
+#   own (`POCL_MAX_PTHREAD_COUNT=1`), and both.
 #
 # The compile-time comparison is `jobs/nested.toml`'s `compile-` and
 # `firstcall-` runs, for the same study: `pin` here excludes their
@@ -168,3 +172,51 @@ cmd = "bench/threads.jl"
 threads = 64
 prefix = "numactl --interleave=all"
 vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", JULIA_EXCLUSIVE = "0", TREEAMR_OWNER_LAUNCH = "B" }
+
+[[run]]
+label = "spin-a-default"
+cmd = "bench/threads.jl"
+threads = 63
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "A" }
+
+[[run]]
+label = "spin-a-nospin"
+cmd = "bench/threads.jl"
+threads = 63
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "A", TREEAMR_BENCH_SPIN = "0" }
+
+[[run]]
+label = "spin-a-onepthread"
+cmd = "bench/threads.jl"
+threads = 63
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "A", POCL_MAX_PTHREAD_COUNT = "1" }
+
+[[run]]
+label = "spin-a-both"
+cmd = "bench/threads.jl"
+threads = 63
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "A", TREEAMR_BENCH_SPIN = "0", POCL_MAX_PTHREAD_COUNT = "1" }
+
+[[run]]
+label = "spin-b-default"
+cmd = "bench/threads.jl"
+threads = 63
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "B" }
+
+[[run]]
+label = "spin-b-nospin"
+cmd = "bench/threads.jl"
+threads = 63
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "B", TREEAMR_BENCH_SPIN = "0" }
+
+[[run]]
+label = "spin-b-onepthread"
+cmd = "bench/threads.jl"
+threads = 63
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "B", POCL_MAX_PTHREAD_COUNT = "1" }
+
+[[run]]
+label = "spin-b-both"
+cmd = "bench/threads.jl"
+threads = 63
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8", TREEAMR_OWNER_LAUNCH = "B", TREEAMR_BENCH_SPIN = "0", POCL_MAX_PTHREAD_COUNT = "1" }

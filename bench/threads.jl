@@ -19,10 +19,20 @@
 #     TREEAMR_BENCH_N      cells per block edge (default 16)
 #     TREEAMR_BENCH_ROOTS  roots per edge (default 4)
 #     TREEAMR_BENCH_REPS   timed repetitions (default 20)
+#     TREEAMR_BENCH_SPIN   KernelAbstractions 0.10's idle-worker spin time
+#                          in seconds (ThreadTeams' `set_spin_time!`;
+#                          its default is 1e-4), for M18's probe of the
+#                          CPU at full occupancy
 
 using TreeAMR
+import KernelAbstractions
 using KernelAbstractions: @kernel, @index, @Const, get_backend, synchronize
 using Printf: @printf
+
+if haskey(ENV, "TREEAMR_BENCH_SPIN")
+    KernelAbstractions.POCL.ThreadTeams.set_spin_time!(parse(Float64,
+                                                             ENV["TREEAMR_BENCH_SPIN"]))
+end
 
 const D = parse(Int, get(ENV, "TREEAMR_BENCH_D", "3"))
 const N = parse(Int, get(ENV, "TREEAMR_BENCH_N", "16"))
