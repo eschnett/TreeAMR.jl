@@ -60,6 +60,7 @@ below names a step of the milestone records there
 - [Application interface (sketch)](#application-interface-sketch)
 - [Time integration](#time-integration)
 - [Parallelism](#parallelism)
+  - [The CPU backend](#the-cpu-backend)
   - [Distributed meshes](#distributed-meshes)
 - [Code structure](#code-structure)
   - [Rules that span several files](#rules-that-span-several-files)
@@ -3245,8 +3246,8 @@ the interpolation arithmetic. Every index the transfer kernel forms is
 constructed by the schedule, whose whole job is to guarantee it: a
 target offset runs over the stencil's own `ntarget`, a source window is
 clamped into the stored extent when the stencil is built, and
-KernelAbstractions' CPU emitter guards the body with `__validindex`, so
-the global index never leaves the `ndrange`. So the kernel's reads and
+KernelAbstractions guards a partial workgroup's items with a bounds check,
+so the global index never leaves the `ndrange`. So the kernel's reads and
 writes are `@inbounds`. That is an assertion, and it is checked rather
 than believed: CI runs `julia-runtest` with its default
 `check_bounds=yes`, which overrides `@inbounds` package-wide, so a
@@ -3353,10 +3354,11 @@ and its allocation by 17x, with the weights unchanged to the last bit
 because nothing about the arithmetic changed.
 
 What is left, at one thread, is loads, floating-point work, and
-KernelAbstractions' own `CartesianIndices` iteration over the workgroup
-— which is now the single largest entry in a copy-dominated fill, where
-each ghost point does exactly one stencil point of work. That is KA's
-loop, not ours, and removing it would mean not using KA's CPU emitter.
+KernelAbstractions' own iteration over the workgroup — which was the
+single largest entry in a copy-dominated fill on KernelAbstractions
+0.9's CPU backend, where each ghost point does exactly one stencil point
+of work. Under PoCL (0.10) the workgroup loop is PoCL's, and this
+breakdown has not been measured again.
 
 ### The copy kernels on a device
 
@@ -6356,16 +6358,13 @@ it is ("Copies in a state" under [Closed blocks](#closed-blocks)).
   1. `map_blocks!`, `scatter!`/`gather!` (`run_over_interiors!`),
      `fill_by_coordinates!` and `zerofill!`, the first touch of every
      working array and state vector, go through `launch_by_owner!`. On
-     the CPU that is KernelAbstractions' static schedule with one block
-     per workgroup
-     (`workgroupsize` the whole ndrange except a 1 on the block axis;
-     no kernel in `src/` uses workgroup features). KernelAbstractions
-     then splits the blocks exactly as `threadchunks` does
-     (`divrem(nblocks, nthreads)`, the remainder to the first threads),
-     and `@threads :static` puts chunk t on thread t every time. The
-     package must substitute `CPU(; static = true)` itself, because
-     `get_backend(::Array)` returns the default `CPU()` and the flag
-     cannot travel on the storage. A device backend is untouched.
+     the CPU that is one launch with one block per workgroup
+     (`workgroupsize` the whole ndrange except a 1 on the block axis, or
+     a slab of the block over the kernel's cap; no kernel in `src/` uses
+     workgroup features), which PoCL splits exactly as `threadchunks`
+     does (`divrem(nblocks, nthreads)`, the remainder to the first
+     threads), chunk t on thread t ("The CPU backend"). A device backend
+     is untouched.
      `map_blocks!(…; workgroupsize)` hands an application's workgroup
      size (a register-heavy kernel may want a small one) to a device
      launch only: on the CPU the workgroup *is* the block, so the
@@ -6398,12 +6397,12 @@ it is ("Copies in a state" under [Closed blocks](#closed-blocks)).
   None of this touches the M5 determinism rules: every work item still
   owns its output slot, and only which thread runs it changes. The
   thread-count digest test passes unchanged, on Julia 1.10 and 1.13.
-  Three constraints come with it. First, KernelAbstractions' static
-  schedule is `@threads :static`, which refuses to run nested inside
-  another threaded loop, so `launch_by_owner!` checks
-  `jl_in_threaded_region` and falls back to the default schedule there.
-  A caller launching `map_blocks!` from inside their own `@threads` loop
-  keeps working and only loses the affinity (tested). Second, a kernel
+  Three constraints come with it. First, a launch from inside a
+  threaded region runs on the launching task alone, and the fill's
+  `owner_foreach` is `@threads :static`, which refuses to nest, so it
+  runs its chunks one after another there. A caller launching
+  `map_blocks!` from inside their own `@threads` loop keeps working and
+  only loses the parallelism of that launch (tested). Second, a kernel
   handed to `map_blocks!` sees one workgroup per block on the CPU, which
   matters only to a kernel that uses local memory or `@groupsize`; the
   docstring says so. Third, ownership by
@@ -6710,16 +6709,15 @@ it is ("Copies in a state" under [Closed blocks](#closed-blocks)).
     order-independent accumulators (count, low corner, high corner) folded
     the same way, and stays bit-identical while doing so.
 
-    *Why not a tree in local memory.* The barrier is the problem, on
-    the one backend where a tree gains nothing. KernelAbstractions
-    0.9.42 — the floor of this package's compat bound — implements
-    `@synchronize` on the CPU backend by splitting the kernel into
-    separate loops over the workgroup at each barrier, so a local that
-    is written before a barrier and read after it does not survive
-    unless it is declared `@private`, and a barrier inside a loop splits
-    the loop. That is a documented pitfall, it is invisible on CUDA and
-    Metal, and the CPU backend is exactly where the suite cross-checks
-    the device fold. Two launches have no barrier and nothing to get
+    *Why not a tree in local memory.* The barrier was the problem, on
+    the one backend where a tree gains nothing: KernelAbstractions 0.9's
+    CPU backend implemented `@synchronize` by splitting the kernel into
+    separate loops over the workgroup at each barrier, so a local
+    written before a barrier and read after it did not survive unless
+    declared `@private`, invisible on CUDA and Metal, and the CPU backend
+    is exactly where the suite cross-checks the device fold. PoCL (0.10)
+    has real barriers; whether a tree now pays is **(open)** ("The CPU
+    backend"). Two launches have no barrier and nothing to get
     wrong; the second could be folded into local memory later if it ever
     showed in a profile, which at `nblocks` items of 256 values it will
     not.
@@ -6871,6 +6869,83 @@ it is ("Copies in a state" under [Closed blocks](#closed-blocks)).
   fill, interface restriction and regrid transfer for every centering
   are distributed by one design. CUDA-aware MPI
   for GPU+MPI.
+
+### The CPU backend
+
+TreeAMR requires KernelAbstractions 0.10, whose CPU backend is PoCL:
+`KernelAbstractions.CPU` is `POCLBackend`, a kernel is compiled by
+GPUCompiler to SPIR-V and run by PoCL's host-kernel path on Julia's
+default thread pool, and a launch's workgroups are split over the
+threads by ThreadTeams. KernelAbstractions 0.9's CPU backend, which ran a
+kernel as plain Julia and had a static schedule, is gone; why the port
+went this way, and what it measured, is M18 in `PLAN.md` and
+[HISTORY.md](HISTORY.md#m18--kernelabstractions-010).
+
+- **Every function a kernel calls is device code, on the CPU too.** A
+  coordinate function, a boundary hook, a fold's reducing function, a
+  firing criterion and a `map_blocks!` kernel must compile under
+  GPUCompiler: no reduction over a range (`sum(f, 1:D)` recurses; reduce
+  over `ntuple(f, Val(length(x)))`), no capture of a non-bits value (a
+  `Forest`, an `Array`, a `Symbol`, a boxed variable), no allocation, no
+  task state such as `threadid`. An array a function needs is passed in
+  a callable struct with `Adapt.@adapt_structure`; a closure's captured
+  array is not adapted. The [migration note](docs/src/migration04.md)
+  lists this for applications; the suite's `fill_on_host!`
+  (`test/helpers/state.jl`) fills from host state for the tests that
+  need it. And a kernel's `sin` or `exp` is the device's library, PoCL's
+  on the CPU, which may round differently from Julia's: a value formed in
+  a kernel agrees with the host's to rounding, arithmetic alone bit for
+  bit.
+- **Launch by owner: a block per workgroup.** `launch_by_owner!` on the
+  CPU is one launch whose workgroup is the block, or its leading slab
+  where the block is over the kernel's cap (`launch_by_slab!`,
+  `owner_workgroup`). PoCL splits a launch's workgroups as
+  `threadchunks` splits blocks (`divrem`, the remainder to the first
+  threads, workgroup `k`'s chunk starting on the pool's `k`-th thread),
+  so a block runs on its owner; a long launch lets idle threads steal
+  from the others, which nothing turns off. PoCL's cap is the kernel's
+  own (4096 work-items for most, 3874 for the lattice kernel
+  bounds-checked), which KernelAbstractions gives only through internal
+  functions, so a launch it refuses is made again with half the
+  work-items and the cap that worked is kept by kernel type, read without
+  a lock. The alternative M18 measured, a `@threads :static` loop
+  launching each owner's range, is rejected: it ran slower at 64 threads
+  on the right-hand sides and folds (`bench/rhs.jl` 14.2 ms against 12.4
+  for variant `a`, the fused fold 283 ms against 28), and a ranged
+  ndrange counts `@index(Global, Linear)` from its own start.
+- **The fill by owner.** `run_phase!` runs each owner's share of every
+  group from `owner_foreach`, a `@threads :static` loop over
+  `threadchunks`, inside whose threaded region a launch runs on the
+  launching task alone. Each transfer launch gets a workgroup per
+  transfer, `(box…, nvars, 1)` or its slab (`launch_by_slab!`), which
+  depends on the group and never on the thread. That matters because
+  PoCL keeps one host kernel per kernel, for the last workgroup size, and
+  any other size takes the kernel's lock (`host_kernel_slow` in
+  KernelAbstractions' `src/pocl/compiler/execution.jl`): with PoCL's
+  default workgroup, which follows each launch's item count, the 64
+  owner threads queued on that lock, and the fill of 960 blocks of `16³`
+  took 9.7 ms against 0.9's 3.6 (perf: half the cycles in the lock's
+  wait and the scheduler, 200k context switches against 40k). A workgroup
+  per transfer brought it to 5.7 ms. **(open)** The rest of the gap:
+  different groups of one kernel still alternate sizes, and a fill
+  allocates about 2 MB, whose collections lengthen the waits (4.6 ms
+  with the collector off); the upstream fix is a lock-free lookup of
+  every cached size in KernelAbstractions.
+- **Point kernels take PoCL's own workgroup** (`pointkernel`): it splits
+  a launch into about one workgroup per thread and runs a short launch on
+  the calling task, which is what 0.9's sizing by hand did (M11).
+- **Measured** (Symmetry, 2× EPYC 7532, pinned, `bench/threads.jl` at
+  512 blocks of `16³`, seconds per call, 0.9 against 0.10 before the
+  per-transfer workgroup): the right-hand side 0.208/0.151 at one
+  thread, 0.0083/0.0070 at 32, 0.0060/0.0061 at 48; at TreeGeneralizedHarmonic's
+  sizes (20 variables, `G = 3`) and 64 threads, `bench/rhs.jl`'s
+  variants 24–37 ms against 11–12 and `unify!` 14.5 ms against 1.5. The
+  compile time of `bench/firstcall.jl` is 4 % more in all (14.86 s
+  against 14.31), TreeAMR's own the same, the fill's first call faster
+  (2.34 s against 3.31). **(open)** The shaped copy launch on the CPU
+  and the fold's barrier-free form were chosen on 0.9's CPU backend
+  ("The copy kernels on a device", "Folds over points"); neither has
+  been measured against the device's form under PoCL.
 
 ### Distributed meshes
 
@@ -7388,8 +7463,7 @@ a new buffer is synchronized (OLCF job 6160847).
   beside the buffers (a new field, `mirrors`, and a fifth type parameter,
   `HB`), so a staged fill allocates no buffer after its first. They are
   page-locked for the backend through `KernelAbstractions.pagelock!`
-  (since KernelAbstractions 0.9.40, inside the `[compat]` floor of
-  0.9.42): CUDA pins them, which lets the copies run at the bus's rate
+  (since KernelAbstractions 0.9.40): CUDA pins them, which lets the copies run at the bus's rate
   rather than through the driver's bounce buffer; the CPU and Metal do
   nothing, Metal's memory being unified. No weak dependency on a device package was needed.
   A regrid stage's buffers and mirrors, and those
@@ -7962,8 +8036,11 @@ The ideas that span several files and are easy to violate:
   is why the CPU keeps the shaped one. `launch_positional!` and
   `run_group!` take `flat` so that the suite runs the device form on the
   CPU and compares bit for bit; a new copy-like kernel goes the same way.
-  KA's CPU emitter only rewrites `@index` at statement level, so assign
-  it before passing it to a function.
+- **Kernel code is device code on every backend** (KernelAbstractions
+  0.10's CPU is PoCL): every function a kernel calls compiles under
+  GPUCompiler, and a CPU launch with an explicit workgroup goes through
+  `launch_by_slab!`, whose size depends on the launch's shape only, never
+  on the thread ("The CPU backend").
 - **Phased ghost fill.** For a layout with a vertex-like dimension,
   stage W (a hook that prescribes the wall) and stage 0 (every secondary
   copy of a shared point from its primary, `UNIFY_TAG`, keyed by
@@ -8144,9 +8221,9 @@ The ideas that span several files and are easy to violate:
 - **Every per-block pass runs a block on its owner's thread.** Block
   `b` belongs to the thread whose chunk of `threadchunks(nblocks)`
   contains it. `threaded_chunks` puts chunk `c` on thread `c` with
-  sticky tasks, and `launch_by_owner!` runs block-shaped kernels on
-  KernelAbstractions' static schedule with one block per workgroup,
-  which splits the blocks identically. A new block-shaped CPU launch
+  sticky tasks, and `launch_by_owner!` runs block-shaped kernels with
+  one block per workgroup, which PoCL splits identically ("The CPU
+  backend"). A new block-shaped CPU launch
   in `src/` goes through `launch_by_owner!`, and a new host loop over
   blocks through `threaded_chunks`. A bare `kernel(backend)(…)` or
   `Threads.@spawn` puts blocks on arbitrary cores and costs up to 2.4x
