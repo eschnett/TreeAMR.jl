@@ -236,10 +236,18 @@ end
 # bounds-checked), which KernelAbstractions gives only through internal
 # functions; so a launch over it is retried with half as many work-items,
 # and the cap that worked is kept for the kernel's type.
-function launch_by_slab!(k, args...; ndrange)
+#
+# With `pack`, the last axis holds as many whole items of the front as fit
+# under the cap — transfers, for the fill, whose small boxes (an edge, a
+# corner) one to a workgroup made the fill 1.4–1.6x slower than
+# KernelAbstractions 0.9's at every thread count. The count follows the
+# front alone, not the last axis's extent, which differs by thread; a
+# thread's last workgroup may be partial, which PoCL runs bounds-checked at
+# the same size.
+function launch_by_slab!(k, args...; ndrange, pack::Bool=false)
     cap = kernel_cap(k)
     while true
-        wg = (owner_workgroup(Base.front(ndrange), cap)..., 1)
+        wg = slab_workgroup(Base.front(ndrange), cap, pack)
         try
             k(args...; ndrange=ndrange, workgroupsize=wg)
             return nothing
@@ -269,6 +277,13 @@ function remember_cap!(k, cap::Int)
         @atomic :release KERNEL_CAPS.caps = Base.ImmutableDict(caps, typeof(k) => cap)
     end
     return nothing
+end
+
+# `launch_by_slab!`'s workgroup for a launch whose items are `front`.
+function slab_workgroup(front::Tuple, cap::Int, pack::Bool)
+    slab = owner_workgroup(front, cap)
+    pack && slab == map(Int, front) || return (slab..., 1)
+    return (slab..., max(cap ÷ prod(slab), 1))
 end
 
 # The largest leading slab of a block of extents `front` with at most
