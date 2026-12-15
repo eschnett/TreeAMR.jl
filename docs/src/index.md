@@ -117,6 +117,9 @@ parities and turns by hand (see [Variables as tensor components](@ref)).
 M25, released in 0.3.9, lets a component be taken in a patch's chart
 basis, and the sets that hold a field's components be filled together as
 a `SetGroup` (see [Chart components and groups](@ref)).
+M18, in 0.4.0, moves the package to KernelAbstractions 0.10, whose CPU
+backend compiles kernels as device code, as a GPU's does: what that asks
+of an application is in [Moving to KernelAbstractions 0.10](migration04.md).
 Next is visualization export (M9b).
 
 This page is a guide to the package. The docstrings are in the API

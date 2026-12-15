@@ -10,8 +10,8 @@ the plan in [PLAN.md](PLAN.md). The sections follow CODE.md's.
 **Step numbers.** The milestones M0–M22 are those of
 [PLAN.md](PLAN.md), numbered in the order they were planned and done in
 the order M0–M6, M8, M10, M11, M9a, M7, M12, M13, M14, M15, M16, M17,
-M22 (released, two items open) and M21; M19 and M20 have TreeAMR's
-steps done and a downstream's left. Several were built in
+M22 (released, two items open) and M21, then M23–M25 and M18; M19 and
+M20 have TreeAMR's steps done and a downstream's left. Several were built in
 numbered steps — M8a steps 1–3 and M8b steps 4–5, M7 steps 0–9 with a
 step 6b, M12 steps 0–10, M13 steps 1–4, M14 steps 0–8, M16 steps 1–8,
 M17 steps 1–8, M19 steps 1–9, M20 steps 1–6 with a step 3b, M21 steps
@@ -63,6 +63,7 @@ of them. Each milestone's steps are listed in its record under
   - [M15 — Folds over points](#m15--folds-over-points)
   - [M16 — Element centering](#m16--element-centering)
   - [M17 — Multi-patch forests (uniform)](#m17--multi-patch-forests-uniform)
+  - [M18 — KernelAbstractions 0.10](#m18--kernelabstractions-010)
   - [M19 — Interpolation on element sets and patches](#m19--interpolation-on-element-sets-and-patches)
   - [M20 — TreeMultiPatch, and finite differences on patches](#m20--treemultipatch-and-finite-differences-on-patches)
   - [M21 — Symmetries on patches](#m21--symmetries-on-patches)
@@ -4897,6 +4898,68 @@ M12 was decided with Erik, after M7 and before M9b.
   and the parallel test groups merged before it; TreeIOHDF5 0.1.6 came
   on 2026-11-01, and 0.1.7 (eschnett/TreeIOHDF5.jl#11) saves a forest of
   patches, `[compat] TreeAMR = "=0.2.8"`.
+
+### M18 — KernelAbstractions 0.10
+
+- **M18 — KernelAbstractions 0.10.** *(A stub since 2026-11-07, when a
+  trial on 0.10.5 failed 932 of 966 tests on `CPU(; static=true)`;
+  planned and decided on 2026-12-14, when an AMDGPU bug fixed only in
+  AMDGPU 2.11, which requires 0.10, made the port pressing; built and
+  measured 2026-12-14–15. The design is "The CPU backend" in
+  [CODE.md](CODE.md#the-cpu-backend).)* The record:
+
+  - *The trial.* With the bound widened to 0.10.9, `launch_by_owner!`'s
+    `CPU(; static=true)` was the first failure; patched to one block per
+    workgroup, PoCL refused a 4394-item workgroup (its cap 4096), and a
+    test's initial data failed to link (`sum(f, 1:D)` recurses). Two test
+    files took 77 s against 75 s on 0.9.42, so compilation was not the
+    obstacle (a first estimate of 4x had compared against a run that
+    skipped the errored testsets' work).
+  - *Erik's decisions* (2026-12-14): every function a kernel calls must
+    be device code on the CPU too, with a migration note; the port is
+    0.4.0 with KernelAbstractions 0.10 only, nothing else breaking (the
+    compatibility shims stay); measurement decides the owner launch and
+    the CPU forms.
+  - *Two owner launches.* A, one launch with a block (or a slab) per
+    workgroup split by PoCL; B, a `@threads :static` loop launching each
+    owner's range as a ranged ndrange. B showed that KernelAbstractions
+    counts `@index(Global, Linear)` from a ranged ndrange's start (the
+    fold, scatter and gather kernels had to stop using it). On Symmetry
+    (2× EPYC 7532, pinned) both matched each other to 48 threads and
+    beat 0.9 by 10–27% to 32; at 64 threads and TreeGeneralizedHarmonic's
+    sizes A was faster (`bench/rhs.jl` variant `a` 12.4 ms against B's
+    14.2 and 0.9's 29.1; the fused fold 28 ms against B's 283 and 0.9's
+    75). A was taken, with a retry under a kernel's own workgroup cap,
+    which KernelAbstractions gives only internally (3874 for the lattice
+    kernel bounds-checked).
+  - *The suite.* Three gate runs on Symmetry found the test functions
+    that were not device code: reductions over ranges, captured
+    `Symbol`s, boxed variables, a run-time `Val`, allocating helpers,
+    random streams and tables (now `fill_on_host!`), `threadid` in a
+    kernel (the ownership tests now record the launches), and exact
+    comparisons of a kernel's `exp`/`sinh` with the host's (to 4 ulp).
+    In `src`, the point kernels' CPU workgroup, sized by hand for 0.9,
+    exceeded a kernel's cap; they take PoCL's own.
+  - *The full-node slowdown.* `bench/threads.jl`'s light phases were
+    2–3x slower than 0.9 from 56 threads on (not at 48, so not the
+    socket boundary). Idle-worker spinning and PoCL's own threads were
+    ruled out; a sub-agent's probe (`bench/fill_probe.jl`, with
+    `perf`, which Erik enabled on the AMD nodes) located it in the fill
+    and in PoCL's host-kernel cache: one entry per kernel, a lock on any
+    other workgroup size, and per-thread default workgroups that differ
+    (fill at 64 threads 9.7 ms against 3.6; half the cycles waiting on
+    the lock; 4.6 ms with the collector off). Reported upstream as
+    [JuliaGPU/KernelAbstractions.jl#1020](https://github.com/JuliaGPU/KernelAbstractions.jl/issues/1020).
+  - *Workgroups for the fill, tried and rejected.* One transfer per
+    workgroup removed the queuing (5.8 ms at 64 threads) but cost a third
+    everywhere else, 36.1 ms against 24.7 at TreeGeneralizedHarmonic's
+    sizes; packing transfers into a workgroup was worse (16.7 ms at 64
+    threads, partial workgroups running bounds-checked). The fill keeps
+    PoCL's workgroup, faster than 0.9 at realistic sizes, with the
+    light-kernel gap open.
+  - *Compile time* (`bench/firstcall.jl`, three runs each): 14.86 s
+    against 14.31 traced in all, TreeAMR's own the same, the fill's first
+    call 2.34 s against 3.31.
 
 ### M19 — Interpolation on element sets and patches
 

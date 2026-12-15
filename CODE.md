@@ -23,6 +23,9 @@ ahead of TreeGRRMHD's AMR-16
 M25, chart components across sets and glues, which is AMR-16, is
 released in 0.3.9, and its checkpoints follow in TreeIOHDF5's next
 release (*Chart components and groups* in the same section).
+M18 moves the package to KernelAbstractions 0.10, whose CPU backend is
+PoCL, in 0.4.0: every function a kernel calls is device code on the CPU
+too ([The CPU backend](#the-cpu-backend)).
 Next is visualization export
 (M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
 decided what and when, the alternatives tried, measurements that later
