@@ -9127,6 +9127,17 @@ refuses a tuple as that form's `boundary`, as `regrid!` does since
 level beside a glue, for TreeGeneralizedHarmonic's reduced balls
 ([Regridding](#regridding)). It adds to the API, and so is a patch
 release; its registration, first opened on the merge of the first
-change, was moved to the merge of the second. The
+change, was moved to the merge of the second.
+0.4.0 (2026-12-15) moves TreeAMR to KernelAbstractions 0.10 (M18), whose
+CPU backend, PoCL, compiles every kernel as device code: every function an
+application hands to a kernel must be device code on the CPU too, and the
+device packages' floors rise to CUDA 6.5.1, AMDGPU 2.11 and Metal 1.12.1.
+No name, argument or keyword changed, but code that ran on the CPU can
+stop compiling, so it is a breaking release, with a migration note and
+release notes in its registration
+([JuliaRegistries/General#180668](https://github.com/JuliaRegistries/General/pull/180668)).
+Erik kept it to the port alone. TreeIOHDF5, TreeMultiPatch, TreeWave and
+TreeHydro were ported on branches of their own and tested against it
+before the merge. The
 repository keeps no changelog;
 the release commit says what changed.
