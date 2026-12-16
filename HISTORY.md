@@ -4938,6 +4938,12 @@ M12 was decided with Erik, after M7 and before M9b.
     random streams and tables (now `fill_on_host!`), `threadid` in a
     kernel (the ownership tests now record the launches), and exact
     comparisons of a kernel's `exp`/`sinh` with the host's (to 4 ulp).
+    After the release, TreeIOHDF5's port (its 0.2.13) found one more in
+    `ghost_oracles.jl`: `outofplane_factor`'s periodic branch, which a
+    kernel compiles for every `other`, formed `π` in `Float32x2`
+    through `BigFloat`; it takes `Float64(π)` now, the same `Float64`
+    value, so that TreeIOHDF5's copy is verbatim again. No test here
+    passes `Float32x2` there.
     In `src`, the point kernels' CPU workgroup, sized by hand for 0.9,
     exceeded a kernel's cap; they take PoCL's own.
   - *The full-node slowdown.* `bench/threads.jl`'s light phases were

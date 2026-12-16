@@ -1045,9 +1045,12 @@ function outofplane_factor(x, D, rotating, other::Symbol, odd::Bool; poly::Int=0
         return odd ? c(0.7) * t + (keep(3) ? c(0.2) * t^3 : z) :
                c(0.5) + (keep(2) ? c(0.3) * t^2 : z)
     end
+    # `π` through `Float64`: a `Float32x2` forms `π` itself through
+    # `BigFloat`, which no kernel can call, and a kernel compiles this
+    # line for every `other` (M18). The same `Float64` value as `π * t`.
     other === :periodic &&
-        return odd ? c(0.6) + c(0.3) * sin(π * t + c(0.4)) :
-               1 + c(0.3) * sin(π * t + c(0.2))
+        return odd ? c(0.6) + c(0.3) * sin(c(Float64(π)) * t + c(0.4)) :
+               1 + c(0.3) * sin(c(Float64(π)) * t + c(0.2))
     other === :outer && return 1 + c(0.3) * sin(c(1.7) * t + c(0.2))
     return odd ? sin(c(1.3) * t) : cos(c(1.1) * t) + c(0.5)
 end
