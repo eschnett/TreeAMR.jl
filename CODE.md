@@ -6911,7 +6911,17 @@ went this way, and what it measured, is M18 in `PLAN.md` and
   bounds-checked), which KernelAbstractions gives only through internal
   functions, so a launch it refuses is made again with half the
   work-items and the cap that worked is kept by kernel type, read without
-  a lock. The alternative M18 measured, a `@threads :static` loop
+  a lock. Below PoCL's cap, TreeAMR's own caps every such workgroup at 64
+  work-items (`CPU_WORKGROUP_CAP`, `TREEAMR_CPU_WORKGROUP` at load time):
+  PoCL keeps a workgroup's private memory on the running thread's stack,
+  and KernelAbstractions' estimate of it does not hold for a heavy kernel,
+  so a whole block of TreeGRRMHD's tabulated right-hand side crashed PoCL
+  rather than being refused, which 64 work-items stop. The cap costs
+  nothing measurable: on Symmetry at 64 threads, pinned, caps of 4096,
+  1024, 256 and 64 agree to noise in `bench/threads.jl` (512 blocks of
+  `16³`, the right-hand side 11.2–11.9 ms), `bench/rhs.jl` (variant `a`
+  12.0–12.3 ms), `bench/copies.jl` and `bench/fold.jl` (the fused fold
+  32–39 ms, no trend). The alternative M18 measured, a `@threads :static` loop
   launching each owner's range, is rejected: it ran slower at 64 threads
   on the right-hand sides and folds (`bench/rhs.jl` 14.2 ms against 12.4
   for variant `a`, the fused fold 283 ms against 28), and a ranged

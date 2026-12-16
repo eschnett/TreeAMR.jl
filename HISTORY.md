@@ -4967,6 +4967,22 @@ M12 was decided with Erik, after M7 and before M9b.
   - *Compile time* (`bench/firstcall.jl`, three runs each): 14.86 s
     against 14.31 traced in all, TreeAMR's own the same, the fill's first
     call 2.34 s against 3.31.
+  - *A workgroup cap for the launch by owner (0.4.1, 2026-12-16).*
+    TreeGRRMHD's port found that a whole block of its tabulated
+    right-hand side as one workgroup crashed PoCL, a segfault rather than
+    a refusal `launch_by_slab!` could retry: PoCL keeps a workgroup's
+    private memory on the thread's stack, and KernelAbstractions' estimate
+    of it (1 MiB a workgroup) did not hold. `POCL_MAX_WORK_GROUP_SIZE=64`
+    stopped it. Erik chose to fix it here, and to size the cap per kernel
+    from KernelAbstractions' internals, with a feature request upstream,
+    only if a global cap cost something measurable. It did not: on
+    Symmetry (cn084 and cn085, 64 threads, pinned) caps of 4096, 1024, 256
+    and 64 agree to noise in `bench/threads.jl` (the right-hand side
+    11.4, 11.9, 11.3 and 11.2 ms at 64 threads; 6.9 ms at 32 for all),
+    `bench/rhs.jl` (variant `a` 12.0, 12.3, 12.2, 12.2 ms), `bench/copies.jl`
+    (the fill 24.9–25.1 ms) and `bench/fold.jl` (the fused fold 38.9,
+    34.3, 32.0 and 36.3 ms, no trend). So the cap is 64, global, set by
+    `TREEAMR_CPU_WORKGROUP` at load time.
 
 ### M19 — Interpolation on element sets and patches
 
@@ -9144,6 +9160,10 @@ release notes in its registration
 ([JuliaRegistries/General#180668](https://github.com/JuliaRegistries/General/pull/180668)).
 Erik kept it to the port alone. TreeIOHDF5, TreeMultiPatch, TreeWave and
 TreeHydro were ported on branches of their own and tested against it
-before the merge. The
+before the merge.
+0.4.1 (2026-12-16) caps a CPU launch by owner at 64 work-items a
+workgroup (`TREEAMR_CPU_WORKGROUP`), which stops the PoCL crash TreeGRRMHD
+met with a whole block of a heavy kernel ([M18](#m18--kernelabstractions-010));
+a patch release. The
 repository keeps no changelog;
 the release commit says what changed.
