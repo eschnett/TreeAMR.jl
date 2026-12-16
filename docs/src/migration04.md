@@ -61,7 +61,7 @@ Each of them must follow the rules of device code:
   the whole is over the kernel's workgroup cap, so a `map_blocks!` kernel
   must not depend on the workgroup size, as before. From 0.4.1 that cap
   is at most 64 work-items, which `TREEAMR_CPU_WORKGROUP` changes when the
-  package loads: a whole block of a heavy kernel could overflow the
-  thread's stack in PoCL, and `POCL_MAX_WORK_GROUP_SIZE` is no longer
-  needed for it.
+  package loads: a heavy kernel could crash PoCL in a larger workgroup,
+  even one under the cap PoCL reports for it, and `POCL_MAX_WORK_GROUP_SIZE`
+  is no longer needed for that.
 - `workgroupsize` is still for a device only; the CPU ignores it.

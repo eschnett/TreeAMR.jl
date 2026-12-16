@@ -6913,10 +6913,12 @@ went this way, and what it measured, is M18 in `PLAN.md` and
   work-items and the cap that worked is kept by kernel type, read without
   a lock. Below PoCL's cap, TreeAMR's own caps every such workgroup at 64
   work-items (`CPU_WORKGROUP_CAP`, `TREEAMR_CPU_WORKGROUP` at load time):
-  PoCL keeps a workgroup's private memory on the running thread's stack,
-  and KernelAbstractions' estimate of it does not hold for a heavy kernel,
-  so a whole block of TreeGRRMHD's tabulated right-hand side crashed PoCL
-  rather than being refused, which 64 work-items stop. The cap costs
+  TreeGRRMHD's stage solve (`ohm_kernel!`) crashed PoCL rather than being
+  refused, in slabs of 128 under the 166 PoCL reports for it, which 64
+  work-items stop; a cap from PoCL's figures would not. **(open)** Why is
+  not known: PoCL runs a workgroup's work-items on the thread's stack,
+  and its estimate of their private memory, which KernelAbstractions sizes
+  by, may miss what such a kernel spills. The cap costs
   nothing measurable: on Symmetry at 64 threads, pinned, caps of 4096,
   1024, 256 and 64 agree to noise in `bench/threads.jl` (512 blocks of
   `16³`, the right-hand side 11.2–11.9 ms), `bench/rhs.jl` (variant `a`

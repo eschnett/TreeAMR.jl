@@ -4968,9 +4968,9 @@ M12 was decided with Erik, after M7 and before M9b.
     against 14.31 traced in all, TreeAMR's own the same, the fill's first
     call 2.34 s against 3.31.
   - *A workgroup cap for the launch by owner (0.4.1, 2026-12-16).*
-    TreeGRRMHD's port found that a whole block of its tabulated
-    right-hand side as one workgroup crashed PoCL, a segfault rather than
-    a refusal `launch_by_slab!` could retry: PoCL keeps a workgroup's
+    TreeGRRMHD's port found that a heavy kernel crashed PoCL in a
+    workgroup PoCL accepted, a segfault rather than a refusal
+    `launch_by_slab!` could retry: PoCL keeps a workgroup's
     private memory on the thread's stack, and KernelAbstractions' estimate
     of it (1 MiB a workgroup) did not hold. `POCL_MAX_WORK_GROUP_SIZE=64`
     stopped it. Erik chose to fix it here, and to size the cap per kernel
@@ -4982,7 +4982,15 @@ M12 was decided with Erik, after M7 and before M9b.
     `bench/rhs.jl` (variant `a` 12.0, 12.3, 12.2, 12.2 ms), `bench/copies.jl`
     (the fill 24.9–25.1 ms) and `bench/fold.jl` (the fused fold 38.9,
     34.3, 32.0 and 36.3 ms, no trend). So the cap is 64, global, set by
-    `TREEAMR_CPU_WORKGROUP` at load time.
+    `TREEAMR_CPU_WORKGROUP` at load time. A cap per kernel from PoCL's own
+    figures would not have done: the crashing kernel is TreeGRRMHD's
+    `ohm_kernel!` (its stage solve, 10 variables, blocks of `8³`), for
+    which PoCL reports a cap of 166, and it crashed in slabs of 128 on its
+    76th launch. With 0.4.1 and PoCL's limit at the device's 4096,
+    TreeGRRMHD's `tabulated_tov_tests` and `neutrino_star_tests`,
+    unchecked and with DD2, passed (310 tests, 1005 s at four threads,
+    Symmetry cn085). The control at a cap of 4096 did not reach the
+    crashing testset within its hour.
 
 ### M19 — Interpolation on element sets and patches
 
@@ -9163,7 +9171,7 @@ TreeHydro were ported on branches of their own and tested against it
 before the merge.
 0.4.1 (2026-12-16) caps a CPU launch by owner at 64 work-items a
 workgroup (`TREEAMR_CPU_WORKGROUP`), which stops the PoCL crash TreeGRRMHD
-met with a whole block of a heavy kernel ([M18](#m18--kernelabstractions-010));
+met with a heavy kernel ([M18](#m18--kernelabstractions-010));
 a patch release. The
 repository keeps no changelog;
 the release commit says what changed.

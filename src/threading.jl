@@ -260,12 +260,12 @@ kernel_cap(k) = get(@atomic(:acquire, KERNEL_CAPS.caps), typeof(k),
                         KernelAbstractions.KernelInterface.max_work_group_size(CPU())))
 
 # The most work-items a CPU launch by owner puts in one workgroup, below
-# PoCL's own cap. A whole block of a heavy kernel as one workgroup crashed
-# PoCL (TreeGRRMHD's tabulated right-hand side, a segfault rather than a
-# refusal), so a block over this goes in slabs. 64 is what stopped that
-# crash, and on a full AMD node it costs nothing measurable against a
-# whole block of 4096 ("The CPU backend" in `CODE.md`). Read from
-# `TREEAMR_CPU_WORKGROUP` when the package loads.
+# PoCL's own cap. A heavy kernel crashed PoCL in workgroups under the cap
+# PoCL reports for it (TreeGRRMHD's stage solve, 128 work-items under 166;
+# a segfault rather than a refusal), so a block over this goes in slabs.
+# 64 is what stopped that crash, and on a full AMD node it costs nothing
+# measurable against a whole block of 4096 ("The CPU backend" in
+# `CODE.md`). Read from `TREEAMR_CPU_WORKGROUP` when the package loads.
 const CPU_WORKGROUP_CAP = Ref(64)
 
 function init_cpu_workgroup_cap()
