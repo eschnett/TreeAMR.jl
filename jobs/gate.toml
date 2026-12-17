@@ -46,6 +46,10 @@ time = "20:00"
 [site.nibi]
 time = "20:00"
 
+[site.lumi]                         # one LUMI-C node, 128 cores; the `mpi` run under Cray MPICH.
+                                    # Not run yet: CPU jobs were refused on 2026-12-17
+time = "20:00"
+
 # The whole tier under forced bounds checks, at one thread: the only place
 # before a merge where a stencil that walks out of its block is caught
 # beyond the quick tier.

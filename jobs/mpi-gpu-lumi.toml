@@ -1,0 +1,125 @@
+# The MPI+GPU acceptance run of M7 step 8 on one node of LUMI, eight MI250X
+# GCDs: the distributed mesh on AMDGPU at 2, 4 and 8 ranks, every rank count
+# against the serial run on the same backend, through host mirrors and with
+# the device buffers handed to MPI directly, in Float64 and in Float32. The
+# same as `jobs/mpi-gpu-frontier.toml`, whose comments say how the runs and
+# their comparison are laid out; LUMI's nodes are Frontier's, reached with
+# ssh. Every run uses SimLaunch's recipe `cray-gpu`, Cray MPICH with the GTL
+# and `MPICH_GPU_SUPPORT_ENABLED=1`, which the direct path needs; LUMI's
+# default recipe, `cray`, passes host buffers only.
+#
+# Passed staged and direct at 2, 4 and 8 ranks in both types in dev-g, job
+# 24585602 on 2026-12-17 (20 minutes), once SimLaunch's LUMI profile let
+# every rank reach the node's other GCDs; with each rank seeing only its own,
+# every direct run failed in the GTL's `hsa_amd_ipc_memory_attach` (job
+# 24583478).
+#
+#     simlaunch snapshot . --study <study>
+#     simlaunch prepare <study> --site lumi --spec jobs/mpi-gpu-lumi.toml
+#     simlaunch submit <study> jobs/mpi-gpu-lumi.toml --site lumi
+#
+# 3 ranks are left out: they cannot share eight GCDs evenly.
+name = "mpi-gpu-lumi"
+site = "lumi"
+env = "test+amdgpu"                 # SHA and Test, for the device tests, and AMDGPU
+mpi = "cray-gpu"                    # every run in the recipe's environment
+time = "1:30:00"
+resources = { gpus = 8 }            # a whole node
+threads = 1                         # as `mpi_device_tests.jl` starts its ranks
+vars = { TREEAMR_TEST_BACKEND = "amdgpu", TREEAMR_TEST_OUTPUT = "workload.txt" }
+
+[[run]]
+label = "serial-Float64"
+vars = { TREEAMR_TEST_T = "Float64" }
+cmd = "test/mpi_device_workload.jl"
+
+[[run]]
+label = "staged-2-Float64"
+ranks = 2
+vars = { TREEAMR_TEST_T = "Float64", TREEAMR_TEST_DEVICEAWARE = "0" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "staged-4-Float64"
+ranks = 4
+vars = { TREEAMR_TEST_T = "Float64", TREEAMR_TEST_DEVICEAWARE = "0" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "staged-8-Float64"
+ranks = 8
+vars = { TREEAMR_TEST_T = "Float64", TREEAMR_TEST_DEVICEAWARE = "0" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "direct-2-Float64"
+ranks = 2
+vars = { TREEAMR_TEST_T = "Float64", TREEAMR_TEST_DEVICEAWARE = "1" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "direct-4-Float64"
+ranks = 4
+vars = { TREEAMR_TEST_T = "Float64", TREEAMR_TEST_DEVICEAWARE = "1" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "direct-8-Float64"
+ranks = 8
+vars = { TREEAMR_TEST_T = "Float64", TREEAMR_TEST_DEVICEAWARE = "1" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+# Every run of Float64 against its serial one: each argument is a run's
+# directory, two levels up from this run's job directory.
+[[run]]
+label = "compare-Float64"
+cmd = "test/mpi_device_tests.jl ../../mpi-gpu-lumi-serial-Float64 ../../mpi-gpu-lumi-staged-2-Float64 ../../mpi-gpu-lumi-staged-4-Float64 ../../mpi-gpu-lumi-staged-8-Float64 ../../mpi-gpu-lumi-direct-2-Float64 ../../mpi-gpu-lumi-direct-4-Float64 ../../mpi-gpu-lumi-direct-8-Float64"
+
+# The same in Float32.
+
+[[run]]
+label = "serial-Float32"
+vars = { TREEAMR_TEST_T = "Float32" }
+cmd = "test/mpi_device_workload.jl"
+
+[[run]]
+label = "staged-2-Float32"
+ranks = 2
+vars = { TREEAMR_TEST_T = "Float32", TREEAMR_TEST_DEVICEAWARE = "0" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "staged-4-Float32"
+ranks = 4
+vars = { TREEAMR_TEST_T = "Float32", TREEAMR_TEST_DEVICEAWARE = "0" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "staged-8-Float32"
+ranks = 8
+vars = { TREEAMR_TEST_T = "Float32", TREEAMR_TEST_DEVICEAWARE = "0" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "direct-2-Float32"
+ranks = 2
+vars = { TREEAMR_TEST_T = "Float32", TREEAMR_TEST_DEVICEAWARE = "1" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "direct-4-Float32"
+ranks = 4
+vars = { TREEAMR_TEST_T = "Float32", TREEAMR_TEST_DEVICEAWARE = "1" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+[[run]]
+label = "direct-8-Float32"
+ranks = 8
+vars = { TREEAMR_TEST_T = "Float32", TREEAMR_TEST_DEVICEAWARE = "1" }
+cmd = "test/mpi_device_workload.jl mpi"
+
+# Every run of Float32 against its serial one: each argument is a run's
+# directory, two levels up from this run's job directory.
+[[run]]
+label = "compare-Float32"
+cmd = "test/mpi_device_tests.jl ../../mpi-gpu-lumi-serial-Float32 ../../mpi-gpu-lumi-staged-2-Float32 ../../mpi-gpu-lumi-staged-4-Float32 ../../mpi-gpu-lumi-staged-8-Float32 ../../mpi-gpu-lumi-direct-2-Float32 ../../mpi-gpu-lumi-direct-4-Float32 ../../mpi-gpu-lumi-direct-8-Float32"
