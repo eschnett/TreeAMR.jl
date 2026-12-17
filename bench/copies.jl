@@ -32,10 +32,17 @@
 #     TREEAMR_BENCH_REPS       timed repetitions (default 20)
 #     TREEAMR_BENCH_T          Float64 (default where the backend has it) or Float32
 #     TREEAMR_BENCH_BACKEND    cpu (default), cuda, or metal
+#     TREEAMR_BENCH_CPU_FLAT   1: the CPU launches the copies flat, the device's
+#                              form, in place of shaped ("The copy kernels on
+#                              a device" in CODE.md); a benchmark's override
 
 using TreeAMR
 using KernelAbstractions: @kernel, @index, @Const, synchronize, CPU, supports_float64
 using Printf: @printf
+
+if get(ENV, "TREEAMR_BENCH_CPU_FLAT", "0") == "1"
+    @eval TreeAMR flatlaunch(::CPU) = true
+end
 
 const D = parse(Int, get(ENV, "TREEAMR_BENCH_D", "3"))
 const N = parse(Int, get(ENV, "TREEAMR_BENCH_N", "16"))
