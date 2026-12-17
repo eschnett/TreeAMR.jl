@@ -3395,7 +3395,12 @@ extent). Its arithmetic is `Int32` when the launch has at most 2³¹ − 1
 items and `Int` otherwise. On the CPU the launch is the shaped one by
 owner, as before, because a flat launch there cost the scatter 2.3×
 (38.8 → 89 ns a point at `16³`, 20 variables, one thread): half of that
-was the inverses, and half was stores that no longer ran along a row. The
+was the inverses, and half was stores that no longer ran along a row.
+Under PoCL, KernelAbstractions 0.10's CPU, it costs more (Symmetry,
+pinned, `jobs/pocl-forms.toml`, at the sizes of "What it buys on an
+H200" below): the scatter 36 → 193 ns a point at one thread and 2.2 →
+3.1 at 64, the fill 396 → 714 and 9.9 → 12.9, and every transfer group
+1.3–3 times as long (`bench/copy_groups.jl`). The
 suite runs the flat form on the CPU too (`flat = true`), since CI has no
 device, and requires it to fill bit for bit as the shaped form does
 with the full sum, from data that hold a `NaN` and an infinity, which
@@ -5693,9 +5698,15 @@ maximum.
 points `l, l + W, …` in linear order into its own slot, as the two-launch
 reduction does.
 
-- **The CPU** runs it with `W = 1` through `launch_by_owner!`. Each block
-  is one sequential fold in index order on its owner's thread, so a
-  block's accumulator is bit-identical at every thread count.
+- **The CPU** runs it with `W = 1` through `launch_by_owner!`
+  (`fold_lanes(::CPU, R)`). Each block is one sequential fold in index
+  order on its owner's thread, so a block's accumulator is bit-identical
+  at every thread count. A device's lanes on the CPU are far slower under
+  PoCL: `bench/fold.jl`'s fused fold (842 blocks of `32³`, 22 variables,
+  an accumulator of 1344 bytes) takes 1.32 s against 24.4 at one thread
+  and 24 ms against 416 at 64, and the one-slot reduction over the
+  primaries, which folds too, 2.7 ms against 3.9 at 64 (Symmetry,
+  pinned, `jobs/pocl-forms.toml`).
 - **A device** runs `W` lanes and folds them in lane order with
   `fold_lanes_kernel!`, which makes the result reproducible from run to
   run. `W` starts at `REDUCE_LANES` and halves while `W · sizeof(acc)`
@@ -6962,10 +6973,10 @@ went this way, and what it measured, is M18 in `PLAN.md` and
   variants 24–37 ms against 11–12 and `unify!` 14.5 ms against 1.5. The
   compile time of `bench/firstcall.jl` is 4 % more in all (14.86 s
   against 14.31), TreeAMR's own the same, the fill's first call faster
-  (2.34 s against 3.31). **(open)** The shaped copy launch on the CPU
-  and the fold's barrier-free form were chosen on 0.9's CPU backend
-  ("The copy kernels on a device", "Folds over points"); neither has
-  been measured against the device's form under PoCL.
+  (2.34 s against 3.31). The shaped copy launch on the CPU and the
+  fold's one lane a block, chosen on 0.9's CPU backend, hold under PoCL
+  against the device's forms by wide margins ("The copy kernels on a
+  device", "Folds over points").
 
 ### Distributed meshes
 

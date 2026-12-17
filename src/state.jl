@@ -1007,6 +1007,11 @@ function fold_lanes(::Type{R}) where {R}
     return W
 end
 
+# The lanes of a fold on `backend`: one on the CPU, a block being one
+# sequential fold on its owner's thread ("Folds over points" in `CODE.md`).
+fold_lanes(::Backend, ::Type{R}) where {R} = fold_lanes(R)
+fold_lanes(::CPU, ::Type) = 1
+
 # Lane `l` of block `b` folds points `l, l + W, …` of the block, in
 # linear order with the first dimension fastest, into its own slot. The
 # position is formed by `coordinates_kernel!`'s expression, on the same
@@ -1084,7 +1089,7 @@ function _block_fold(rf, op, init::R, array, fs::FieldSet{T,D}, g::NTuple{D,Int}
     check_fold(rf, R, FoldPoint{D,NV,T,tagtype(tags)})
     n = nblocks(fs)
     n == 0 && return R[]
-    W = lanes !== nothing ? Int(lanes) : backend isa CPU ? 1 : fold_lanes(R)
+    W = lanes !== nothing ? Int(lanes) : fold_lanes(backend, R)
     lows = todevice(backend, block_lows(forest, T))
     bases = todevice(backend, block_bases(forest))
     spacings = todevice(backend, block_spacings(forest, T))

@@ -1,0 +1,49 @@
+# Two choices made on KernelAbstractions 0.9's CPU backend, measured
+# again under PoCL (0.10), each against the device's form on the CPU:
+# the copies' shaped launch against the flat one (`bench/copies.jl`, and
+# `bench/copy_groups.jl` group by group), and the fold's one lane a block
+# against a device's lanes and second launch (`bench/fold.jl`). The
+# benchmarks switch form by `TREEAMR_BENCH_CPU_FLAT` and
+# `TREEAMR_BENCH_CPU_LANES`. One thread, as 0.9's measurement was, and
+# the whole node; pinned, on one AMD node.
+#
+#     simlaunch snapshot . --study <study>
+#     simlaunch prepare <study> --site symmetry --spec jobs/pocl-forms.toml
+#     simlaunch submit <study> jobs/pocl-forms.toml --site symmetry
+name = "pocl-forms"
+env = "test"
+pin = true
+
+[site.symmetry]
+julia = "1.13"
+time = "1:00:00"
+sbatch_args = ["--exclude=cn112"]
+resources = { nodes = 1 }
+
+[[run]]
+label = "copies-shaped"
+cmd = "bench/copies.jl"
+threads = [1, 64]
+
+[[run]]
+label = "copies-flat"
+cmd = "bench/copies.jl"
+threads = [1, 64]
+vars = { TREEAMR_BENCH_CPU_FLAT = "1" }
+
+[[run]]
+label = "copy-groups"
+cmd = "bench/copy_groups.jl"
+threads = [1, 64]
+
+[[run]]
+label = "fold-one"
+cmd = "bench/fold.jl"
+threads = [1, 64]
+vars = { TREEAMR_BENCH_REPS = "3", TREEAMR_BENCH_REDUCTIONS = "20" }
+
+[[run]]
+label = "fold-lanes"
+cmd = "bench/fold.jl"
+threads = [1, 64]
+vars = { TREEAMR_BENCH_REPS = "3", TREEAMR_BENCH_REDUCTIONS = "20", TREEAMR_BENCH_CPU_LANES = "device" }

@@ -31,11 +31,19 @@
 #     TREEAMR_BENCH_REPS        timed repetitions (default 5)
 #     TREEAMR_BENCH_T           Float64 (default where the backend has it) or Float32
 #     TREEAMR_BENCH_BACKEND     cpu (default), cuda, or metal
+#     TREEAMR_BENCH_CPU_LANES   device: the CPU folds in a device's lanes and
+#                               second launch, in place of one lane a block
+#                               ("Folds over points" in CODE.md); a
+#                               benchmark's override
 
 using TreeAMR
 using TreeAMR: combine
 using KernelAbstractions: CPU, supports_float64
 using Printf: @printf
+
+if get(ENV, "TREEAMR_BENCH_CPU_LANES", "") == "device"
+    @eval TreeAMR fold_lanes(::CPU, ::Type{R}) where {R} = fold_lanes(R)
+end
 
 const N = parse(Int, get(ENV, "TREEAMR_BENCH_N", "32"))
 const LEVELS = parse(Int, get(ENV, "TREEAMR_BENCH_LEVELS", "3"))
