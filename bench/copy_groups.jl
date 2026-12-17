@@ -5,7 +5,8 @@
 #
 # Each transfer group of a uniform mesh's schedule is launched alone,
 # three ways: as `fill_ghosts!` launches it on this backend (`flat` on a
-# device), shaped (KernelAbstractions' own `NTuple` index, which is what
+# device, shaped on the CPU), in the other form (on a device shaped,
+# KernelAbstractions' own `NTuple` index, which is what
 # every device launch was through 0.1.7), and for a copy through its
 # weights instead of the copy path. Per group it prints the box, the
 # number of transfers, the time of each form and the bandwidth of the
@@ -79,7 +80,8 @@ function main()
                                             flat=f, tablekw...)
     @printf("backend=%s T=%s D=%d N=%d G=%d %s blocks=%d vars=%d\n", BNAME, T, D, N, G,
             CENTERING, nblocks(fs), NVARS)
-    @printf("# box\ttransfers\tunit\tus\tus shaped\tus weighted\tTB/s\n")
+    @printf("# box\ttransfers\tunit\tus %s\tus %s\tus weighted\tTB/s\n",
+            flat ? "flat" : "shaped", flat ? "shaped" : "flat")
     byrun = Dict{Int,Tuple{Float64,Int}}()
     total = 0.0
     for g in Iterators.flatten((schedule.phase1, schedule.phase2...))

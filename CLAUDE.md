@@ -315,6 +315,10 @@ reductions they replace, at TreeGeneralizedHarmonic's analysis sizes by
 default (its quadrant refined about the origin, 22 variables, `32³`,
 vertex-centered); `jobs/fold.toml` runs it, then the suite, on an H200,
 or on the laptop's Metal. `HISTORY.md`'s M15 entry has the numbers.
+`jobs/pocl-forms.toml` runs `bench/copies.jl`, `bench/copy_groups.jl`
+and `bench/fold.jl` on one of Symmetry's AMD nodes in the CPU's form and
+the device's (`TREEAMR_BENCH_CPU_FLAT`, `TREEAMR_BENCH_CPU_LANES`), which
+is how the CPU's forms were checked under PoCL.
 
 `bench/coupling/` is M20's prototype of the coupling across a glue,
 on plain arrays and without TreeAMR, standard library only: `torus.jl`,

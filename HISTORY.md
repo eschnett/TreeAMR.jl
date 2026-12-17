@@ -4967,6 +4967,17 @@ M12 was decided with Erik, after M7 and before M9b.
   - *Compile time* (`bench/firstcall.jl`, three runs each): 14.86 s
     against 14.31 traced in all, TreeAMR's own the same, the fill's first
     call 2.34 s against 3.31.
+  - *The CPU's forms re-measured under PoCL (2026-12-17).* The shaped
+    copy launch and the fold's one lane a block had been chosen on 0.9's
+    CPU backend; at Erik's request they were measured against the
+    device's forms on the CPU (`jobs/pocl-forms.toml`, Symmetry job
+    642111, pinned), and both hold: flat copies cost the scatter 5.3
+    times at one thread and 1.4 at 64, the fill 1.8 and 1.3; a device's
+    lanes cost the fused fold 18 times at one thread and 17 at 64. The
+    numbers are in `CODE.md`. The same job's `bench/copy_groups.jl`
+    launched each transfer group whole, not by owner, in 8.9 ms in all at
+    64 threads, against 29.8 ms for the fill by owner, at 20 variables;
+    why, and whether a fill could keep that, is not measured.
   - *A workgroup cap for the launch by owner (0.4.1, 2026-12-16).*
     TreeGRRMHD's port found that a heavy kernel crashed PoCL in a
     workgroup PoCL accepted, a segfault rather than a refusal
