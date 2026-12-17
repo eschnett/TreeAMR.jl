@@ -1,0 +1,32 @@
+# TreeAMR's GPU tests on MI250X GCDs of LUMI: gpu_tests in the gate tier, on
+# the device only, once in Float64 and once in Float32, each in its own
+# process, side by side, each on a GCD of its own. The same as
+# `jobs/gpu-frontier.toml`, whose comments say why it is not a site table of
+# `jobs/gpu.toml`; LUMI's nodes are Frontier's, reached with ssh. small-g
+# bills the two GCDs only, half a GPU-hour each an hour.
+#
+# Passed side by side in dev-g, job 24585184 on 2026-12-17: TreeAMR at
+# 228ab07, Julia 1.13.5, the system's ROCm 6.3.4, Float64 with 1056 tests in
+# 397 s and Float32 with 1052 in 417 s.
+#
+#     simlaunch snapshot . --study <study>
+#     simlaunch prepare <study> --site lumi --spec jobs/gpu-lumi.toml
+#     simlaunch submit <study> jobs/gpu-lumi.toml --site lumi
+name = "gpu-lumi"
+site = "lumi"
+env = "test+amdgpu"                 # the suite's dependencies, and AMDGPU
+time = "1:00:00"
+resources = { gpus = 2 }            # one GCD a run
+mode = "parallel"
+threads = 7                         # a GCD's cores
+vars = { TREEAMR_TEST_BACKEND = "amdgpu", TREEAMR_TEST_DEVICE_ONLY = "1", TREEAMR_TEST_TIER = "gate" }
+
+[[run]]
+label = "Float64"
+cmd = "test/runtests.jl gpu_tests"
+vars = { TREEAMR_TEST_T = "Float64" }
+
+[[run]]
+label = "Float32"
+cmd = "test/runtests.jl gpu_tests"
+vars = { TREEAMR_TEST_T = "Float32" }
