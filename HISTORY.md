@@ -715,6 +715,24 @@ since CUDA.jl's `fill!` is queued too, and passed on Symmetry by timing. On
 Metal the direct path does not run: MPI.jl has no `MPI.Buffer` for an
 `MtlVector`.
 
+**Every rank needs to reach the other GCDs** (2026-12-17). On LUMI, whose
+GPU nodes are Frontier's, `jobs/mpi-gpu-lumi.toml` (the Frontier run with
+SimLaunch's recipe `cray-gpu`: Cray MPICH 8.1.32 and its GTL; AMDGPU
+2.13.1, ROCm 6.3.4) passed through host mirrors at 2, 4 and 8 ranks.
+Every direct run failed at its first message, the GTL reporting
+`hsa_amd_ipc_memory_attach: HSA_STATUS_ERROR_INVALID_ARGUMENT` and
+`MPI_Waitall` failing (job 24583478). With Frontier's
+`--gpus-per-task=1 --gpu-bind=closest`, each rank's process could reach
+its own GCD only, and could not map a peer's buffer through IPC. Turning
+IPC off would have staged every intra-node message through the host;
+instead (Erik's choice) each rank's step reaches all the run's GCDs
+(`--gpu-bind=none`), and a wrapper narrows each rank to its own through
+`ROCR_VISIBLE_DEVICES`, as LUMI's `select_gpu` does, the GCD next to its
+cores first (SimLaunch's `wrap`). Then the run passed through host mirrors
+and directly at 2, 4 and 8 ranks in `Float64` and `Float32`, 194 checks
+per type (job 24585602, 20 minutes). The rank uses the first GCD it sees,
+as on Frontier.
+
 The design's example for an empty rank's partial said that `max` over negative data from `init = 0` is right serially, and would be wrong if an empty rank's `0` entered the fold; M7 step 3 found the example wrong and replaced it with the weighted one. The `Allreduce` that the `mesh_mapreduce` bullet had planned was superseded by the allgather of per-rank partials. The buffer's neighbour search was replicated until step 7. The regrid transfer's buffer was first specified as shaped like the new block's owned box; that was amended while specifying, since it is right for a copy and a prolongation, but a restriction's target is one child's part of it, and a coarsened block's children may have had up to `2^D` different owners. Until step 7 a rank classified every new leaf. The regrid's distribution was implemented in step 4, which also decided that the ghost fill's checks stay rank-local.
 
 Distributed interpolation was implemented in M7 step 5, which amended the design in two places: the design had the outside points agreed after the values returned, and said every rank throws the same `ArgumentError`.
@@ -1169,6 +1187,19 @@ M12 was decided with Erik, after M7 and before M9b.
   2.8.0), passed 1056 checks in `Float64` in 423 s and 1052 in `Float32`
   in 448 s, and AMDGPU reported no hostcall; job 6156150, on the code
   before the fix, still had.
+
+- **AMD, on LUMI** (2026-12-16 and -17, Erik's request). LUMI's GPU
+  nodes are Frontier's (one EPYC 7A53, four MI250X), reached with ssh, so
+  SimLaunch's `lumi` site submits directly and `jobs/gpu-lumi.toml` is
+  `jobs/gpu-frontier.toml` for it. AMDGPU 2.13.1 with KernelAbstractions
+  0.10.9 used the system's ROCm 6.3.4, Julia 1.13.5 compiling on the Zen 2
+  login node for the Zen 3 compute nodes. On `228ab07` both types passed
+  side by side, a GCD each, in `dev-g`: **1056** checks in `Float64` in
+  397 s and **1052** in `Float32` in 417 s (job 24585184). In the first
+  run (job 24583018) the two ran one after the other, since each srun step
+  had taken the job's two GCDs and all its memory; SimLaunch's LUMI profile
+  fixed that. The project's CPU hours were spent, so CPU jobs, among them
+  the gate's `[site.lumi]`, were refused.
 
 ### M8 — Every centering, per-field-set ghost width, conservation, Burgers
 
