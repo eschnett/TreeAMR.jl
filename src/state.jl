@@ -382,12 +382,16 @@ depend on the workgroup size. The same launch runs on a device; every
 work item writes its own output cell, so the result does not depend on
 how the loop was split.
 
-`workgroupsize` is handed to the KernelAbstractions launch on a device,
-where a kernel heavy in registers may want smaller workgroups than the
-backend picks; `nothing` leaves the choice to the backend. The CPU
-ignores it, since there the workgroup is the block, which is what keeps
-every block on its owner's thread — so code written once for every
-backend may pass it unconditionally.
+`workgroupsize`, a tuple with one size per axis of the launch (the
+block axis last, usually 1), builds the kernel for that workgroup on a
+device, where a kernel heavy in registers may want smaller workgroups
+than the backend picks; `nothing` leaves the choice to the backend. A
+kernel built for its workgroup can be bounded by it: on AMDGPU.jl 2.11
+and later a launch bound of `prod(workgroupsize)`, which is what keeps a
+register-heavy kernel from spilling there. The CPU ignores it, since
+there the workgroup is the block, which is what keeps every block on
+its owner's thread — so code written once for every backend may pass it
+unconditionally.
 
 ```julia
 @kernel function rhs!(du, @Const(work), @Const(h), ::Val{D}, ::Val{G}) where {D,G}

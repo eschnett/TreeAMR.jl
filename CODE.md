@@ -7253,11 +7253,20 @@ it is ("Copies in a state" under [Closed blocks](#closed-blocks)).
      does (`divrem(nblocks, nthreads)`, the remainder to the first
      threads), chunk t on thread t ("The CPU backend"). A device backend
      is untouched.
-     `map_blocks!(…; workgroupsize)` hands an application's workgroup
-     size (a register-heavy kernel may want a small one) to a device
-     launch only: on the CPU the workgroup *is* the block, so the
-     keyword is ignored there rather than refused, and code written
-     once for every backend may pass it unconditionally.
+     `map_blocks!(…; workgroupsize)` builds an application's kernel for
+     its workgroup size on a device (a register-heavy kernel may want a
+     small one), `kernel(backend, workgroupsize)`, rather than handing
+     the size to the launch: only a kernel built for its workgroup can
+     be bounded by it. AMDGPU.jl (2.11 and later) gives it the launch
+     bound `prod(workgroupsize)`; without one its compiler budgets
+     registers for a workgroup of 1024, 128 a lane on gfx90a, and
+     TreeGeneralizedHarmonic's right-hand-side kernel spilled 913
+     registers to scratch. On an MI250X GCD that kernel ran at 26 ns a
+     point unbounded, 57 with the size passed at the launch, and 9.2
+     built for a workgroup of 64 (no spills; OLCF job 6188839). On the
+     CPU the workgroup *is* the block, so the keyword is ignored there
+     rather than refused, and code written once for every backend may
+     pass it unconditionally.
      Nothing upstream is required. KernelAbstractions' default is
      reasonable for a kernel run once and wrong for one run every step
      over the same data, which is worth an issue there, not a

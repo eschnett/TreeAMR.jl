@@ -164,8 +164,14 @@ Launch the KernelAbstractions `kernel` over a block-shaped `ndrange`,
 whose last axis is the block index, so that on the CPU every block runs
 on the thread that owns it (see [`threadchunks`](@ref)).
 
-A device backend is launched as it always was, with the caller's
-`workgroupsize` if it gives one. The CPU ignores `workgroupsize`, and a
+A device backend is launched as it always was without a
+`workgroupsize`. With one, the kernel is built for that workgroup,
+`kernel(backend, workgroupsize)`, rather than handed the size at the
+launch: a backend may then size the kernel's resources by it. AMDGPU.jl
+(2.11 and later) gives such a kernel the launch bound
+`prod(workgroupsize)`, without which its compiler budgets registers for
+a workgroup of 1024 and a register-heavy kernel spills (`CODE.md`,
+"Parallelism"). The CPU ignores `workgroupsize`, and a
 kernel launched this way must not depend on it.
 
 On the CPU (PoCL, KernelAbstractions 0.10) the launch is one block per
@@ -187,7 +193,9 @@ function launch_by_owner!(kernel, backend::Backend, args...; ndrange,
     if workgroupsize === nothing
         kernel(backend)(args...; ndrange=ndrange)
     else
-        kernel(backend)(args...; ndrange=ndrange, workgroupsize=workgroupsize)
+        # Built for its workgroup, so that the backend can bound the
+        # kernel by it; one compile per size.
+        kernel(backend, workgroupsize)(args...; ndrange=ndrange)
     end
     return nothing
 end
