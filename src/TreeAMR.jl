@@ -93,6 +93,10 @@ public Communicator, SerialCommunicator, commrank, commsize, allgather, allgathe
 export mesh_fold, block_fold, Sum, Max, Min, addto
 public combine, FoldPoint
 
+# Checkpoint and restart (M9a, back from TreeIOHDF5 in M26): declared in
+# `checkpoint.jl`, implemented in the HDF5 extension
+export save_checkpoint, load_checkpoint, write_plain, read_plain, checkpoint_environment
+
 include("threading.jl")
 include("device.jl")
 include("communicator.jl")
@@ -113,6 +117,7 @@ include("regrid.jl")
 include("interpolate.jl")
 include("atlas.jl")
 include("grids.jl")
+include("checkpoint.jl")
 include("precompile.jl")
 
 function __init__()

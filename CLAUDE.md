@@ -548,7 +548,10 @@ the one that says why.
   `block_mapreduce` or `block_fold` is rank-local.
 - **MPI is a weak dependency.** Do not make it a hard dependency, do not
   call MPI from `src/`, and do not use `MPI.Comm_dup` ("Distributed
-  meshes"). Checkpoints are TreeIOHDF5's; do not bring HDF5 back.
+  meshes"). **So is HDF5** (M26): the checkpoints are the extension
+  `ext/TreeAMRHDF5Ext.jl`, declared with their docstrings in
+  `src/checkpoint.jl`; do not call HDF5 from `src/`, and send a
+  checkpoint's messages through the `Communicator` verbs, never MPI.
 - **Index conventions**: `coordinates` takes *stored* indices, and a
   `map_blocks!` kernel written for the owned form is wrong under
   `stored = true`, and still in bounds ("Index conventions").
