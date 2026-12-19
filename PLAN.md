@@ -642,13 +642,13 @@ components and groups* under "Variables and their symmetries" in
 
 ### M26 — Checkpoints back in TreeAMR
 
-*(Proposed 2026-12-15 at Erik's request and revised 2026-12-19; nothing
-is decided yet. Open questions are marked **(open)**, and proposed
-answers **(proposed)**.)* The checkpoints left TreeAMR for TreeIOHDF5 in
-0.2.0 (2026-10-08), to make TreeAMR smaller and drop its HDF5 weak
-dependency, its `CRC32c` dependency and its `__init__`
-([HISTORY.md](HISTORY.md#code-structure)). The split has proved tight
-rather than loose:
+*(Proposed 2026-12-15 at Erik's request, revised 2026-12-19, and decided
+the same day: Erik accepted every answer the revision proposed, the
+patch release 0.4.2 among them. Step 1 is under way.)* The
+checkpoints left TreeAMR for TreeIOHDF5 in 0.2.0 (2026-10-08), to make
+TreeAMR smaller and drop its HDF5 weak dependency, its `CRC32c`
+dependency and its `__init__` ([HISTORY.md](HISTORY.md#code-structure)).
+The split has proved tight rather than loose:
 - **Lockstep releases.** TreeIOHDF5 uses the companion interface and
   pins exact TreeAMR versions ("Companion interface" in
   [CODE.md](CODE.md#companion-interface)). In the ten weeks since the
@@ -714,67 +714,65 @@ removed.
   loading, and a new file records TreeAMR's version only.
 - The functions' behaviour and keywords.
 
-**Without HDF5.** **(proposed)** A fallback method of each stub that
-throws an `ArgumentError` saying to load HDF5, in place of the error
-hint that needed `__init__`; the extension's methods are more specific
-and take precedence (step 1).
+**Without HDF5.** A fallback method of each stub that throws an
+`ArgumentError` saying to load HDF5, in place of the error hint that
+needed `__init__`; the extension's methods are more specific and take
+precedence (step 1).
 
-**The release.** **(open)** 0.5, as first proposed, or a 0.4 patch
-release. **(proposed)** The patch release, 0.4.2: adding exports breaks
-nothing, and the exact pin makes it safe, because no TreeIOHDF5 release
-up to 0.2.14 lists the new version, so the resolver never loads an old
-TreeIOHDF5, whose functions would clash with TreeAMR's, beside it. With
-TreeIOHDF5's last release (below) at 0.2.15, all four downstreams, whose
-bounds admit TreeAMR 0.4.2 and TreeIOHDF5 0.2.15, pick both up without
-a change of their own.
+**The release.** A 0.4 patch release, 0.4.2, rather than 0.5 as first
+proposed: adding exports breaks nothing, and the exact pin makes it
+safe, because no TreeIOHDF5 release up to 0.2.14 lists the new version,
+so the resolver never loads an old TreeIOHDF5, whose functions would
+clash with TreeAMR's, beside it. With TreeIOHDF5's last release (below)
+at 0.2.15, all four downstreams, whose bounds admit TreeAMR 0.4.2 and
+TreeIOHDF5 0.2.15, pick both up without a change of their own.
 
-**TreeIOHDF5 afterwards.** **(proposed)** A last release, 0.2.15, that
-depends on TreeAMR and HDF5, re-exports TreeAMR's five functions (the
-same bindings, so `using TreeAMR, TreeIOHDF5` has no clash) and says it
-is deprecated, bounded by an ordinary `TreeAMR = "0.4.x"` with `x` the
-new release, since it then uses exports only. Then the repository is
-archived. Applications drop the dependency at their own pace.
-Alternative: retire it with no last release, which forces every
-downstream to change before it takes the new TreeAMR.
+**TreeIOHDF5 afterwards.** A last release, 0.2.15, that depends on
+TreeAMR and HDF5, re-exports TreeAMR's five functions (the same
+bindings, so `using TreeAMR, TreeIOHDF5` has no clash) and says it is
+deprecated, bounded by an ordinary `TreeAMR = "0.4.x"` with `x` the new
+release, since it then uses exports only. Then the repository is
+archived. Applications drop the dependency at their own pace. (Retiring
+it with no last release would force every downstream to change before it
+takes the new TreeAMR.)
 
-**The companion interface.** **(proposed)** With no companion left, the
-section "Companion interface" in `CODE.md` and its exact-version lists
-go, its reasons recorded in `HISTORY.md`, and the names it lists become
-ordinary internals; the rule in `CLAUDE.md` keeps the physics packages'
-half ("exported and `public` names only"). A future companion would
-bring the arrangement back with it. TreeIOHDF5's precedent argues for
-not making one: the point-interpolation package was not split off for
-the same reason ([HISTORY.md](HISTORY.md#code-structure)).
+**The companion interface.** With no companion left, the section
+"Companion interface" in `CODE.md` and its exact-version lists go, its
+reasons recorded in `HISTORY.md`, and the names it lists become ordinary
+internals; the rule in `CLAUDE.md` keeps the physics packages' half
+("exported and `public` names only"). A future companion would bring the
+arrangement back with it. TreeIOHDF5's precedent argues for not making
+one: the point-interpolation package was not split off for the same
+reason ([HISTORY.md](HISTORY.md#code-structure)).
 
-**The suite's budget.** TreeIOHDF5's local run took 294 s on
-2026-12-04 against its own 300, and TreeAMR's local run is already over
-its five minutes (7 min measured). **(proposed)** The quick tier takes
-the device round trip (7 s at one thread in TreeIOHDF5's run), the
-refusal of a communicator without a verb (1 s) and the core of the round
-trip, over centerings and face kinds with the fixtures, at most 30 s;
-the rest of `checkpoint_tests.jl` is marked `@tier :gate`, and the
-restarts, the geometry, the components and the MPI checkpoint workload
-go to the gate tier as files. HDF5 enters `test/Project.toml`; the rule
-"the test environment must not gain a device package" is unaffected.
+**The suite's budget.** TreeIOHDF5's local run took 294 s on 2026-12-04
+against its own 300, and TreeAMR's local run is already over its five
+minutes (7 min measured). The quick tier takes the device round trip (7
+s at one thread in TreeIOHDF5's run), the refusal of a communicator
+without a verb (1 s) and the core of the round trip, over centerings and
+face kinds with the fixtures, at most 30 s; the rest of
+`checkpoint_tests.jl` is marked `@tier :gate`, and the restarts, the
+geometry, the components and the MPI checkpoint workload go to the gate
+tier as files. HDF5 enters `test/Project.toml`; the rule "the test
+environment must not gain a device package" is unaffected.
 
-**The MPI workload.** **(proposed)** TreeIOHDF5's workload stays a
-workload of its own, `test/checkpoint_mpi_workload.jl`, rather than
-merging into `test/mpi_workload.jl`: it loads HDF5, its runs wait on one
-another's files, and it is the gate tier's, while `mpi_workload.jl` is
-in the quick tier. Both stay self-contained and deterministic, and they
-share `test/mpi_jobs.jl`.
+**The MPI workload.** TreeIOHDF5's workload stays a workload of its own,
+`test/checkpoint_mpi_workload.jl`, rather than merging into
+`test/mpi_workload.jl`: it loads HDF5, its runs wait on one another's
+files, and it is the gate tier's, while `mpi_workload.jl` is in the
+quick tier. Both stay self-contained and deterministic, and they share
+`test/mpi_jobs.jl`.
 
-**History.** **(proposed)** The files are copied, not merged with their
-git history: the first commit names TreeIOHDF5's commit it copies, and
-the history stays readable in TreeIOHDF5's archived repository.
+**History.** The files are copied, not merged with their git history:
+the first commit names TreeIOHDF5's commit it copies, and the history
+stays readable in TreeIOHDF5's archived repository.
 
 **How it is built.** Steps 1–5 are one pull request against `main`, one
 commit or more per step, so that `main` never has the checkpoints half
 moved; steps 6 and 7 check it; step 8 is a pull request in TreeIOHDF5;
-step 9 the releases. The answers marked **(proposed)** above are taken
-as the plan; Erik's decisions replace them before step 1 starts. The
-source is TreeIOHDF5's `main` at the time (be81e82 at 0.2.14); a
-TreeIOHDF5 change merged after it is carried over before step 5 ends.
+step 9 the releases. The source is TreeIOHDF5's `main` at the time
+(be81e82 at 0.2.14); a TreeIOHDF5 change merged after it is carried over
+before step 5 ends.
 
 1. **The extension and the exports.**
    - `Project.toml`: `HDF5 = "0.17"` under `[weakdeps]` and
