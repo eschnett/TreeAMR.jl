@@ -5,9 +5,11 @@
 # here), its `main` as GitHub has it (a local checkout can be behind),
 # with `[sources]` entries in its `Project.toml` and `test/Project.toml`
 # naming this checkout by a relative path (SimLaunch refuses an absolute
-# one, which would name the laptop on the site), and for TreeHydro also
-# the TreeIOHDF5 checkout it is to be released with when no registered
-# TreeIOHDF5 accepts this checkout's version:
+# one, which would name the laptop on the site), and for a downstream
+# that still depends on TreeIOHDF5 also the TreeIOHDF5 checkout it is to
+# be released with when no registered TreeIOHDF5 accepts this checkout's
+# version (its last release, 0.2.15, re-exports TreeAMR's checkpoint
+# functions; M26):
 #
 #     git -C ~/src/jl/TreeWave fetch origin
 #     git -C ~/src/jl/TreeWave archive origin/main | tar -x -C <copy>

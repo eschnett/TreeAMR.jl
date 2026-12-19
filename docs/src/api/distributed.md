@@ -8,8 +8,8 @@ to writing a distributed application is
 [Running distributed](@ref) on the home page. Everything a serial run
 does works across ranks: the ghost exchange for every centering, the
 interface restriction, the reductions, the regrid with the
-repartitioning it implies, and point interpolation; checkpoints too,
-through the companion package TreeIOHDF5.
+repartitioning it implies, and point interpolation; checkpoints too
+(see [Over MPI](@ref)).
 
 A distributed run loads MPI.jl beside TreeAMR, which loads the package's
 MPI extension, and passes its communicator to the forest:
@@ -80,7 +80,7 @@ TreeAMR.allgatherv
 
 Not public: the verbs the package uses for itself — the all-to-all of
 point interpolation, the messages of the exchange, and the two that
-only TreeIOHDF5's checkpoints use. Their messages travel on the
+only the checkpoints use. Their messages travel on the
 package's own duplicate of the application's communicator, so a
 message an application sent there could match one of the package's.
 

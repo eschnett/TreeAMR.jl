@@ -49,7 +49,7 @@
 # since under `Pkg.test` the tests run in a sandbox.
 #
 # The checkpoints, with their cross loads between rank counts, are
-# TreeIOHDF5's, and its own MPI test runs them. Where the jobs start is
+# `checkpoint_mpi_workload.jl`'s, which `checkpoint_mpi_tests.jl` runs. Where the jobs start is
 # `mpi_jobs.jl`'s: at the start of the suite where
 # the machine has room for the three jobs beside it. Otherwise they all
 # start here, at once where there is room for them (this file run on its

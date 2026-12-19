@@ -111,7 +111,7 @@ end
     # The patches form must not change a forest that has nothing to glue,
     # and the brick form must not change at all: its connectivity is the
     # singleton, and its digest is the hash it was before M17, so that the
-    # ranks of a run and a TreeIOHDF5 checkpoint see the same forest.
+    # ranks of a run and a checkpoint see the same forest.
     roots = ntuple(d -> d + 1, D)
     extents = ntuple(d -> (-1, roots[d] - 1), D)
     reflecting = ntuple(d -> (d == 1, false), D)

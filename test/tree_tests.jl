@@ -314,7 +314,7 @@ end
 end
 
 @testset "A forest rebuilt from its own leaves is the same forest: D=$D" for D in (1, 2, 3)
-    # Guards the restore path (a TreeIOHDF5 checkpoint, MPI ranks): a
+    # Guards the restore path (a checkpoint, MPI ranks): a
     # valid list refused or altered, a forest aliasing the caller's
     # vector, a check that accepts a list the geometric oracle says does
     # not tile the brick, and a balance verdict that disagrees with the

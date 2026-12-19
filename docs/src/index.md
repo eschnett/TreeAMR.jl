@@ -41,10 +41,11 @@ M9a added checkpoint and restart, ahead of MPI because long runs need to
 resume before they need more nodes: `save_checkpoint` writes the
 forest, the evolved field sets and the application's own plain data to
 one HDF5 file, and `load_checkpoint` reads them into a fresh
-process, which continues bit for bit at any thread count. Since TreeAMR
-0.2 they are the companion package
-[TreeIOHDF5](https://github.com/eschnett/TreeIOHDF5.jl), loaded with
-`using TreeIOHDF5`.
+process, which continues bit for bit at any thread count. They load
+with `using HDF5`, a weak dependency (see [Checkpoint and
+restart](api/io.md)); from TreeAMR 0.2.0 to 0.4.1 they were the
+companion package [TreeIOHDF5](https://github.com/eschnett/TreeIOHDF5.jl),
+whose files load unchanged.
 
 M7 added MPI: one forest runs over many processes,
 `Forest(…; comm = MPI.COMM_WORLD)`, with the forest replicated on every
@@ -127,6 +128,7 @@ reference, one page per layer — [Tree and geometry](api/tree.md),
 [Storage](api/storage.md), [Ghost exchange and conservation](api/exchange.md),
 [ODE coupling](api/ode.md), [Regridding](api/regrid.md),
 [Point interpolation](api/interpolate.md),
+[Checkpoint and restart](api/io.md),
 [Distributed meshes](api/distributed.md)
 and [Internals](api/internals.md) — with an
 [Index](api/genindex.md) of every documented name.
@@ -1137,8 +1139,8 @@ at a time:
   [`volume_weighted_norm`](@ref) and [`total_mass`](@ref);
 - [`regrid!`](@ref) and [`adapt_to_initial_data!`](@ref);
 - [`interpolate`](@ref) and [`interpolate!`](@ref);
-- TreeIOHDF5's `save_checkpoint`, `write_plain` in its do-block, and
-  `load_checkpoint(path; comm)`.
+- [`save_checkpoint`](@ref), [`write_plain`](@ref) in its do-block, and
+  [`load_checkpoint`](@ref)`(path; comm)`.
 
 What touches only this rank's blocks is local: [`fill_by_coordinates!`](@ref),
 [`statevector`](@ref), [`scatter!`](@ref) and [`gather!`](@ref),
@@ -1204,8 +1206,7 @@ than calling them yourself.
 rank's points to the ranks that own them and the values back: every
 rank passes the same field set and arguments and its own points, any
 number of them or none, and gets the values of its own points in its
-own order. Checkpoints over MPI are TreeIOHDF5's; its documentation says how
-they are distributed.
+own order. How checkpoints are distributed is under [Over MPI](@ref).
 
 
 **Devices.** Field sets on a device work the same way. Their message

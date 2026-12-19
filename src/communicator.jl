@@ -215,10 +215,9 @@ alltoallv(comm::Communicator, sendbuf::AbstractVector, sendcounts) =
 
 Rank `root`'s vector `v`, on every rank: collective. The other ranks pass
 a vector of the same element type, whose contents are ignored (an empty
-one will do); the length is sent first. A checkpoint load of
-TreeIOHDF5 broadcasts the index file's image this way, so that only one
-process opens the file ("Checkpoints without parallel I/O" in its
-`CODE.md`).
+one will do); the length is sent first. A checkpoint load broadcasts
+the index file's image this way, so that only one process opens the
+file ("Checkpoints without parallel I/O" in `CODE.md`).
 """
 function bcast(::SerialCommunicator, v::AbstractVector, root::Integer)
     root == 0 || no_peer(root)
@@ -230,7 +229,7 @@ bcast(comm::Communicator, v::AbstractVector, root::Integer) = missing_verb(comm,
     commnodes(comm) -> Int
 
 The number of shared-memory nodes the ranks of `comm` run on:
-collective. A TreeIOHDF5 checkpoint saved with `io = :node` has one I/O
+collective. A checkpoint saved with `io = :node` has one I/O
 process per node. Over MPI it is the number of groups that
 `MPI_Comm_split_type(MPI_COMM_TYPE_SHARED)` forms; serially 1.
 """

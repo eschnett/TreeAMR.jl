@@ -42,8 +42,8 @@
 # interpolated across a glue, on the kinked torus; from AMR-13 on the
 # public collectives, as an application calls them; from M21 on a brick's
 # seams written as turned glue entries, against the seams; from M25 on a
-# chart group on the five-patch disk. The checkpoints moved to
-# TreeIOHDF5, whose own workload runs them.
+# chart group on the five-patch disk. The checkpoints are a workload of
+# their own, `checkpoint_mpi_workload.jl`, since M26.
 
 using TreeAMR
 using MPI: MPI

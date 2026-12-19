@@ -644,14 +644,14 @@ components and groups* under "Variables and their symmetries" in
 
 *(Proposed 2026-12-15 at Erik's request, revised 2026-12-19, and decided
 the same day: Erik accepted every answer the revision proposed, the
-patch release 0.4.2 among them. Steps 1 and 2 are done, 2026-12-19.)*
-The checkpoints left TreeAMR for TreeIOHDF5 in 0.2.0 (2026-10-08), to
-make TreeAMR smaller and drop its HDF5 weak dependency, its `CRC32c`
+patch release 0.4.2 among them. Steps 1–3 are done, 2026-12-19.)* The
+checkpoints left TreeAMR for TreeIOHDF5 in 0.2.0 (2026-10-08), to make
+TreeAMR smaller and drop its HDF5 weak dependency, its `CRC32c`
 dependency and its `__init__` ([HISTORY.md](HISTORY.md#code-structure)).
 The split has proved tight rather than loose:
 - **Lockstep releases.** TreeIOHDF5 uses the companion interface and
-  pins exact TreeAMR versions ("Companion interface" in
-  [CODE.md](CODE.md#companion-interface)). In the ten weeks since the
+  pins exact TreeAMR versions ("Companion interface" in `CODE.md` until
+  M26; [HISTORY.md](HISTORY.md#code-structure)). In the ten weeks since the
   split it has made 26 releases (0.1.1 to 0.2.14); 13 of them changed
   nothing in `src/` and only appended a TreeAMR version to the list,
   among them the last five.

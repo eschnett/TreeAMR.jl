@@ -80,9 +80,10 @@ TreeAMR.jl is a Julia package: a tree-based (octree-style) block-structured
 AMR mesh — storage, ghost exchange, inter-grid operators, regridding — with
 **no physics**. `CODE.md` is the authoritative design document; the status
 is at its top, in `README.md` and in `docs/src/index.md`, and the next
-milestone in `PLAN.md`. Checkpoints are the companion package
-TreeIOHDF5 (`~/src/jl/TreeIOHDF5`), which uses TreeAMR's internals and
-pins exact TreeAMR versions (`CODE.md`, "Companion interface").
+milestone in `PLAN.md`. Checkpoints are TreeAMR's HDF5 extension
+(`CODE.md`, "Checkpoint and restart"); from 0.2.0 to 0.4.1 they were
+the companion package TreeIOHDF5 (`~/src/jl/TreeIOHDF5`), which M26
+brought back (`HISTORY.md`, "Code structure").
 
 ## Commands
 
@@ -114,8 +115,8 @@ minutes (TESTING.md):
 TREEAMR_TEST_BACKEND=metal TREEAMR_TEST_DEVICE_ONLY=1 julia --project=<env> test/runtests.jl gpu_tests checkpoint_device_tests
 ```
 
-**Not on the laptop**: the gate tier, a downstream's or the companion's
-suite, and benchmarks. They are cluster jobs. While developing, run the
+**Not on the laptop**: the gate tier, a downstream's suite, and
+benchmarks. They are cluster jobs. While developing, run the
 test files of what you changed, by name (below), under the same budget
 and lock.
 
@@ -139,7 +140,7 @@ GitHub runs the quick tier on a pull request and on `main`, and the gate
 tier on a schedule (`CODE.md`, "Tests", *CI and coverage*). TreeAMR has
 no test that only the full tier holds; its full run is the gate's two
 jobs, `jobs/mpi-gpu.toml`'s device tests on four GPUs, and the
-downstream and companion suites below.
+downstream suites below.
 
 **The suite is compilation-bound, not kernel-bound**, so do not try to
 shorten it by making the kernels faster (`CODE.md`, "Tests", has the
@@ -261,14 +262,6 @@ operators, because it is the only place conservation at coarse-fine
 faces is exercised by a real scheme rather than by Burgers in `test/`.
 Each downstream runs its gate tier, which the spec names. What each
 downstream calls is under "Downstream applications" in `CODE.md`.
-
-Companion checks, the same way. A pull request that changes the
-companion interface, and any release before it is tagged, runs
-TreeIOHDF5's suite (`~/src/jl/TreeIOHDF5`) against the commit: its
-`Project.toml` and `test/Project.toml` locate TreeAMR through `[sources]`
-until the version is registered, and its `[compat]` lists the exact
-TreeAMR versions it accepts, so it needs a release of its own with the
-new version appended ("Companion interface" in `CODE.md`).
 
 Thread scaling (`bench/threads.jl`, driven by `bench/scan.sh`, which
 takes a list of thread counts and prints a speedup table). Sizes come
@@ -533,11 +526,10 @@ the one that says why.
   block-shaped CPU launch in `src/` goes through `launch_by_owner!`, and
   a new host loop over blocks through `threaded_chunks` ("What one
   process loses").
-- **Physics packages use the exported and `public` names only;
-  companion packages pin exact TreeAMR versions.** A name or field of
-  the companion interface that changes is a change for TreeIOHDF5: run
-  its suite before a release, and release it with the new version
-  appended to its `[compat]` list ("Companion interface").
+- **Physics packages use the exported and `public` names only**, which
+  semantic versioning covers ("Downstream applications"). There is no
+  companion package any more: the checkpoints, the one that used
+  internals, are TreeAMR's own again (M26).
 - **Every forest mutation is collective.** Any new check that can fire
   on some ranks only goes through `collective_checks`. Do not add a
   field to `Forest`: put mutable state in `ForestState` ("Distributed

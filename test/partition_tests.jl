@@ -212,7 +212,7 @@ end
     @test_throws "no peer 1" isend(comm, [1.0], 1, 0)
     @test_throws "no peer 0" irecv(comm, [1.0], 0, 0)
     @test waitall(comm, []) === nothing
-    # The two verbs only TreeIOHDF5's checkpoints use (companion interface).
+    # The two verbs only the checkpoints use (`ext/TreeAMRHDF5Ext.jl`).
     @test bcast(comm, UInt8[1, 2], 0) == UInt8[1, 2]
     @test_throws "no peer 1" bcast(comm, UInt8[], 1)
     @test commnodes(comm) == 1

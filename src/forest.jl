@@ -242,7 +242,7 @@ Without `leaves` the forest starts as its unrefined roots. With it, it
 starts from that leaf list instead — keys in curve order, as
 `forest.leaves` holds them — which is copied rather than aliased, and
 the new forest is at [`generation`](@ref) 0. That is how a checkpoint
-package such as TreeIOHDF5 restores a forest. Everything
+restores a forest ([`load_checkpoint`](@ref)). Everything
 built over a forest trusts its leaves, so the list is refused unless
 every key lies in the brick, the keys strictly increase, they tile the
 brick exactly — no gap, no overlap — and they are 2:1 balanced and, on a
@@ -1433,7 +1433,7 @@ function digest_verdict(digests::Vector{ForestDigest}, what::AbstractString,
         "`outside`; for GhostSchedule of a set interpolated across a glue, the glue " *
         "order and the atlas, compared by `hash` — an atlas holding an array or " *
         "mutable state hashes by identity, differently in every process, and needs " *
-        "a `Base.hash` method over its values; for TreeIOHDF5's save_checkpoint and " *
+        "a `Base.hash` method over its values; for save_checkpoint and " *
         "load_checkpoint, " *
         "the path and every keyword but `data`, and for write_plain the item's " *
         "name), since a rank computes the data it sends with its own stencils and " *
