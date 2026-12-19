@@ -7,6 +7,8 @@
 # The helper files every test process includes, in this order: the
 # oracles and the two test applications first, then the definitions split
 # off from test files (`helpers/`), which call nothing at include time.
+# `helpers/checkpoint.jl` loads HDF5, and with it TreeAMR's HDF5
+# extension, which costs a process 0.2–0.4 s (the laptop, 2026-12-19).
 const TEST_HELPERS = ["oracles.jl", "ghost_oracles.jl", "wave.jl", "burgers.jl",
                       "helpers/ghost.jl", "helpers/centering.jl", "helpers/reflect.jl",
                       "helpers/rotate.jl", "helpers/interpolate.jl",
@@ -14,7 +16,7 @@ const TEST_HELPERS = ["oracles.jl", "ghost_oracles.jl", "wave.jl", "burgers.jl",
                       "helpers/regrid_exchange.jl", "helpers/state.jl",
                       "helpers/walls.jl", "helpers/patch.jl", "helpers/glue.jl",
                       "helpers/ball.jl", "helpers/seam.jl", "helpers/pending.jl",
-                      "helpers/tables.jl"]
+                      "helpers/tables.jl", "helpers/checkpoint.jl"]
 
 # Every test file in the order a single process runs them, each a
 # `testfile`: its seconds at one thread, the first tier that runs it, and
@@ -67,9 +69,19 @@ const TEST_FILES = [testfile("tree_tests", 18),
                     testfile("burgers_tests", 56),
                     testfile("imex_tests", 25, :gate),
                     testfile("type_tests", 115, :gate),
+                    # The checkpoint files (M26): the laptop's seconds of
+                    # 2026-12-19, one process, times 2.5, until a gate run
+                    # measures them.
+                    testfile("checkpoint_tests", 180),
+                    testfile("checkpoint_restart_tests", 80, :gate),
+                    testfile("checkpoint_geometry_tests", 135, :gate),
+                    testfile("checkpoint_components_tests", 25, :gate),
+                    testfile("checkpoint_device_tests", 40),
+                    testfile("checkpoint_partition_tests", 10),
                     testfile("runner_tests", 15; spawns=true),
                     testfile("thread_tests", 218; spawns=true),
                     testfile("mpi_tests", 45; spawns=true),
+                    testfile("checkpoint_mpi_tests", 475, :gate; spawns=true),  # M26
                     testfile("gpu_tests", 309, :gate)]
 
 # The cores set aside for the process that runs the files with

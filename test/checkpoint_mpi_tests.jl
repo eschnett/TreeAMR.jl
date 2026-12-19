@@ -1,82 +1,44 @@
-# Checkpoints over MPI.
+# Checkpoints over MPI (M7 step 6 and 6b; TreeIOHDF5's from TreeAMR 0.2.0
+# to 0.4.1, back since M26), in the gate tier.
 #
-# `test/mpi_workload.jl` runs the cases of TreeAMR's MPI workload that
+# `checkpoint_mpi_workload.jl` runs the cases of `mpi_workload.jl` that
 # end in a checkpoint — a rank with no blocks, a rotating quadrant with a
 # set that turns into itself and a `RotationPair`, a single leaf at the
-# axis, an element set beside a cell set, and both over a forest of
-# patches — and then a run
-# checkpointed after a regrid, with a part file per rank, per I/O group
-# and per node, continued from each, the files of
-# the earlier runs, written at other rank counts, loaded and continued,
-# and every refusal a distributed checkpoint makes. It prints digests of
-# what it saved and loaded. Run serially in this process it is the
-# reference; run under `mpiexec` at two and three ranks it must print the
-# same lines, byte for byte, except the floating-point sums, which are
-# promised to roundoff only.
+# axis, an element set beside a cell set, both over a forest of patches,
+# and a set interpolated across a glue — and then a run checkpointed
+# after a regrid, with a part file per rank, per I/O group and per node,
+# continued from each, the files of the earlier runs, written at other
+# rank counts, loaded and continued, and every refusal a distributed
+# checkpoint makes. It prints digests of what it saved and loaded. Run
+# serially in this process it is the reference; run under `mpiexec` at
+# two and three ranks it must print the same lines, byte for byte,
+# except the floating-point sums, which are promised to roundoff only.
 #
-# The ranks run one thread each: a CI runner has three or four cores,
-# and MPICH polls while it waits, so two threads a rank at three ranks
-# would oversubscribe it (TreeAMR's HISTORY.md, "What an MPI test
-# costs"). The
-# launcher is `MPI.mpiexec()` of this process, so that the ranks load
-# the MPI binary this process's preferences select — MPICH_jll by
-# default, MPIABI_jll where a `LocalPreferences.toml` in the load path
-# says so — and the project is the *active* one, as in `thread_tests.jl`,
-# since under `Pkg.test` the tests run in a sandbox.
-#
-# The checkpoints go to one directory for every run: a file saved at
-# three ranks is loaded at two, at one (over `MPI.COMM_SELF` inside the
-# two-rank run) and serially, and the serial file at three; each
-# continuation must print the uninterrupted run's digests. A run that
-# loads another's files waits for that run's marker
+# The ranks run one thread each, as `mpi_tests.jl`'s do, and the launcher
+# is `MPI.mpiexec()` of this process (`launch_checkpoint_workload` in
+# `mpi_jobs.jl`, which says why). The checkpoints go to one directory for
+# every run: a file saved at three ranks is loaded at two, at one (over
+# `MPI.COMM_SELF` inside the two-rank run) and serially, and the serial
+# file at three; each continuation must print the uninterrupted run's
+# digests. A run that loads another's files waits for that run's marker
 # (`TREEAMR_CHECKPOINT_FROM`), so the runs need not follow one another.
 # Both jobs start here, beside the serial reference, where the core
 # budget has room for them (`concurrent_launches` in `mpi_jobs.jl`), or
-# one after the other, each after the run before it, where it has not (a
-# CI runner). There the
-# three ranks of about 2.4 GB each compiling beside the reference and
-# the suite's own process outgrew a 7 GB macOS runner, and the job missed
-# its 900 s deadline on Julia 1.13 (on `main` on 2026-10-04, and in the
-# copy-kernel change's CI on 2026-10-06); one at a time costs the
-# reference's minute or two of wall clock and keeps the three ranks from
-# competing with it on one runner.
+# one after the other, each after the run before it, where it has not.
+# The comparison of the lines is `workload_lines` and
+# `workload_mismatches`, `mpi_jobs.jl`'s too.
 
-include("mpi_jobs.jl")
-
-# The workload's lines, split into those that must agree byte for byte,
-# the floating-point sums, and the rank-count-dependent `#` lines.
-workload_lines(out) = split(out, '\n'; keepempty=false)
-
-# Every line of `out` that does not match its counterpart in `ref`: the
-# same line, or a `sum` line whose value agrees to `rtol`. `#` lines are
-# not compared.
-function workload_mismatches(ref, out; rtol=1e-12)
-    a = filter(!startswith("#"), workload_lines(ref))
-    b = filter(!startswith("#"), workload_lines(out))
-    length(a) == length(b) || return ["$(length(a)) lines against $(length(b))"]
-    bad = String[]
-    for (x, y) in zip(a, b)
-        wx, wy = split(x), split(y)
-        same = if length(wx) == 4 && wx[2] == "sum"
-            wx[1:3] == wy[1:3] &&
-                isapprox(parse(Float64, wx[4]), parse(Float64, wy[4]); rtol=rtol)
-        else
-            x == y
-        end
-        same || push!(bad, "$x  vs  $y")
-    end
-    return bad
-end
+isdefined(@__MODULE__, :MPI_JOBS) || include("mpi_jobs.jl")
 
 # The serial reference, in this process: the script in a module of its
 # own, printing into a buffer it finds there. It loads no other run's
 # files.
-function serial_workload(dir)
+function serial_checkpoint_workload(dir)
     m = Module(:MPIWorkloadSerial)
     io = IOBuffer()
     Core.eval(m, :(const WORKLOAD_IO = $io))
     withenv("TREEAMR_CHECKPOINT_DIR" => dir, "TREEAMR_CHECKPOINT_FROM" => "") do
-        Base.include(m, MPI_WORKLOAD)
+        Base.include(m, CHECKPOINT_MPI_WORKLOAD)
     end
     return String(take!(io)), m, io
 end
@@ -93,15 +55,15 @@ end
     # Beside the serial reference only where the budget has room; on less
     # the three ranks start once it is done (see the header).
     room = concurrent_launches()
-    three = room ? launch_workload(3, dir; from=(1,)) : nothing
-    two = room ? launch_workload(2, dir; from=(1, 3)) : nothing
+    three = room ? launch_checkpoint_workload(3, dir; from=(1,)) : nothing
+    two = room ? launch_checkpoint_workload(2, dir; from=(1, 3)) : nothing
     serial, workload, io = try
-        serial_workload(dir)
+        serial_checkpoint_workload(dir)
     catch
         foreach(j -> j === nothing || kill(j.proc), (three, two))
         rethrow()
     end
-    three === nothing && (three = launch_workload(3, dir; from=(1,)))
+    three === nothing && (three = launch_checkpoint_workload(3, dir; from=(1,)))
     lines = workload_lines(serial)
     @test first(lines) == "# ranks 1"
     # Checkpoints (steps 6 and 6b): the restarted runs, from each of the
@@ -182,7 +144,7 @@ end
 
     outs = Dict{Int,String}()
     outs[3] = finish_workload(three; others=two === nothing ? () : (two,))
-    two === nothing && (two = launch_workload(2, dir; from=(1, 3)))
+    two === nothing && (two = launch_checkpoint_workload(2, dir; from=(1, 3)))
     outs[2] = finish_workload(two)
     for n in (3, 2)
         out = outs[n]

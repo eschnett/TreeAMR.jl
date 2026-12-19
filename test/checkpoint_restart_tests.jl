@@ -1,5 +1,5 @@
-# Restarts through regrids (TreeAMR's M9a, M12 and M14, moved here in
-# TreeAMR 0.2): a chunked driver with regrids continues from a checkpoint
+# Restarts through regrids (M9a, M12 and M14; TreeIOHDF5's from TreeAMR
+# 0.2.0 to 0.4.1, back since M26): a chunked driver with regrids continues from a checkpoint
 # exactly as it would have run on, and a unified state comes back
 # unified.
 #
@@ -60,7 +60,7 @@ function pulse_chunk(run, P)
         schedule = GhostSchedule(fs, P.ops)
         # Unified, as every stored state is: a regrid leaves the copies of
         # a shared point as the transfer left them, and the fill with the
-        # new schedule makes them one value (TreeAMR's `regrid!` recipe).
+        # new schedule makes them one value (the `regrid!` recipe).
         fill_ghosts!(fs, schedule)
     end
     return (; forest, fs, schedule, t=stop, chunk=chunk + 1)
@@ -225,7 +225,7 @@ function quadrant_rhs!(du, u, q, t)
     map_blocks!(wave_rhs_kernel!, p.fs, statearray(du, p.fs), p.fs.work, p.spacings,
                 p.valD, p.valG)
     # Ends with `unify!(du, …)`, as every right-hand side does, so that the
-    # state stays unified (TreeAMR's "Copies in a state").
+    # state stays unified ("Copies in a state" in CODE.md).
     unify!(du, p.fs, p.schedule)
     return nothing
 end

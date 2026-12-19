@@ -103,14 +103,15 @@ precompilation, which the runner cannot bound, to the same three cores:
 JULIA_NUM_PRECOMPILE_TASKS=3 julia --project=. -e 'using Pkg; Pkg.test()'
 ```
 
-The local run's device half is `gpu_tests.jl` on Metal, on the device
-only, in a scratch environment that has Metal beside the test
-dependencies (the file's header says how to make one; the test
-environment must not gain a device package). It does not count
-against the local run's five minutes (TESTING.md):
+The local run's device half is `gpu_tests.jl` and the checkpoint round
+trip through the device on Metal, on the device only, in a scratch
+environment that has Metal beside the test dependencies (the file's
+header says how to make one; the test environment must not gain a
+device package). It does not count against the local run's five
+minutes (TESTING.md):
 
 ```bash
-TREEAMR_TEST_BACKEND=metal TREEAMR_TEST_DEVICE_ONLY=1 julia --project=<env> test/runtests.jl gpu_tests
+TREEAMR_TEST_BACKEND=metal TREEAMR_TEST_DEVICE_ONLY=1 julia --project=<env> test/runtests.jl gpu_tests checkpoint_device_tests
 ```
 
 **Not on the laptop**: the gate tier, a downstream's or the companion's

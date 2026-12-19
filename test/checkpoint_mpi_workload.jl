@@ -1,16 +1,19 @@
 # The checkpoint workload of the rank-count independence test: the cases
-# of TreeAMR's `test/mpi_workload.jl` that end in a checkpoint, the
-# chunked restarts and the refusals, which moved here with the
-# checkpoints (TreeAMR 0.2). What follows is that file's description;
-# the cases not run here are TreeAMR's.
+# of `mpi_workload.jl` that end in a checkpoint, the chunked restarts and
+# the refusals. They left with the checkpoints for the companion package
+# TreeIOHDF5 in TreeAMR 0.2.0, and came back with them in M26 as a
+# workload of their own, since this one loads HDF5, its runs wait for one
+# another's files, and it is the gate tier's (`checkpoint_mpi_tests.jl`).
+# What follows is `mpi_workload.jl`'s description; the cases not run here
+# are that file's.
 #
 #
 # Run as a standalone script, it prints on rank 0 a digest of everything
 # a distributed mesh produces, in lines that must not depend on the
 # number of ranks:
 #
-#     mpiexec -n 3 julia --project=test test/mpi_workload.jl mpi
-#     julia --project=test test/mpi_workload.jl                 # serially
+#     mpiexec -n 3 julia --project=test test/checkpoint_mpi_workload.jl mpi
+#     julia --project=test test/checkpoint_mpi_workload.jl          # serially
 #
 # The field data are gathered to every rank in block order before they
 # are digested — the state vector after several time steps, and the
@@ -23,11 +26,11 @@
 # test compares them with a tolerance. Every other line must be
 # identical byte for byte. Lines starting with `#` depend on the rank
 # count — the refusals and the negative control — and are checked
-# separately by `mpi_tests.jl`.
+# separately by `checkpoint_mpi_tests.jl`.
 #
 # Without the argument `mpi` the forests are serial, which is the
-# reference; `mpi_tests.jl` runs it in its own process, into an
-# `IOBuffer` it defines as `WORKLOAD_IO`. Deliberately self-contained —
+# reference; `checkpoint_mpi_tests.jl` runs it in a module of its own,
+# into an `IOBuffer` it defines as `WORKLOAD_IO`. Deliberately self-contained —
 # its own RK4 and SSPRK3, no ODE package, no test helpers — so that a
 # rank starts in seconds. From step 4 of M7 on it regrids too: the
 # leaves and the transferred arrays after every regrid are digested
@@ -40,13 +43,14 @@
 # must print what the uninterrupted run prints; the files of other runs,
 # written at other rank counts, are loaded at this one on `#` lines
 # (`TREEAMR_CHECKPOINT_DIR`, and `TREEAMR_CHECKPOINT_FROM` for the rank
-# counts whose files to wait for and load, which lets `mpi_tests.jl` run
-# the launches at once); and the version-1 fixtures, written by the
-# shared-file writer's version, load at every rank count. From M12 on it
+# counts whose files to wait for and load, which lets
+# `checkpoint_mpi_tests.jl` run the launches at once); and the version-1
+# fixtures, written by the shared-file writer's version, load at every
+# rank count. From M12 on it
 # runs a rotating quadrant too: the wave, a set that turns into itself
 # and a `RotationPair` through a fill, a regrid, interpolation beyond the
 # seam and a checkpoint, loaded at the other rank counts as well. From
-# TreeAMR's M16 on it checkpoints an element set beside a cell set,
+# M16 on it checkpoints an element set beside a cell set,
 # loaded at every rank count with its order, and from M17 on both over a
 # forest of patches, loaded with its glue.
 
@@ -56,7 +60,6 @@ using KernelAbstractions: @kernel, @index, @Const
 using Printf: @sprintf
 using SHA: sha256
 using MultiFloats: Float32x2
-using TreeIOHDF5
 using HDF5: HDF5
 using HDF5.Filters: Shuffle, Deflate
 
@@ -67,9 +70,10 @@ const RANK = USE_MPI ? MPI.Comm_rank(MPI.COMM_WORLD) : 0
 const NRANKS = USE_MPI ? MPI.Comm_size(MPI.COMM_WORLD) : 1
 const OUT = isdefined(@__MODULE__, :WORKLOAD_IO) ? WORKLOAD_IO : stdout
 # Under MPI the checkpoints' messages are cut at 4 KiB (a test hook of
-# TreeIOHDF5; 64 MiB otherwise), so that a rank's blocks travel to its
-# I/O process, and a part's from its reader, in several messages.
-const CKPT = TreeIOHDF5
+# TreeAMR's HDF5 extension; 64 MiB otherwise), so that a rank's blocks
+# travel to its I/O process, and a part's from its reader, in several
+# messages.
+const CKPT = Base.get_extension(TreeAMR, :TreeAMRHDF5Ext)
 USE_MPI && (CKPT.MAX_MESSAGE[] = 4096)
 
 emit(words...) = (RANK == 0 && println(OUT, join(words, " ")); nothing)
@@ -165,7 +169,7 @@ function wave_rhs!(du, u, fs, sched, spacings, ::Val{D}, ::Val{G}, boundary) whe
     fill_ghosts!(fs, sched; boundary=boundary)
     map_blocks!(wave_kernel!, fs, statearray(du, fs), fs.work, spacings, Val(D), Val(G))
     # Ends with `unify!(du, …)`, as every right-hand side does, so that the
-    # state stays unified (TreeAMR's "Copies in a state").
+    # state stays unified ("Copies in a state" in CODE.md).
     unify!(du, fs, sched)
     return du
 end
@@ -582,7 +586,7 @@ function rotating_empty_case(tag)
     return nothing
 end
 
-# --- element sets (TreeAMR's M16) -------------------------------------------
+# --- element sets (M16) -------------------------------------------
 
 const OPSE = Operators(family=ElementLocal)
 
@@ -665,7 +669,7 @@ function element_cross(tag)
     return nothing
 end
 
-# --- forests of patches (TreeAMR's M17) -------------------------------------
+# --- forests of patches (M17) -------------------------------------
 
 # The annulus: four patches of `(2, 1)` roots, each glued at its high face
 # of dimension 1 to the low face of the next with the identity, so that it
@@ -732,12 +736,12 @@ function patch_cross(tag)
     return nothing
 end
 
-# --- ghosts interpolated across a glue (TreeAMR's M20) ----------------------
+# --- ghosts interpolated across a glue (M20) ----------------------
 
 # Two patches of `(2, 2)` roots glued to each other at both faces of
 # dimension 1, each wrapped along dimension 2: every face glued, so that a
 # vertex set interpolated across the glue has glued planes on every block
-# face, which its closed blocks (TreeAMR's M22) hold.
+# face, which its closed blocks (M22) hold.
 function glue_torus_of(N)
     pair(from, to) = [(from=from, to=to, map=(1, 2)), (from=to, to=from, map=(1, 2))]
     glue = [pair((1, 1, 2), (2, 1, 1)); pair((2, 1, 2), (1, 1, 1));
@@ -794,10 +798,11 @@ end
 
 # --- checkpoints (step 6 of M7) --------------------------------------------
 
-# Where the checkpoints go: `TREEAMR_CHECKPOINT_DIR`, which `mpi_tests.jl`
-# sets to one directory for the serial run and every `mpiexec` run, so
-# that each run can load what the runs before it wrote, at another rank
-# count; otherwise a fresh directory, rank 0's, named to every rank.
+# Where the checkpoints go: `TREEAMR_CHECKPOINT_DIR`, which
+# `checkpoint_mpi_tests.jl` sets to one directory for the serial run and
+# every `mpiexec` run, so that each run can load what the runs before it
+# wrote, at another rank count; otherwise a fresh directory, rank 0's,
+# named to every rank.
 function checkpoint_dir()
     dir = get(ENV, "TREEAMR_CHECKPOINT_DIR", "")
     isempty(dir) || return dir
@@ -833,7 +838,7 @@ function ck_chunk(run; steps=3)
     fill_ghosts!(fs, sched; boundary=CK_HOOK)
     if regrid!(forest, fs => sched; flags=pulse_flags(fs, 2), buffer=2, boundary=CK_HOOK)
         # Unified after the regrid, by a fill with the new mesh's schedule
-        # (TreeAMR's `regrid!` recipe).
+        # (the `regrid!` recipe).
         fill_ghosts!(fs, GhostSchedule(fs, OPS4); boundary=CK_HOOK)
     end
     return (; forest, fs, t=t + steps * dt, chunk=chunk + 1)
@@ -1187,13 +1192,13 @@ function main()
     # leaves every rank but one without blocks.
     rotating_case("Q2")
     rotating_empty_case("QE2")
-    # An element set beside a cell set (TreeAMR's M16), saved after a
+    # An element set beside a cell set (M16), saved after a
     # fill and loaded at this rank count and the others.
     element_case("EC")
-    # An element set and a cell set over a forest of patches (TreeAMR's
-    # M17), the annulus, saved and loaded at this rank count and the others.
+    # An element set and a cell set over a forest of patches (M17), the
+    # annulus, saved and loaded at this rank count and the others.
     patch_case("PC")
-    # A set interpolated across a glue (TreeAMR's M20).
+    # A set interpolated across a glue (M20).
     glue_case("GC")
     # Checkpoints: saved and loaded at this rank count, and the files of
     # the runs before this one loaded at it.

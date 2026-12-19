@@ -1,12 +1,18 @@
 # What the checkpoint test files share (`checkpoint_tests.jl`,
-# `restart_tests.jl`, `geometry_tests.jl`): the packages they read files
-# with, the editing of a saved file that makes the refusals happen, and
-# where a serial checkpoint keeps its data. Every test process includes
-# it after TreeAMR's oracles and test applications (`TEST_HELPERS` in
-# `test_groups.jl`); it calls nothing at include time.
+# `checkpoint_restart_tests.jl`, `checkpoint_geometry_tests.jl` and the
+# others): the packages they read files with, the extension that
+# implements the checkpoints, the editing of a saved file that makes the
+# refusals happen, and where a serial checkpoint keeps its data. Every
+# test process includes it after TreeAMR's oracles and test applications
+# (`TEST_HELPERS` in `test_groups.jl`); it calls nothing at include time
+# but the loading of HDF5, which loads the extension.
 
 using HDF5
 using MultiFloats: Float32x2
+
+# TreeAMR's HDF5 extension, whose internals and test hooks (`FAIL_PART`,
+# `OPEN_LOG`, `MAX_MESSAGE`) the tests reach through it.
+const CKPT = Base.get_extension(TreeAMR, :TreeAMRHDF5Ext)
 
 # Open a copy of `path` for writing and let `edit!` change it, the way a
 # newer writer, or damage, would have: this is how the refusals are made

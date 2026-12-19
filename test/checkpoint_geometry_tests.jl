@@ -1,5 +1,5 @@
-# Checkpoints of the forests and sets beyond a brick of cells (TreeAMR's
-# M12, M14, M16, M17, M20 and M21): a rotating quadrant with a set that
+# Checkpoints of the forests and sets beyond a brick of cells (M12, M14,
+# M16, M17, M20 and M21): a rotating quadrant with a set that
 # turns into itself and a `RotationPair`, a half turn, element sets beside
 # cell sets, and forests of patches with their glue, a symmetry of their
 # own, a set interpolated across a glue and the seven-patch ball. Each
@@ -104,7 +104,7 @@ end
     @test bytes(b′.work) == bytes(b.work)
 end
 
-# Element sets (TreeAMR's M16): an element-centered set beside a cell set
+# Element sets (M16): an element-centered set beside a cell set
 # in one file, over a forest refined once at a corner, so that every set
 # has coarse-fine faces. One case a dimension, the element type and the
 # face kinds rotating: periodic in `Float64`, a reflecting wall with
@@ -303,7 +303,7 @@ end
     @test_throws "so the field set needs `rotation`" load_checkpoint(mapless)
 end
 
-# --- half turns (TreeAMR's M14) -------------------------------------------------
+# --- half turns (M14) ----------------------------------------------------------
 #
 # A half-turn seam is saved as its pair under its own feature, and every
 # field set's `halfturn` map with it; a reader that drops either loads the
@@ -391,13 +391,13 @@ end
     @test_throws "so the field set needs `halfturn`" load_checkpoint(mapless)
 end
 
-# --- forests of patches (TreeAMR's M17) -----------------------------------------
+# --- forests of patches (M17) --------------------------------------------------
 #
 # A forest of patches is saved as its patches and its glue table under the
 # feature `patches`, in place of `brick`; a reader that lost the glue would
 # load every glued face as an outer one, and one that misread a map would
 # turn the data across it, which only the next fill would show. The
-# forests are those of TreeAMR's `test/patch_tests.jl`: the annulus, two
+# forests are those of `patch_tests.jl`: the annulus, two
 # patches with swapped and reversed axes, and the cubed sphere.
 
 # Both directions of the gluing of face `from` to face `to` by the signed
@@ -428,35 +428,10 @@ swapped_pair(::Type{T}; N=4) where {T} =
     Forest{T}([(roots=(2, 3),), (roots=(3, 2), extents=((5, 8), (-2, 0)))]; N=N,
               glue=glue_both((1, 1, 2), (2, 2, 2), (-2, -1)))
 
-# The six faces of the cube `[-1, 1]³`, each a patch `(ξ, η, r)` over
-# `[-1, 1]² × [1, 2]`, with the frame `(n, u, v)` its point `n + ξ u + η v`
-# is placed by, and the glue derived from the frames (as in TreeAMR's
-# `test/patch_tests.jl`, which says how). It has patch corners, so only an
-# element set runs.
-const CUBE_FRAMES = (([1, 0, 0], [0, 1, 0], [0, 0, 1]),
-                     ([-1, 0, 0], [0, 0, 1], [0, 1, 0]),
-                     ([0, 1, 0], [0, 0, 1], [1, 0, 0]),
-                     ([0, -1, 0], [-1, 0, 0], [0, 0, 1]),
-                     ([0, 0, 1], [1, 0, 0], [0, 1, 0]),
-                     ([0, 0, -1], [0, 1, 0], [-1, 0, 0]))
-
-function cubed_sphere_glue()
-    glue = []
-    for (p, (n, u, v)) in enumerate(CUBE_FRAMES), d in 1:2, s in 1:2
-        a = (u, v)
-        q = findfirst(f -> f[1] == (s == 2 ? 1 : -1) .* a[d], CUBE_FRAMES)
-        aq = CUBE_FRAMES[q][2:3]
-        d2, s2 = only((d2, s2) for d2 in 1:2 for s2 in 1:2
-                      if (s2 == 2 ? 1 : -1) .* aq[d2] == n)
-        t, t2 = 3 - d, 3 - d2
-        σ = Base.setindex(Base.setindex((0, 0, 3),
-                                        (s2 == 1 ? 1 : -1) * (s == 2 ? 1 : -1) * d2, d),
-                          (a[t] == aq[t2] ? 1 : -1) * t2, t)
-        push!(glue, (from=(p, d, s), to=(q, d2, s2), map=σ))
-    end
-    return glue
-end
-
+# The cubed sphere: the six faces of the cube `[-1, 1]³`, each a patch
+# `(ξ, η, r)` over `[-1, 1]² × [1, 2]`, glued by `cubed_sphere_glue` from
+# the frames `CUBE_FRAMES` (`helpers/patch.jl`), in geometry type `T`. It
+# has patch corners, so only an element set runs.
 cubed_sphere(::Type{T}; N=4) where {T} =
     Forest{T}([(roots=(2, 2, 1), extents=((-1, 1), (-1, 1), (1, 2))) for _ in 1:6]; N=N,
               glue=cubed_sphere_glue())
@@ -470,9 +445,8 @@ function refine_first!(forest)
     return forest
 end
 
-const PATCH_OPS = Operators(prolongation=2, restriction=2)
-const PATCH_ELEMENT_OPS = Operators(family=ElementLocal)
-patch_ops(fs) = fs.P > 0 ? PATCH_ELEMENT_OPS : PATCH_OPS
+# The operators are `patch_ops` (`helpers/patch.jl`): order 2, or the
+# element family for an element set.
 
 # The cases: a name, the forest, the geometry type, the field type and the
 # centerings. Polynomial data, since `Float32x2` has no `sin`; noise makes
@@ -567,7 +541,7 @@ const PATCH_CASES = [
     end
 end
 
-# A symmetry of the patches' own (TreeAMR's M21, from TreeAMR 0.3.1): the
+# A symmetry of the patches' own (M21, from TreeAMR 0.3.1): the
 # cases, each a name, a forest and a field set over it. A brick's quarter
 # and half turn written as turned glue entries of the one patch it is, the
 # quarter turn's under the patch's own mirror at the low face of axis 3;
@@ -648,7 +622,7 @@ end
     dir = mktempdir()
     path = joinpath(dir, "symmetric.h5")
     save_checkpoint(path, forest; fieldsets=("u" => fs,), application="Symmetric" => 1)
-    @test "patch_symmetry" in TreeIOHDF5.FEATURES
+    @test "patch_symmetry" in CKPT.FEATURES
     unlisted = edited_copy(path, "unlisted.h5") do file
         replace_attribute!(file["TreeAMR.jl"], "features",
                            filter(!=("patch_symmetry"), file_features(path)))
@@ -688,7 +662,7 @@ end
     path = joinpath(dir, "patches.h5")
     save_checkpoint(path, forest; fieldsets=("u" => fs,), application="Patches" => 1)
     @test load_checkpoint(path).forest.leaves == forest.leaves
-    @test "patches" in TreeIOHDF5.FEATURES
+    @test "patches" in CKPT.FEATURES
 
     # A reader that does not know the feature refuses the file by it.
     unknown = edited_copy(path, "unknown.h5") do file
@@ -751,9 +725,9 @@ end
 
 # Two patches glued to each other at both faces of dimension 1, each
 # wrapped along dimension 2: every face glued, so that a vertex set
-# interpolated across the glue (TreeAMR's M20) has glued planes on every
+# interpolated across the glue (M20) has glued planes on every
 # block face. Under half-open ownership its high face planes there were
-# an appendix after the cores; its closed blocks (TreeAMR's M22) hold
+# an appendix after the cores; its closed blocks (M22) hold
 # them.
 function glued_torus(::Type{T}; N=8, n=2) where {T}
     glue = [glue_both((1, 1, 2), (2, 1, 1), (1, 2)); glue_both((2, 1, 2), (1, 1, 1), (1, 2));
@@ -766,7 +740,7 @@ end
     # The failure: a set loaded without its glue mode, which builds and
     # copies where it interpolated; or a glue mode hidden behind a feature
     # a reader does not see, loaded anyway. Every state is compared byte
-    # for byte. A closed block (TreeAMR's M22) holds every plane of a
+    # for byte. A closed block (M22) holds every plane of a
     # vertex set's glued faces, so nothing is stored beside the data.
     forest = glued_torus(T === Float32x2 ? Float64 : T)
     vfs = FieldSet{T}(forest, 2; G=3, centering=vertexcentered(2), glue=:interpolate)
@@ -821,7 +795,7 @@ end
                                 fieldsets=("c",)).fieldsets["c"].state) == bytes(states[2])
 end
 
-# The glue of the seven-patch ball of TreeMultiPatch (TreeAMR's M20): a
+# The glue of the seven-patch ball of TreeMultiPatch (M20): a
 # cube of `n³` roots (patch 1) and six shells over its faces `(k, s)`
 # (patches 2–7), of `m` roots along their radial dimension `k`, which runs
 # outward, and `n` along the other two. The cube is glued to each shell's
@@ -831,7 +805,6 @@ end
 # box of their roots.
 const BALL_SHELLS = ((1, -1), (1, 1), (2, -1), (2, 1), (3, -1), (3, 1))
 ball_index(k, s) = 1 + 2(k - 1) + (s == 1 ? 2 : 1)
-ball_side(s) = s == 1 ? 2 : 1
 function seven_ball_forest(n, m; N=8)
     glue = []
     for (k, s) in BALL_SHELLS

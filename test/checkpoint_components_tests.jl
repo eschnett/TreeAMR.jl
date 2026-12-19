@@ -1,11 +1,11 @@
-# Checkpoints of sets declared by their tensor components (TreeAMR's M24
-# and M25): a Cartesian set keeps its components beside the keyword
+# Checkpoints of sets declared by their tensor components (M24 and
+# M25): a Cartesian set keeps its components beside the keyword
 # declarations they derive, which a reader without components loads as
 # the same set; a set with a component in a patch's chart basis is
 # declared by its components alone, and the file lists the feature
 # `chart_basis`, so that a reader without it refuses the file. The
-# reduced balls are TreeAMR's (`ball.jl`); what the checkpoint files
-# share is `helpers/checkpoint.jl`.
+# reduced balls are `helpers/ball.jl`'s; what the checkpoint files share
+# is `helpers/checkpoint.jl`.
 
 using Random: MersenneTwister
 
@@ -19,7 +19,7 @@ function cartesian_components()
     return [ρ[], S[1], S[2], g[1, 1], g[1, 2], g[2, 2], B[1, 2]]
 end
 
-# The chart groups of `group_tests.jl` in TreeAMR: the edge sets of a
+# The chart groups of `group_tests.jl`: the edge sets of a
 # one-form, and the face sets of a density's flux beside a Cartesian
 # vector's, one member per axis.
 function chart_members(forest, D; G=0, glue=:interpolate)

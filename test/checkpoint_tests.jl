@@ -1,5 +1,6 @@
-# Checkpoint and restart (TreeAMR's M9a, moved here in TreeAMR 0.2): the
-# round trip and the refusals.
+# Checkpoint and restart (M9a; the companion package TreeIOHDF5's from
+# TreeAMR 0.2.0 to 0.4.1, back in TreeAMR since M26): the round trip and
+# the refusals.
 #
 # A checkpoint is worth something only if a run restarted from it is the
 # run that was interrupted, bit for bit, and only if a file it cannot
@@ -11,13 +12,14 @@
 # plain-data vocabulary are each refused with a message saying why; a
 # write that fails leaves the previous checkpoint as it was; and a
 # version-1 file, written before the part files of M7 step 6b, still
-# loads (`test/fixtures/`), as does every file TreeAMR's own HDF5
-# extension wrote before this package existed. Serially a checkpoint is
-# one file, its one part inside the index; the part files themselves are
-# the MPI workload's (`mpi_workload.jl`). The restarts through regrids
-# are `restart_tests.jl`'s, and the forests beyond a brick of cells —
-# rotating seams, half turns, element sets, patches —
-# `geometry_tests.jl`'s.
+# loads (`test/fixtures/`), as does every file TreeAMR's HDF5 extension
+# wrote before TreeIOHDF5 and every file TreeIOHDF5 wrote. Serially a
+# checkpoint is one file, its one part inside the index; the part files
+# themselves are the MPI checkpoint workload's
+# (`checkpoint_mpi_workload.jl`). The restarts through regrids are
+# `checkpoint_restart_tests.jl`'s, and the forests beyond a brick of
+# cells — rotating seams, half turns, element sets, patches —
+# `checkpoint_geometry_tests.jl`'s.
 #
 # The round trip uses the face-kind oracles of `ghost_oracles.jl`
 # (`faces_forest`, `parity_data`, `ghosts_for`), and what the checkpoint
@@ -63,7 +65,10 @@ function roundtrip_cases()
     return cases
 end
 
-@testset "A checkpoint round-trips bit for bit: D=$(c.D), C=$(c.C), $(c.types), $(c.kinds)" for
+# The quick tier keeps the line's cases in a Float64 geometry, which
+# reach every face kind, both centerings, a narrower field type and the
+# filtered layout; the gate the rest (TESTING.md).
+@tier_each (c.D == 1 && first(c.types) === Float64 ? :quick : :gate) @testset "A checkpoint round-trips bit for bit: D=$(c.D), C=$(c.C), $(c.types), $(c.kinds)" for
         c in roundtrip_cases()
     # The failure: anything a load gets not quite right — a block out of
     # order, a limb swapped, an extent rounded through Float64, a parity
@@ -168,7 +173,7 @@ end
     # The failure: a reloaded forest whose positions differ from the saved
     # one's in the last bits, so that data written at a point is read back
     # at another. Positions are counted from zero where zero is on a
-    # patch's grid, else from its low corner (TreeAMR's M22 steps 10b and
+    # patch's grid, else from its low corner (M22 steps 10b and
     # 10f): from the extents and the roots alone, which the file stores,
     # and not from the face kinds or the seam, so the same extents under
     # any faces reload to the same block origins bit for bit.
@@ -197,7 +202,7 @@ end
 @testset "A vertex-like set is stored closed, and a file that hides it is refused" begin
     # The failure: a set with a vertex-like dimension stored or read with
     # `N` points along it, as the half-open layout before TreeAMR 0.3 held
-    # it, rather than the `N + 1` of its closed blocks (TreeAMR's M22); or
+    # it, rather than the `N + 1` of its closed blocks (M22); or
     # a file of the half-open layout read into closed blocks, its points
     # shifted by a plane. A file whose sets are all cell-like lists
     # nothing new.
@@ -229,7 +234,7 @@ end
     @test file_features(plain) == ["brick", "outflow"]
 
     # Without the feature the file is of the half-open layout, and so is a
-    # set with the `walls` attribute of TreeAMR's AMR-8; both are refused,
+    # set with the `walls` attribute of AMR-8; both are refused,
     # saying why. Its cell-like sets still load.
     unlisted = edited_copy(path, "unlisted.h5") do file
         replace_attribute!(file["TreeAMR.jl"], "features", ["brick", "outflow"])
@@ -311,7 +316,7 @@ end
         g = file["TreeAMR.jl/forest"]
         r = read(g["root"])
         g["root"][1:2] = r[[2, 1]]
-        ext = TreeIOHDF5
+        ext = CKPT
         replace_attribute!(g, "leaves_crc32c",
                            ext.leaves_checksum(read(g["root"]), read(g["level"]),
                                                read(g["coords"])))
@@ -353,7 +358,7 @@ end
                      "with them in 1 of its $(nleaves(big)) blocks, the first being block 7",
                      load_checkpoint(changed))
         resummed = edited_copy(changed, "resummed.h5") do file
-            ext = TreeIOHDF5
+            ext = CKPT
             sums = file["$PART/fieldsets/u/data_crc32c"]
             d = read(file["$PART/fieldsets/u/data"])
             s = read(sums)
@@ -394,10 +399,10 @@ end
     # version wrote: the 1.13 one, which the version-1 fixtures hold, and
     # the alias the type's own module binds, which an earlier version
     # wrote under 1.14. An alias of another type still matches nothing.
-    @test TreeIOHDF5.typename(Float32x2) == "MultiFloats.MultiFloat{Float32, 2}"
-    @test TreeIOHDF5.typename(Complex{Float32x2}) ==
+    @test CKPT.typename(Float32x2) == "MultiFloats.MultiFloat{Float32, 2}"
+    @test CKPT.typename(Complex{Float32x2}) ==
           "Complex{MultiFloats.MultiFloat{Float32, 2}}"
-    @test TreeIOHDF5.typename(ComplexF32) == "ComplexF32"
+    @test CKPT.typename(ComplexF32) == "ComplexF32"
     forest = Forest((2,); N=4, periodic=(true,))
     path = joinpath(mktempdir(), "limbs.h5")
     save_checkpoint(path, forest; fieldsets=("u" => FieldSet{Float32x2}(forest, 1; G=1),),
@@ -473,7 +478,7 @@ end
     end
     @test load_checkpoint(path).data.which == 1
     @test readdir(dir) == ["run.h5"]
-    ext = TreeIOHDF5
+    ext = CKPT
     ext.FAIL_PART[] = 0
     try
         @test_throws "failed on purpose after its first write" save(_ -> nothing, 4)
@@ -529,7 +534,7 @@ end
     end
     # The flush itself, on a file, on a directory, and refusing a path
     # that is not there rather than skipping it.
-    ext = TreeIOHDF5
+    ext = CKPT
     @test ext.flush_to_storage(paths[1]) === nothing
     @test ext.flush_to_storage(dir; directory=true) === nothing
     Sys.iswindows() ||
@@ -632,10 +637,12 @@ end
     @test p.project == read(Base.active_project(), String)
     @test !isempty(p.manifest)
     @test p.treeamr_version == pkgversion(TreeAMR)
-    # The writer's own version, added when the checkpoints moved out of
-    # TreeAMR (an additive field): a file without it, written by TreeAMR's
-    # extension before the move, reads as `nothing`.
-    @test p.treeiohdf5_version == pkgversion(TreeIOHDF5)
+    # TreeIOHDF5's version, which the files it wrote record (an additive
+    # field; the fixture TreeIOHDF5 0.2.14 wrote, below): TreeAMR records
+    # none, and a file without it reads as `nothing`.
+    @test p.treeiohdf5_version === nothing
+    @test h5open(file -> !haskey(file["TreeAMR.jl/provenance"], "treeiohdf5_version"),
+                 path)
     @test p.julia_version == VERSION
     @test p.nthreads == Threads.nthreads()
     # The rank count, added by M7 (an additive field): a serial file says
@@ -648,11 +655,6 @@ end
     end
     @test load_checkpoint(older).provenance.nranks == 1
     @test load_checkpoint(older).provenance.nparts == 1
-    oldest = edited_copy(path, "oldest.h5") do file
-        delete_object(file, "TreeAMR.jl/provenance/treeiohdf5_version")
-    end
-    @test load_checkpoint(oldest).provenance.treeiohdf5_version === nothing
-    @test load_checkpoint(oldest).provenance.treeamr_version == pkgversion(TreeAMR)
     @test p.hostname == gethostname()
     @test occursin(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$", p.created)
 
@@ -755,6 +757,144 @@ const FIXTURES = joinpath(@__DIR__, "fixtures")
     ck = load_checkpoint(unsummed; fieldsets=("u",))
     @test ck.forest.leaves == forest.leaves
     @test bytes(ck.fieldsets["u"].state) == want(u)
+end
+
+# --- a file TreeIOHDF5 wrote ---------------------------------------------------
+
+# `test/fixtures/checkpoint-treeiohdf5-0.2.14.h5`, written by TreeIOHDF5
+# 0.2.14 with TreeAMR 0.4.1, both from General, the last companion
+# release before the checkpoints came back (M26), from an environment
+# whose project file did not exist, so that it stays small:
+#
+#     save_checkpoint(path, forest; fieldsets=Tuple(treeiohdf5_fixture_states(forest)),
+#                     application="Fixture" => 2, sync=false,
+#                     data=(; t=1 // 3, step=7, name="treeiohdf5-0.2.14"))
+#
+# with `forest = treeiohdf5_fixture_forest()`. It holds what the features
+# of TreeIOHDF5's releases record — a forest of patches, an element set,
+# a vertex set in closed blocks and a group of sets declared by chart
+# components — so that every later TreeAMR shows it reads the files the
+# companion package wrote, beside the version-1 files above.
+function treeiohdf5_fixture_forest()
+    glue = []
+    for p in 1:4
+        q = mod1(p + 1, 4)
+        push!(glue, (from=(p, 1, 2), to=(q, 1, 1), map=(1, 2)))
+        push!(glue, (from=(q, 1, 1), to=(p, 1, 2), map=(1, 2)))
+    end
+    forest = Forest([(roots=(2, 1), extents=((0, 2), (1, 2))) for _ in 1:4]; N=4,
+                    glue=glue)
+    refine!(forest, [forest.leaves[1]])
+    balance!(forest)
+    return forest
+end
+
+# The sets, each `name => (fs, u)`: a cell set filled with values exact
+# in binary, so that rebuilding it gives the saved bits on any Julia
+# version, and a vertex set, an element set and a chart group, each
+# unified as saved.
+function treeiohdf5_fixture_states(forest)
+    f = WithPatch((x, p, v) -> v + p / 4 + x[1] / 8 - x[2] / 2)
+    c = FieldSet(forest, 2; G=1)
+    v = FieldSet(forest, 1; G=1, centering=vertexcentered(2))
+    e = FieldSet{Float32}(forest, 1; G=1, centering=elementcentered(2), P=1)
+    A = TensorField(:A, 1; basis=:chart)
+    a = Tuple(FieldSet(forest, 1; G=0, centering=edgecentered(2, k), components=[A[k]])
+              for k in 1:2)
+    ops = Operators(prolongation=2, restriction=2)
+    eops = Operators(family=ElementLocal)
+    states = Pair{String,Any}[]
+    for (name, fs, o) in (("c", c, ops), ("v", v, ops), ("e", e, eops))
+        fill_by_coordinates!(f, fs)
+        u = statevector(fs)
+        gather!(u, fs)
+        name == "c" || unify!(u, fs, GhostSchedule(fs, o))
+        push!(states, name => (fs, u))
+    end
+    for (k, fs) in enumerate(a)
+        u = statevector(fs)
+        u .= (1:length(u)) ./ 8 .+ k
+        scatter!(fs, u)
+    end
+    group = SetGroup(a...)
+    unify!(group, UnifySchedule(group))
+    for (k, fs) in enumerate(a)
+        u = statevector(fs)
+        gather!(u, fs)
+        push!(states, "A$k" => (fs, u))
+    end
+    return states
+end
+
+# Every difference between the HDF5 objects `a` and `b`, recursively: a
+# name in one and not the other, an attribute or a dataset's value that
+# differs, the paths in `skip` and the attributes named in `skipattrs`
+# left out.
+function h5_differences(a, b, path=""; skip=(), skipattrs=())
+    out = String[]
+    na = setdiff(keys(attributes(a)), skipattrs)
+    nb = setdiff(keys(attributes(b)), skipattrs)
+    sort(na) == sort(nb) || push!(out, "$path: attributes $(sort(na)) vs $(sort(nb))")
+    for n in intersect(na, nb)
+        read_attribute(a, n) == read_attribute(b, n) || push!(out, "$path@$n")
+    end
+    if a isa HDF5.Dataset
+        read(a) == read(b) || push!(out, path)
+        return out
+    end
+    ka = filter(k -> "$path/$k" ∉ skip, keys(a))
+    kb = filter(k -> "$path/$k" ∉ skip, keys(b))
+    sort(ka) == sort(kb) || push!(out, "$path: $(sort(ka)) vs $(sort(kb))")
+    for k in intersect(ka, kb)
+        append!(out, h5_differences(a[k], b[k], "$path/$k"; skip, skipattrs))
+    end
+    return out
+end
+
+# The gate's: it compiles the paths of patches, elements and chart
+# groups, which no other quick testset here needs (TESTING.md).
+@tier :gate @testset "A file TreeIOHDF5 wrote loads, and saves again as TreeIOHDF5 saved it" begin
+    # The failure: a reader that stopped reading what the companion
+    # package wrote between TreeAMR 0.2.0 and 0.4.1 — files that
+    # applications hold — or a writer that drifted from its format when
+    # the checkpoints came back. So the file loads, its forest and the
+    # set whose data are exact are compared with a rebuild, and what it
+    # loads, saved again by TreeAMR, is the same file, object for object,
+    # but for who wrote it and the save's id.
+    path = joinpath(FIXTURES, "checkpoint-treeiohdf5-0.2.14.h5")
+    forest = treeiohdf5_fixture_forest()
+    states = treeiohdf5_fixture_states(forest)
+    names = first.(states)
+    ck = load_checkpoint(path)
+    @test ck.provenance.treeiohdf5_version == v"0.2.14"
+    @test ck.provenance.treeamr_version == v"0.4.1"
+    @test ck.application == ("Fixture" => 2)
+    @test ck.data == (; t=1 // 3, step=7, name="treeiohdf5-0.2.14")
+    @test TreeAMR.patch_keywords(ck.forest) == TreeAMR.patch_keywords(forest)
+    @test ck.forest.leaves == forest.leaves
+    @test sort(collect(keys(ck.fieldsets))) == sort(names)
+    c, u = last(states[1])
+    @test bytes(ck.fieldsets["c"].state) == bytes(u)
+    for (name, (fs, _)) in states
+        back = ck.fieldsets[name].fieldset
+        @test (back.centering, back.G, back.P, eltype(back.work)) ==
+              (fs.centering, fs.G, fs.P, eltype(fs.work))
+        @test back.components == fs.components
+    end
+    @test "chart_basis" in file_features(path)
+    again = joinpath(mktempdir(), "again.h5")
+    save_checkpoint(again, ck.forest;
+                    fieldsets=Tuple(n => (ck.fieldsets[n].fieldset, ck.fieldsets[n].state)
+                                    for n in names),
+                    application=ck.application, data=ck.data, sync=false)
+    bad = h5open(path) do fa
+        h5open(again) do fb
+            h5_differences(fa, fb; skip=("/TreeAMR.jl/provenance",),
+                           skipattrs=("save_id",))
+        end
+    end
+    isempty(bad) || foreach(d -> println("differs: ", d), bad)
+    @test isempty(bad)
 end
 
 @testset "A subset of the field sets loads on its own" begin

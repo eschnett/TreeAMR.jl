@@ -1,6 +1,7 @@
-# The `mpiexec` jobs of the MPI test (M7), as a helper rather than a test:
-# `runtests.jl` includes it before the first test, and `mpi_tests.jl`
-# includes it if it was not.
+# The `mpiexec` jobs of the MPI test (M7), and of the checkpoint MPI test
+# (M26), as a helper rather than a test: `runtests.jl` includes it before
+# the first test, and `mpi_tests.jl` and `checkpoint_mpi_tests.jl`
+# include it if it was not.
 #
 # Each job runs `mpi_workload.jl` in a process of its own — serially,
 # which is the reference, and under `mpiexec` at three ranks and at two —
@@ -147,6 +148,53 @@ function finish_workload(job; others=())
     # How close it came to its deadline, in every CI cell's log.
     @info "The MPI workload $how took $(round(Int, time() - start)) s of $timeout"
     return String(take!(out))
+end
+
+# The workload's lines, split into those that must agree byte for byte,
+# the floating-point sums, and the rank-count-dependent `#` lines.
+workload_lines(out) = split(out, '\n'; keepempty=false)
+
+# Every line of `out` that does not match its counterpart in `ref`: the
+# same line, or a `sum` line whose value agrees to `rtol`. `#` lines are
+# not compared.
+function workload_mismatches(ref, out; rtol=1e-12)
+    a = filter(!startswith("#"), workload_lines(ref))
+    b = filter(!startswith("#"), workload_lines(out))
+    length(a) == length(b) || return ["$(length(a)) lines against $(length(b))"]
+    bad = String[]
+    for (x, y) in zip(a, b)
+        wx, wy = split(x), split(y)
+        same = if length(wx) == 4 && wx[2] == "sum"
+            wx[1:3] == wy[1:3] &&
+                isapprox(parse(Float64, wx[4]), parse(Float64, wy[4]); rtol=rtol)
+        else
+            x == y
+        end
+        same || push!(bad, "$x  vs  $y")
+    end
+    return bad
+end
+
+# The checkpoint workload (`checkpoint_mpi_workload.jl`, M26) under
+# `mpiexec -n $n`, started and not waited for, loading the files of the
+# runs at the rank counts `from` once they are there, and failing if
+# `timeout` seconds pass first; `finish_workload` collects it. Its serial
+# reference runs in the test process (`checkpoint_mpi_tests.jl`). Each
+# waits at its checkpoint loads for the files of the runs it loads,
+# sleeping, not spinning in MPI. The heap-size hint is `launch_workload`'s.
+const CHECKPOINT_MPI_WORKLOAD = joinpath(@__DIR__, "checkpoint_mpi_workload.jl")
+
+function launch_checkpoint_workload(n, dir; from, threads=1, timeout=900)
+    mpi = MPI.mpiexec()
+    project = Base.active_project()
+    cmd = `$mpi -n $n $(Base.julia_cmd()) --threads=$threads --heap-size-hint=1G
+           --project=$project $CHECKPOINT_MPI_WORKLOAD mpi`
+    cmd = addenv(setenv(cmd, mpi.env), "TREEAMR_CHECKPOINT_DIR" => dir,
+                 "TREEAMR_CHECKPOINT_FROM" => join(from, " "),
+                 "TREEAMR_CHECKPOINT_WAIT" => string(timeout))
+    out, err = IOBuffer(), IOBuffer()
+    proc = run(pipeline(cmd; stdout=out, stderr=err); wait=false)
+    return (; n, proc, out, err, start=time(), timeout)
 end
 
 # The jobs started at the start of the suite, if any; `mpi_tests.jl` takes
