@@ -672,6 +672,13 @@ rather than loose:
   TreeGeneralizedHarmonic, TreeGRRMHD and TreeWaveGR depend on both
   packages, so none of them resolves to a new TreeAMR until TreeIOHDF5
   has released for it, and each carries two bounds that must agree.
+  On their GitHub `main` (2026-12-19) all four bound TreeAMR within
+  0.4 (`"0.4"`, TreeGRRMHD `"0.4.1"`) and TreeIOHDF5 within 0.2
+  (TreeHydro `"0.2"`, TreeGeneralizedHarmonic and TreeWaveGR
+  `"0.2.13"`, TreeGRRMHD `"0.2.14"`); TreeHydro and TreeGRRMHD list it
+  in `test/Project.toml` too. TreeBSSN plans its checkpoints through
+  TreeIOHDF5 (a comment in `src/driver.jl`) and does not depend on it
+  yet; TreeWave, TreeWaveOLDG and TreeMultiPatch do not use it.
 
 M26 brings the checkpoints back, without bringing back what the split
 removed.
@@ -717,9 +724,9 @@ release. **(proposed)** The patch release, 0.4.2: adding exports breaks
 nothing, and the exact pin makes it safe, because no TreeIOHDF5 release
 up to 0.2.14 lists the new version, so the resolver never loads an old
 TreeIOHDF5, whose functions would clash with TreeAMR's, beside it. With
-TreeIOHDF5's last release (below) at 0.2.15, the downstreams that bound
-TreeAMR by `"0.4"` and TreeIOHDF5 by `"0.2"` pick both up without a
-change of their own.
+TreeIOHDF5's last release (below) at 0.2.15, all four downstreams, whose
+bounds admit TreeAMR 0.4.2 and TreeIOHDF5 0.2.15, pick both up without
+a change of their own.
 
 **TreeIOHDF5 afterwards.** **(proposed)** A last release, 0.2.15, that
 depends on TreeAMR and HDF5, re-exports TreeAMR's five functions (the
@@ -906,11 +913,12 @@ TreeIOHDF5 change merged after it is carried over before step 5 ends.
    checkpoint files; `checkpoint-mpi.jl` on Symmetry against
    TreeIOHDF5 0.2.14's numbers in its `HISTORY.md`, to show the move
    cost nothing; and the downstream suites (`jobs/downstream.toml`) of
-   TreeGeneralizedHarmonic and TreeGRRMHD against this checkout and the
-   shim's branch (step 8). TreeHydro and TreeWaveGR bound TreeAMR by
-   `"0.2"` and TreeIOHDF5 by `"0.1.0"` on their `main` (2026-12-19), so
-   a 0.4 release does not reach them: they move when they port to 0.4,
-   straight to TreeAMR's functions.
+   TreeHydro, TreeGeneralizedHarmonic, TreeGRRMHD and TreeWaveGR against
+   this checkout and the shim's branch (step 8), each from its GitHub
+   `main`. TreeHydro and TreeGeneralizedHarmonic name the checkpoint's
+   files by TreeIOHDF5's conventions (`….h5.partial`,
+   `<index>.<save id>.<j>.h5`) in their own `src/checkpoint.jl`, so the
+   move keeps those names, which are part of the format anyway.
 
 8. **TreeIOHDF5 0.2.15, the shim** (a pull request in TreeIOHDF5).
    `src/TreeIOHDF5.jl` keeps only `using TreeAMR`, `import HDF5` (which
@@ -925,8 +933,8 @@ TreeIOHDF5 change merged after it is carried over before step 5 ends.
    covers 0.4 only: TreeAMR 0.5 is when a downstream must have dropped
    it.
 
-   *Accept:* TreeGeneralizedHarmonic's and TreeGRRMHD's suites pass with
-   their `[compat]` unchanged (step 7).
+   *Accept:* the four downstreams' suites pass with their `[compat]`
+   unchanged (step 7).
 
 9. **The releases.** TreeAMR 0.4.2, merged and tagged; until TreeIOHDF5
    0.2.15 is registered, its 0.2.14 keeps every application on TreeAMR
