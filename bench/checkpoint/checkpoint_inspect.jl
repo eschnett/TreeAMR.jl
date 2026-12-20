@@ -1,13 +1,13 @@
-# A checkpoint written by bench/checkpoint.jl, read serially and compared
+# A checkpoint written by bench/checkpoint/checkpoint.jl, read serially and compared
 # with the state it should hold: the leaf columns row by row, and the data
 # block by block and variable by variable, each bad run reported with the
 # rank that wrote it at `nranks` ranks and its byte range in the file.
 # This is how the damaged file of job 567855 was found to have lost one
 # rank's leaf coordinates and nothing else (M7 step 6; HISTORY.md, "Parallel
-# checkpoints"); bench/checkpoint_layout.jl shows where the chunks lie.
+# checkpoints"); bench/checkpoint/checkpoint_layout.jl shows where the chunks lie.
 #
 #     julia --project=<env with HDF5 and the filter packages> \
-#         bench/checkpoint_inspect.jl <file> <roots> <nranks> [blast|pulse]
+#         bench/checkpoint/checkpoint_inspect.jl <file> <roots> <nranks> [blast|pulse]
 using TreeAMR, HDF5, H5Zlz4, H5Zzstd, H5Zbitshuffle
 const API = HDF5.API
 path = ARGS[1]; ROOTS = parse(Int, ARGS[2]); P = parse(Int, ARGS[3])
@@ -97,7 +97,7 @@ h5open(path, "r") do f
     chunked = API.h5p_get_layout(plist) == API.H5D_CHUNKED
     API.h5p_close(plist)
     println("data: size $(size(dset)), ", chunked ? "chunked (addresses: " *
-            "bench/checkpoint_layout.jl)" :
+            "bench/checkpoint/checkpoint_layout.jl)" :
             "contiguous at $(API.h5d_get_offset(dset)), $(per * nv * 8) B a block")
     bad = Tuple{Int,Int,String}[]
     for b in 1:n, v in 1:nv

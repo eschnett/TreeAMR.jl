@@ -1,11 +1,12 @@
 # The distributed checkpoint throughput on Symmetry's BeeGFS:
-# `bench/checkpoint.jl mpi`, which `bench/symmetry_checkpoint_mpi.sh` ran until 2026-11-18.
+# `bench/checkpoint/checkpoint.jl mpi`, which TreeIOHDF5's
+# `bench/symmetry_checkpoint_mpi.sh` ran until 2026-11-18.
 # The runs are a product, so this is a spec in Julia (SimLaunch's
-# SPEC.md, "A spec in Julia"). The study's project is `bench/`, whose
+# SPEC.md, "A spec in Julia"). The study's project is `bench/checkpoint/`, whose
 # Project.toml adds the filter packages to this checkout, so the snapshot
 # is taken of it and the commands are relative to it:
 #
-#     simlaunch snapshot bench --study <study>
+#     simlaunch snapshot bench/checkpoint --study <study>
 #     simlaunch prepare <study> --site symmetry --spec jobs/checkpoint-mpi.jl
 #     simlaunch submit <study> jobs/checkpoint-mpi.jl --site symmetry
 #
@@ -18,7 +19,7 @@
 #
 # What differs from the script:
 #
-# - The environment is `bench/Project.toml` with MPI, where the script
+# - The environment is `bench/checkpoint/Project.toml` with MPI, where the script
 #   made a scratch environment that developed this checkout and added the
 #   filter packages; every filter setting is measured, as there.
 # - Each rank is bound to its 8 / ranks-a-node NUMA domains, cores and

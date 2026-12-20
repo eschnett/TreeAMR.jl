@@ -6421,7 +6421,7 @@ thread count, by the invariant under [Parallelism](#parallelism);
 across backends it is as close as a host run and a device run ever are
 — bit for bit in the Burgers study on Metal, not promised in general.
 
-**Throughput and filters** (measured 2026-09-29, `bench/checkpoint.jl`).
+**Throughput and filters** (measured 2026-09-29, `bench/checkpoint/checkpoint.jl`).
 The machine is the development laptop — an Apple M3 Pro, 6 performance
 and 6 efficiency cores, 36 GB, its internal SSD under APFS — with Julia
 1.13.1 and HDF5.jl 0.17.4 over libhdf5 2.2.2. The mesh is 3D, 3296

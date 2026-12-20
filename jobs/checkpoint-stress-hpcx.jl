@@ -1,15 +1,15 @@
-# The MPI-IO reproducers of `bench/checkpoint_stress.jl` under HPC-X's Open
+# The MPI-IO reproducers of `bench/checkpoint/checkpoint_stress.jl` under HPC-X's Open
 # MPI 4.1.7 on Symmetry, launched by its own `mpiexec`: through OMPIO, Open
 # MPI's own MPI-IO and its default there, and through the ROMIO 3.2.1 it
-# also ships. As `bench/symmetry_checkpoint_stress_hpcx.sh` ran them until
-# 2026-11-18, with `bench/` as the study's project (`jobs/checkpoint-mpi.jl`):
+# also ships. As TreeIOHDF5's `bench/symmetry_checkpoint_stress_hpcx.sh` ran them until
+# 2026-11-18, with `bench/checkpoint/` as the study's project (`jobs/checkpoint-mpi.jl`):
 #
-#     simlaunch snapshot bench --study <study>
+#     simlaunch snapshot bench/checkpoint --study <study>
 #     simlaunch prepare <study> --site symmetry --spec jobs/checkpoint-stress-hpcx.jl
 #     simlaunch submit <study> jobs/checkpoint-stress-hpcx.jl --site symmetry
 #
 # A case is (mode, io, hints, iterations): a mode below HDF5, `ompio` or
-# `romio`, a ROMIO hint set of `bench/romio_hints/` (which OMPIO ignores),
+# `romio`, a ROMIO hint set of `bench/checkpoint/romio_hints/` (which OMPIO ignores),
 # and the iterations. `CASES` is an example; the script took them on its
 # command line. Eight ranks a node, eight threads a rank, STRESS_SYNC=0.
 # The first run prints the MPI library and Open MPI's I/O components.
@@ -21,7 +21,7 @@
 #   `mpiexec --bind-to none`. The script's environment loaded HPC-X's
 #   `libmpi` directly (abi "OpenMPI"); there HDF5_jll takes its Open MPI
 #   build, whose OpenMPI_jll does not load beside HPC-X's PMIx (undefined
-#   symbol `pmix_framework_names`), and `using TreeIOHDF5` fails, so the
+#   symbol `pmix_framework_names`), and loading the checkpoints fails, so the
 #   script could not run in this repository. Under "MPIABI" HDF5_jll takes
 #   its MPIABI build and MPIABI_jll, whose library is the wrapper's.
 # - `--mca io romio321` is the variable OMPI_MCA_io, which Open MPI reads
@@ -29,9 +29,9 @@
 #   rank's command, so they reach the ranks on every node, as the script's
 #   `-x` gave them. The ROMIO hints are files of the project, named by
 #   STRESS_HINTS, as in `jobs/checkpoint-stress.jl`.
-# - The study's environment is `bench/Project.toml` with HDF5, where the
+# - The study's environment is `bench/checkpoint/Project.toml` with HDF5, where the
 #   script's had no HDF5 of its own; the modes below HDF5 load neither
-#   HDF5 nor TreeIOHDF5.
+#   HDF5 nor the checkpoints.
 
 const NODES = 4
 

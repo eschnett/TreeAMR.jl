@@ -1,17 +1,17 @@
 # The reproducers of the multi-node checkpoint loss of M7 step 6, and the
 # regression job of the part-file writer of step 6b
-# (`bench/checkpoint_stress.jl`), on Symmetry under MPICH_jll and its ROMIO,
-# launched by `srun` over PMI-2, as `bench/symmetry_checkpoint_stress.sh`
+# (`bench/checkpoint/checkpoint_stress.jl`), on Symmetry under MPICH_jll and its ROMIO,
+# launched by `srun` over PMI-2, as TreeIOHDF5's `bench/symmetry_checkpoint_stress.sh`
 # ran them until 2026-11-18. A spec in Julia, one run a case. The study's project is
-# `bench/`, as in `jobs/checkpoint-mpi.jl`:
+# `bench/checkpoint/`, as in `jobs/checkpoint-mpi.jl`:
 #
-#     simlaunch snapshot bench --study <study>
+#     simlaunch snapshot bench/checkpoint --study <study>
 #     simlaunch prepare <study> --site symmetry --spec jobs/checkpoint-stress.jl
 #     simlaunch submit <study> jobs/checkpoint-stress.jl --site symmetry
 #
 # A case is (mode, sync, hints, iterations, io) as the script's
 # `mode:sync:hints:iters:io`: a mode of checkpoint_stress.jl, STRESS_SYNC,
-# a ROMIO hint set of `bench/romio_hints/`, the iterations, and for the
+# a ROMIO hint set of `bench/checkpoint/romio_hints/`, the iterations, and for the
 # `treeamr` modes STRESS_IO. `CASES` is step 6b's measurement; step 6's
 # is `STEP6` below, and other cases are an edit here. Eight ranks a node,
 # one per NUMA domain, eight threads a rank; the loss needs ranks on more

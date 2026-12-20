@@ -1,11 +1,11 @@
 #!/bin/bash
-# One summary a case of bench/checkpoint_stress.jl, as the old job scripts
+# One summary a case of bench/checkpoint/checkpoint_stress.jl, as the old job scripts
 # printed it after each case: the case's header, the damaged iterations and
 # the ranks that owned the damage, the writes another rank did not see, the
 # first BAD and UNSEEN lines, and the first errors. The `[after]` command of
 # jobs/checkpoint-stress*.jl, with the job directories as arguments:
 #
-#     bash bench/stress_summary.sh <job directory>...
+#     bash bench/checkpoint/stress_summary.sh <job directory>...
 
 for d in "$@"; do
     out=$d/output.log

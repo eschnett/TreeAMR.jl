@@ -1,7 +1,7 @@
 # Checkpoint throughput (M9a; distributed, M7 steps 6 and 6b).
 #
-#     julia -t N --project=<env> bench/checkpoint.jl
-#     mpiexec -n P julia -t N --project=<env> bench/checkpoint.jl mpi
+#     julia -t N --project=<env> bench/checkpoint/checkpoint.jl
+#     mpiexec -n P julia -t N --project=<env> bench/checkpoint/checkpoint.jl mpi
 #
 # Times `save_checkpoint` and `load_checkpoint` on two states over one
 # refined mesh, for each HDF5 filter setting available, and prints one
@@ -11,13 +11,13 @@
 # stable storage, and a load. The numbers in `CODE.md` ("Throughput and
 # filters") are the defaults at `-t 1` and `-t 6`.
 #
-# The environment needs TreeAMR, TreeIOHDF5 and HDF5; the test environment has them
-# (`--project=test`). The filter packages H5Zzstd, H5Zlz4 and H5Zbitshuffle
-# are used where they can be loaded — from the active
-# environment, or from the default one Julia stacks under it — and
-# skipped otherwise. They are not test dependencies; the benchmarks' own
-# environment, `bench/Project.toml`, has them, with MPI and this checkout
-# by path (`--project=bench`).
+# The environment needs TreeAMR and HDF5, which loads TreeAMR's HDF5
+# extension; the test environment has them (`--project=test`). The filter
+# packages H5Zzstd, H5Zlz4 and H5Zbitshuffle are used where they can be
+# loaded — from the active environment, or from the default one Julia stacks
+# under it — and skipped otherwise. They are not test dependencies; the
+# benchmarks' own environment, `bench/checkpoint/Project.toml`, has them,
+# with MPI and this checkout by path (`--project=bench/checkpoint`).
 #
 # The two states are the two kinds of data the downstream applications
 # checkpoint. The mesh is refined twice around the sphere `r = 1/2` in
@@ -92,7 +92,6 @@ if USE_MPI
     MPI.Init()
 end
 using TreeAMR
-using TreeIOHDF5
 using HDF5
 using HDF5.Filters: Shuffle, Deflate
 using Printf: Printf

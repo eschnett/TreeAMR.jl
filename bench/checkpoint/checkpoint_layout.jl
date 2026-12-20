@@ -6,7 +6,7 @@
 # checkpoints").
 #
 #     julia --project=<env with HDF5 and the filter packages> \
-#         bench/checkpoint_layout.jl <file>
+#         bench/checkpoint/checkpoint_layout.jl <file>
 using HDF5, H5Zlz4, H5Zzstd, H5Zbitshuffle
 const API = HDF5.API
 path = ARGS[1]

@@ -390,8 +390,24 @@ HPC-X through mpi_abi_wrapper; `mpi = "jll"` takes MPICH_jll) and
 `jobs/mpi-gpu.toml` (`mpi_device_tests.jl` and `bench/mpi.jl` on four
 GPUs, staged and direct, under the default MPI only, so that it runs on
 Symmetry's H200s and on Trillium's H100s alike). A spec names a recipe
-only to compare MPI libraries. The checkpoint jobs and
-benchmarks moved to TreeIOHDF5's `bench/`.
+only to compare MPI libraries.
+
+The checkpoint benchmarks are `bench/checkpoint/`, in an environment of
+their own (its `Project.toml` adds MPI and the HDF5 filter packages to
+this checkout): `checkpoint.jl` times a save and a load per filter
+setting, serially or under MPI ("Throughput and filters" in `CODE.md`),
+`checkpoint_inspect.jl` and `checkpoint_layout.jl` read a file it
+wrote, and `checkpoint_stress.jl` holds the MPI-IO reproducers of M7
+step 6's loss and the regression job of the part files. Their jobs,
+`jobs/checkpoint-smoke.toml` (seconds, any site), `checkpoint-mpi.jl`,
+`checkpoint-stress.jl` and `checkpoint-stress-hpcx.jl` (Symmetry), take
+`bench/checkpoint` as the study's project:
+
+```bash
+simlaunch snapshot bench/checkpoint --study <study>
+simlaunch prepare <study> --site local --spec jobs/checkpoint-smoke.toml
+simlaunch submit <study> jobs/checkpoint-smoke.toml --site local --wait
+```
 
 Frontier (OLCF) is reached only through Erik, who carries SimLaunch's
 bundles over with Globus and submits them there: `jobs/gpu-frontier.toml`

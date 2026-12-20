@@ -4,7 +4,7 @@
 # step 6b replaced the shared file, the regression job for the writer
 # that replaced it, whose files each have one writer and one opener.
 #
-#     srun ... julia --project=<env> bench/checkpoint_stress.jl <mode> <iters> <dir>
+#     srun ... julia --project=<env> bench/checkpoint/checkpoint_stress.jl <mode> <iters> <dir>
 #
 # run by the SimLaunch specs `jobs/checkpoint-stress.jl` (MPICH_jll, srun)
 # and `jobs/checkpoint-stress-hpcx.jl` (HPC-X's Open MPI, mpiexec).
@@ -49,7 +49,7 @@
 # the close (in `sieve-*`, MPI's sync-barrier-sync between the two
 # writes; in `treeamr*`, `sync = true`). ROMIO's hints come from the
 # file `ROMIO_HINTS` names, which the job script sets, or `STRESS_HINTS`
-# names a hint set of `bench/romio_hints/` and this script sets
+# names a hint set of `bench/checkpoint/romio_hints/` and this script sets
 # `ROMIO_HINTS` to it before MPI starts (the specs in `jobs/`, whose
 # variables cannot name a file of the project); the `treeamr` modes use
 # no MPI-IO since step 6b, so the hints do not reach them.
@@ -64,12 +64,11 @@ const comm = MPI.COMM_WORLD
 const rank = MPI.Comm_rank(comm)
 const P = MPI.Comm_size(comm)
 mode = ARGS[1]; iters = parse(Int, ARGS[2]); dir = ARGS[3]
-# HDF5, and TreeIOHDF5 with it, only where a mode needs it, so that the
+# HDF5, and TreeAMR's HDF5 extension with it, only where a mode needs it, so that the
 # modes below it run under an MPI whose HDF5_jll build does not load (HPC-X's
 # `libmpi` loaded directly: HDF5_jll's Open MPI build brings OpenMPI_jll,
 # which fails beside HPC-X's PMIx).
 if startswith(mode, "treeamr") || mode == "hdf5"
-    @eval using TreeIOHDF5
     @eval using HDF5
     @eval using HDF5.Filters: Shuffle, Deflate
     @eval const API = HDF5.API
