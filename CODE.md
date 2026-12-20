@@ -9691,6 +9691,16 @@ which the tests reach its test hooks (`FAIL_PART`, `OPEN_LOG`,
 On the laptop at one thread (2026-12-19) the six files without
 subprocesses take 184 s in one process, and their quick share 54 s
 before the TreeIOHDF5 file and the CPU device test moved to the gate.
+In the local run with them (2026-12-19, 412 s of tests, passing)
+`checkpoint_tests.jl` took 39 s in a group that ended at 174 s, while
+the longest group, without a checkpoint file, ended at 327 s, so the
+quick share does not lengthen the run as the groups fall. On Metal,
+device only, the round trip through the device takes 9 s beside
+`gpu_tests.jl`. Files written by TreeIOHDF5 0.1.11 (with TreeAMR
+0.2.12) and 0.2.14 (with 0.4.1), serially and at two ranks, load
+serially and at two ranks, their cell sets bit for bit against a
+rebuild and 0.1.11's half-open vertex set refused with its reason (a
+scratch check, not a test: the suite holds the 0.2.14 fixture).
 The checkpoint workload is `mpi_workload.jl` reduced to the cases that
 end in a checkpoint — a rank without blocks (E2), a rotating quadrant
 and its pair (Q2), a single leaf at the axis (QE2), an element set
