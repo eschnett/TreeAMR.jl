@@ -40,6 +40,7 @@ env = "test"                        # the suite's dependencies
 label = "tests"
 cmd = "test/runtests.jl"
 vars = { TREEWAVE_TEST_TIER = "gate", TREEHYDRO_TEST_TIER = "gate",
-         TREEGRRMHD_TEST_TIER = "gate", TREE_TEST_CORES = "64",
+         TREEGRRMHD_TEST_TIER = "gate", TREEGH_TEST_TIER = "gate",
+         TREEWAVEGR_TEST_TIER = "gate", TREE_TEST_CORES = "64",
          TREEHYDRO_TEST_MPI_CONCURRENT = "0", HYDRA_BOOTSTRAP = "fork",
          MPIR_CVAR_CH4_SHM_POSIX_RELEASE_GATHER_ENABLE = "0" }

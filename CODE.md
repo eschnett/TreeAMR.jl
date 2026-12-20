@@ -9700,7 +9700,12 @@ device only, the round trip through the device takes 9 s beside
 0.2.12) and 0.2.14 (with 0.4.1), serially and at two ranks, load
 serially and at two ranks, their cell sets bit for bit against a
 rebuild and 0.1.11's half-open vertex set refused with its reason (a
-scratch check, not a test: the suite holds the 0.2.14 fixture).
+scratch check, not a test: the suite holds the 0.2.14 fixture). In
+the gate on Symmetry (bounds-checked, 2026-12-19) the files took
+`checkpoint_tests.jl` 210 s, `checkpoint_geometry_tests.jl` 191 s,
+`checkpoint_mpi_tests.jl` 174 s, `checkpoint_restart_tests.jl` 83 s,
+`checkpoint_components_tests.jl` 42 s and the other two under 5 s each;
+the weights in `test/test_groups.jl` are these.
 The checkpoint workload is `mpi_workload.jl` reduced to the cases that
 end in a checkpoint — a rank without blocks (E2), a rotating quadrant
 and its pair (Q2), a single leaf at the axis (QE2), an element set

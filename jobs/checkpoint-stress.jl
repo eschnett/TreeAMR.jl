@@ -48,6 +48,7 @@ runs = [(label = "$mode-$sync-$hints-$iters-$io",
 
 (name = "checkpoint-stress",
  site = "symmetry",
+ julia = "1.13",       # the Tree* floor, which CI tests; the default can be a prerelease
  time = "1:00:00",
  resources = (nodes = NODES,),
  mpi = "jll",

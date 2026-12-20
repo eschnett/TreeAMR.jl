@@ -63,6 +63,7 @@ end
 
 (name = "checkpoint-mpi",
  site = "symmetry",
+ julia = "1.13",       # the Tree* floor, which CI tests; the default can be a prerelease
  time = "6:00:00",
  resources = (nodes = NODES,),
  vars = Dict("TREEAMR_BENCH_DIR" => "."),

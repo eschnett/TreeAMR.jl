@@ -644,8 +644,11 @@ components and groups* under "Variables and their symmetries" in
 
 *(Proposed 2026-12-15 at Erik's request, revised 2026-12-19, and decided
 the same day: Erik accepted every answer the revision proposed, the
-patch release 0.4.2 among them. Steps 1–5, the pull request's, and step
-6, the local checks, are done, 2026-12-19.)* The checkpoints left
+patch release 0.4.2 among them. Steps 1–7 are done, 2026-12-19, in
+eschnett/TreeAMR.jl#98: the gate passed, TreeHydro and TreeGRRMHD passed
+against it and the shim, TreeGeneralizedHarmonic needs a test changed
+first (step 9), and TreeWaveGR fails a test that fails without M26 too
+([HISTORY.md](HISTORY.md#downstream-checks)).)* The checkpoints left
 TreeAMR for TreeIOHDF5 in 0.2.0 (2026-10-08), to make TreeAMR smaller
 and drop its HDF5 weak dependency, its `CRC32c` dependency and its
 `__init__` ([HISTORY.md](HISTORY.md#code-structure)). The split has
@@ -935,7 +938,12 @@ before step 5 ends.
    *Accept:* the four downstreams' suites pass with their `[compat]`
    unchanged (step 7).
 
-9. **The releases.** TreeAMR 0.4.2, merged and tagged; until TreeIOHDF5
+9. **The releases.** First, TreeGeneralizedHarmonic's prerequisite test
+   accepts TreeAMR defining the checkpoint names when they are
+   TreeIOHDF5's bindings (it asserts today that TreeAMR does not define
+   them, and so fails against 0.4.2 and the shim, though the package
+   works); merged there, or its CI fails on its next resolve. Then
+   TreeAMR 0.4.2, merged and tagged; until TreeIOHDF5
    0.2.15 is registered, its 0.2.14 keeps every application on TreeAMR
    0.4.1, which is safe. Then TreeIOHDF5 0.2.15. Then Erik archives the
    TreeIOHDF5 repository. The downstreams drop the dependency in pull

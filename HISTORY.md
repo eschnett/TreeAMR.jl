@@ -1461,6 +1461,29 @@ shared-file layout need not.
   system is coherent between nodes; they fail differently, and a
   shared file is safe only when the MPI-IO layer knows how each fails.
 
+**After M26** (2026-12-19, job 644500 on two EPYC 7543 nodes, 8 ranks a
+node at 8 threads, MPICH_jll through `srun --mpi=pmi2`). The part-file
+benchmark of M7 step 6b, `checkpoint-mpi.jl` on the default mesh (3296
+blocks; `pulse` is now 259 MB, closed blocks storing `N + 1` points
+along a vertex-like dimension, against 216 MB then), one and two nodes,
+`io = :node` and `:all`, every filter, to show that bringing the code
+back into TreeAMR cost nothing. It ran on Julia 1.14.0-beta2, the site's
+default then, since the spec named no version (it names 1.13 since).
+GB/s save / sync / load, against the M7 step 6b table of 2026-10-02:
+blast unfiltered 0.92 / 0.91 / 1.19 (0.77 / 0.71 / 0.99) on one node
+with `:node`, 2.52 / 2.21 / 5.33 (2.45 / 4.16 / 4.64) with `:all`, 1.71 /
+1.59 / 1.79 (1.28 / 1.34 / 1.58) on two with `:node`, 3.28 / 2.31 / 8.01
+(2.55 / 2.59 / 6.78) with `:all`; blast with zstd(1) 0.55 / 0.55 / 0.73,
+3.59 / 3.58 / 3.98, 1.00 / 1.00 / 1.25 and 3.83 / 3.80 / 6.24 (0.49 /
+0.48 / 0.59, 2.96 / 2.88 / 2.77, 0.72 / 0.73 / 1.07, 3.49 / 3.60 /
+5.36); pulse unfiltered 0.88 / 0.86 / 1.07, 2.56 / 2.35 / 4.36, 1.44 /
+1.50 / 1.62 and 2.60 / 3.02 / 6.03 (0.71 / 0.67 / 0.78, 1.72 / 2.13 /
+3.11, 1.18 / 1.16 / 1.08, 2.07 / 1.63 / 4.33). Every rate is at or above
+the old one but the synced unfiltered blast with `:all`, which the old
+table had faster synced than not; a different Julia and file-system fill
+ten weeks apart, so the comparison bounds a loss rather than measures a
+gain. The compression ratios: pulse 1.17–1.36, blast 4.85–6.24.
+
 ## Code structure
 
 **The checkpoints left TreeAMR** (2026-10-08, decided with Erik), into
@@ -8937,6 +8960,29 @@ tests in 1m07 (job 3121460), TreeHydro 12,725 in 2m55 (job 3121472) and
 TreeGRRMHD 103,709 (36 broken, as on its `main`) in 8m42 (job 3121491).
 TreeHydro and TreeGRRMHD took TreeIOHDF5 0.2.12 from its release branch
 (14ca083), before it was registered.
+
+**Against M26 (0.4.2, 2026-12-19).** The four downstreams that
+checkpoint, from their GitHub `main` (TreeHydro 95db56c,
+TreeGeneralizedHarmonic 0f5abe8, TreeGRRMHD e7dc7c9, TreeWaveGR
+b408491), each a scratch copy whose `[sources]` named eschnett/TreeAMR.jl#98
+at 4aaaa1c and TreeIOHDF5's shim, 0.2.15 on its branch (e66923a), their
+gate tiers at 8 threads on Symmetry's EPYC nodes with their `[compat]`
+unchanged. TreeHydro passed in 354 s (job 644497) and TreeGRRMHD in
+1239 s (job 644512). TreeGeneralizedHarmonic failed one test of 2432 in
+its group (job 644503): its prerequisite test asserts that TreeAMR does
+*not* define `save_checkpoint` and `load_checkpoint`, a guard against two
+definitions of one name, while the check beside it, that the package's
+names are TreeIOHDF5's bindings, passed. The package works unchanged;
+the guard must change in TreeGeneralizedHarmonic before 0.4.2 and the
+shim are registered, or its CI fails on its next resolve (PLAN.md's
+M26, step 9). TreeWaveGR failed "The right-hand side allocates nothing
+per point", 50,641,648 bytes at 8³ points against 912 at 16³ (job
+644520, cn084; 644527, cn083), and failed it the same way with the
+registered TreeAMR 0.4.1 and TreeIOHDF5 0.2.14 (job 644526, cn085,
+50,559,648 against 912): older than M26 and not about checkpoints,
+though its CI on GitHub passes it. `jobs/downstream.toml` gained the
+tier variables of TreeGeneralizedHarmonic (`TREEGH_TEST_TIER`) and
+TreeWaveGR, without which their quick tiers would have run.
 
 ## Development environment and CI
 
