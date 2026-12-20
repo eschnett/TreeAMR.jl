@@ -15,6 +15,7 @@ makedocs(;
         "Moving to closed blocks" => "migration.md",
         "Moving to KernelAbstractions 0.10" => "migration04.md",
         "Keeping every state unified" => "unified.md",
+        "Moving the checkpoints into TreeAMR" => "migration-checkpoints.md",
         "API reference" => [
             "Tree and geometry" => "api/tree.md",
             "Storage" => "api/storage.md",

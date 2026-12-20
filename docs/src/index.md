@@ -121,6 +121,9 @@ a `SetGroup` (see [Chart components and groups](@ref)).
 M18, in 0.4.0, moves the package to KernelAbstractions 0.10, whose CPU
 backend compiles kernels as device code, as a GPU's does: what that asks
 of an application is in [Moving to KernelAbstractions 0.10](migration04.md).
+M26, in 0.4.2, brings the checkpoints back from the companion package
+TreeIOHDF5 as TreeAMR's own, loaded with `using HDF5` (see [Moving the
+checkpoints into TreeAMR](migration-checkpoints.md)).
 Next is visualization export (M9b).
 
 This page is a guide to the package. The docstrings are in the API

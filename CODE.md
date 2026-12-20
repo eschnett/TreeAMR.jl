@@ -26,10 +26,11 @@ released in 0.3.9, and its checkpoints followed in TreeIOHDF5 0.2.9
 M18 moves the package to KernelAbstractions 0.10, whose CPU backend is
 PoCL, in 0.4.0: every function a kernel calls is device code on the CPU
 too ([The CPU backend](#the-cpu-backend)).
-M26 brings the checkpoints back from the companion package TreeIOHDF5,
-which held them from 0.2.0 to 0.4.1, as TreeAMR's HDF5 extension
-([Checkpoint and restart](#checkpoint-and-restart)); it is under way,
-for 0.4.2.
+M26, in 0.4.2, brings the checkpoints back from the companion package
+TreeIOHDF5, which held them from 0.2.0 to 0.4.1, as TreeAMR's HDF5
+extension ([Checkpoint and restart](#checkpoint-and-restart)); what an
+application changes is in the [migration
+note](docs/src/migration-checkpoints.md).
 Next is visualization export
 (M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
 decided what and when, the alternatives tried, measurements that later

@@ -1,7 +1,7 @@
 # Restarts through regrids (M9a, M12 and M14; TreeIOHDF5's from TreeAMR
-# 0.2.0 to 0.4.1, back since M26): a chunked driver with regrids continues from a checkpoint
-# exactly as it would have run on, and a unified state comes back
-# unified.
+# 0.2.0 to 0.4.1, back since M26): a chunked driver with regrids
+# continues from a checkpoint exactly as it would have run on, and a
+# unified state comes back unified.
 #
 # The drivers are the wave and Burgers applications of `wave.jl` and
 # `burgers.jl` on a periodic line, the wave on a rotating quadrant with a

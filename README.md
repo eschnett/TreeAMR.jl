@@ -49,7 +49,10 @@ which the forest's maps carry onto each other, as an edge's circulation
 or a face's flux on a ball of patches needs. M18, in 0.4.0, moves the
 package to KernelAbstractions 0.10, whose CPU backend compiles every
 kernel as device code, as a GPU's does (the [migration
-note](docs/src/migration04.md)). M7 is measured on a
+note](docs/src/migration04.md)). M26, in 0.4.2, brings the checkpoints
+back from the companion package TreeIOHDF5 as TreeAMR's own, loaded with
+`using HDF5` (the [migration note](docs/src/migration-checkpoints.md)).
+M7 is measured on a
 cluster: weak scaling to four nodes, the distributed run on CUDA GPUs
 with and without a CUDA-aware MPI, and checkpoints. A first checkpoint,
 one shared file written through MPI-IO, lost data between nodes on the
