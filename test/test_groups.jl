@@ -7,6 +7,8 @@
 # The helper files every test process includes, in this order: the
 # oracles and the two test applications first, then the definitions split
 # off from test files (`helpers/`), which call nothing at include time.
+# `helpers/checkpoint.jl` loads HDF5, and with it TreeAMR's HDF5
+# extension, which costs a process 0.2–0.4 s (the laptop, 2026-12-19).
 const TEST_HELPERS = ["oracles.jl", "ghost_oracles.jl", "wave.jl", "burgers.jl",
                       "helpers/ghost.jl", "helpers/centering.jl", "helpers/reflect.jl",
                       "helpers/rotate.jl", "helpers/interpolate.jl",
@@ -14,7 +16,7 @@ const TEST_HELPERS = ["oracles.jl", "ghost_oracles.jl", "wave.jl", "burgers.jl",
                       "helpers/regrid_exchange.jl", "helpers/state.jl",
                       "helpers/walls.jl", "helpers/patch.jl", "helpers/glue.jl",
                       "helpers/ball.jl", "helpers/seam.jl", "helpers/pending.jl",
-                      "helpers/tables.jl"]
+                      "helpers/tables.jl", "helpers/checkpoint.jl"]
 
 # Every test file in the order a single process runs them, each a
 # `testfile`: its seconds at one thread, the first tier that runs it, and
@@ -24,7 +26,10 @@ const TEST_HELPERS = ["oracles.jl", "ghost_oracles.jl", "wave.jl", "burgers.jl",
 # `--check-bounds=yes`, the files in sixteen groups, 2026-12-02), which is
 # close to what a GitHub runner takes; a laptop without bounds checks
 # takes a third to a half. They need refreshing only when the groups come
-# out badly unbalanced.
+# out badly unbalanced. The checkpoint files (M26), `group_tests` and
+# `seam_stencil_tests` are from the same run of the gate on 2026-12-19
+# (eschnett/TreeAMR.jl#98, 4aaaa1c), where the last two, weighted 20 and
+# 228, took 245 and 365 s and made the longest groups.
 const TEST_FILES = [testfile("tree_tests", 18),
                     testfile("ghost_tests", 110),
                     testfile("centering_tests", 117),
@@ -36,11 +41,11 @@ const TEST_FILES = [testfile("tree_tests", 18),
                     testfile("rotate_tests", 172, :gate),
                     testfile("halfturn_tests", 154, :gate),
                     testfile("seam_tests", 266, :gate),
-                    testfile("seam_stencil_tests", 228, :gate),
+                    testfile("seam_stencil_tests", 365, :gate),
                     testfile("patch_tests", 94, :gate),
                     testfile("symmetry_tests", 91, :gate),
                     testfile("tensor_tests", 60),
-                    testfile("group_tests", 20),
+                    testfile("group_tests", 245),
                     testfile("interpolate_tests", 127),
                     testfile("element_interpolate_tests", 69, :gate),
                     testfile("atlas_tests", 36, :gate),
@@ -67,9 +72,16 @@ const TEST_FILES = [testfile("tree_tests", 18),
                     testfile("burgers_tests", 56),
                     testfile("imex_tests", 25, :gate),
                     testfile("type_tests", 115, :gate),
+                    testfile("checkpoint_tests", 210),
+                    testfile("checkpoint_restart_tests", 83, :gate),
+                    testfile("checkpoint_geometry_tests", 191, :gate),
+                    testfile("checkpoint_components_tests", 42, :gate),
+                    testfile("checkpoint_device_tests", 5),
+                    testfile("checkpoint_partition_tests", 4),
                     testfile("runner_tests", 15; spawns=true),
                     testfile("thread_tests", 218; spawns=true),
                     testfile("mpi_tests", 45; spawns=true),
+                    testfile("checkpoint_mpi_tests", 174, :gate; spawns=true),
                     testfile("gpu_tests", 309, :gate)]
 
 # The cores set aside for the process that runs the files with

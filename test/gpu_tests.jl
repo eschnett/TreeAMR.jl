@@ -20,7 +20,7 @@
 #
 #     julia --project=<env> -e 'using Pkg; Pkg.develop(path = ".");
 #         Pkg.add(url = "https://github.com/eschnett/IMEXRungeKutta.jl", rev = "main");
-#         Pkg.add(["Metal", "KernelAbstractions", "MPI", "MultiFloats",
+#         Pkg.add(["Metal", "HDF5", "KernelAbstractions", "MPI", "MultiFloats",
 #                  "OrdinaryDiffEqLowOrderRK", "OrdinaryDiffEqSSPRK", "Printf",
 #                  "Random", "SHA", "SciMLBase", "Test"])'
 #     TREEAMR_TEST_BACKEND=metal TREEAMR_TEST_DEVICE_ONLY=1 \

@@ -49,7 +49,7 @@
 # since under `Pkg.test` the tests run in a sandbox.
 #
 # The checkpoints, with their cross loads between rank counts, are
-# TreeIOHDF5's, and its own MPI test runs them. Where the jobs start is
+# `checkpoint_mpi_workload.jl`'s, which `checkpoint_mpi_tests.jl` runs. Where the jobs start is
 # `mpi_jobs.jl`'s: at the start of the suite where
 # the machine has room for the three jobs beside it. Otherwise they all
 # start here, at once where there is room for them (this file run on its
@@ -68,30 +68,9 @@
 
 isdefined(@__MODULE__, :MPI_JOBS) || include("mpi_jobs.jl")
 
-# The workload's lines, split into those that must agree byte for byte,
-# the floating-point sums, and the rank-count-dependent `#` lines.
-workload_lines(out) = split(out, '\n'; keepempty=false)
-
-# Every line of `out` that does not match its counterpart in `ref`: the
-# same line, or a `sum` line whose value agrees to `rtol`. `#` lines are
-# not compared.
-function workload_mismatches(ref, out; rtol=1e-12)
-    a = filter(!startswith("#"), workload_lines(ref))
-    b = filter(!startswith("#"), workload_lines(out))
-    length(a) == length(b) || return ["$(length(a)) lines against $(length(b))"]
-    bad = String[]
-    for (x, y) in zip(a, b)
-        wx, wy = split(x), split(y)
-        same = if length(wx) == 4 && wx[2] == "sum"
-            wx[1:3] == wy[1:3] &&
-                isapprox(parse(Float64, wx[4]), parse(Float64, wy[4]); rtol=rtol)
-        else
-            x == y
-        end
-        same || push!(bad, "$x  vs  $y")
-    end
-    return bad
-end
+# The comparison of the workload's lines, `workload_lines` and
+# `workload_mismatches`, is `mpi_jobs.jl`'s, which the checkpoint MPI test
+# shares.
 
 # The quick tier (TESTING.md): the workload's quick cases, serially and at
 # two ranks, one job after the other on a budget of three cores. What it

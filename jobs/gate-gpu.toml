@@ -39,16 +39,18 @@ resources = { gpus = 3 }
 # `gpu_tests.jl` on the device, one process an element type: both types
 # and the CPU backend in one process took 17 minutes on an H200 (job
 # 623611), nearly all of it compilation, which two processes share out.
-# The CPU backend's half of the file is `jobs/gate.toml`'s.
+# The CPU backend's half of the file is `jobs/gate.toml`'s. The checkpoint
+# round trip through the device (`checkpoint_device_tests.jl`, M26) runs
+# beside it, in the same processes.
 [[run]]
 label = "device-f64"
-cmd = "test/runtests.jl gpu_tests"
+cmd = "test/runtests.jl gpu_tests checkpoint_device_tests"
 threads = 2
 vars = { TREE_TEST_CORES = "2", TREEAMR_TEST_T = "Float64", TREEAMR_TEST_DEVICE_ONLY = "1" }
 
 [[run]]
 label = "device-f32"
-cmd = "test/runtests.jl gpu_tests"
+cmd = "test/runtests.jl gpu_tests checkpoint_device_tests"
 threads = 2
 vars = { TREE_TEST_CORES = "2", TREEAMR_TEST_T = "Float32", TREEAMR_TEST_DEVICE_ONLY = "1" }
 

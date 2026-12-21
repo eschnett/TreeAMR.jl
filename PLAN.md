@@ -642,19 +642,47 @@ components and groups* under "Variables and their symmetries" in
 
 ### M26 — Checkpoints back in TreeAMR
 
-*(Proposed 2026-12-15, for 0.5, at Erik's request; nothing is decided
-yet. Open questions are marked **(open)**.)* The checkpoints left
+*(Proposed 2026-12-15 at Erik's request, revised 2026-12-19, and decided
+the same day: Erik accepted every answer the revision proposed, the
+patch release 0.4.2 among them. Steps 1–7 are done, 2026-12-19, in
+eschnett/TreeAMR.jl#98: the gate passed, TreeHydro and TreeGRRMHD passed
+against it and the shim, TreeGeneralizedHarmonic needs a test changed
+first (step 9), and TreeWaveGR fails a test that fails without M26 too
+([HISTORY.md](HISTORY.md#downstream-checks)).)* The checkpoints left
 TreeAMR for TreeIOHDF5 in 0.2.0 (2026-10-08), to make TreeAMR smaller
 and drop its HDF5 weak dependency, its `CRC32c` dependency and its
 `__init__` ([HISTORY.md](HISTORY.md#code-structure)). The split has
 proved tight rather than loose:
-- TreeIOHDF5 uses the companion interface and pins exact TreeAMR
-  versions, so every TreeAMR release since has needed a TreeIOHDF5
-  release beside it (it is at 0.2.12, mostly compat-only releases), and
-  its suite before every release that touches the interface ("Companion
-  interface" in [CODE.md](CODE.md#companion-interface)).
-- TreeHydro and TreeGeneralizedHarmonic depend on both packages and
-  carry two bounds that must agree.
+- **Lockstep releases.** TreeIOHDF5 uses the companion interface and
+  pins exact TreeAMR versions ("Companion interface" in `CODE.md` until
+  M26; [HISTORY.md](HISTORY.md#code-structure)). In the ten weeks since the
+  split it has made 26 releases (0.1.1 to 0.2.14); 13 of them changed
+  nothing in `src/` and only appended a TreeAMR version to the list,
+  among them the last five.
+- **No change of its own.** Every other release followed a TreeAMR
+  milestone: patches (M17), symmetries on patches (M21), closed blocks
+  (M22), the unified state, components (M24, M25). The format's
+  decisions for those, the `chart_basis` feature for one, were taken in
+  TreeAMR's design. The format was always TreeAMR's: the group
+  `/TreeAMR.jl`, and `treeamr_version` in every file.
+- **A wide interface.** The companion interface lists about thirty
+  internal names and fields, some of which (`bcast`, `commnodes`) exist
+  only for the checkpoints, and it changes with the design.
+- **Copied tests.** TreeIOHDF5's suite copies TreeAMR's oracles and test
+  applications (`oracles.jl`, `ghost_oracles.jl`, `wave.jl`,
+  `burgers.jl`, `ball.jl`, `tables.jl`) verbatim, and keeping them
+  verbatim took a pull request of its own (eschnett/TreeIOHDF5.jl#31).
+- **The pin reaches the physics packages.** TreeHydro,
+  TreeGeneralizedHarmonic, TreeGRRMHD and TreeWaveGR depend on both
+  packages, so none of them resolves to a new TreeAMR until TreeIOHDF5
+  has released for it, and each carries two bounds that must agree.
+  On their GitHub `main` (2026-12-19) all four bound TreeAMR within
+  0.4 (`"0.4"`, TreeGRRMHD `"0.4.1"`) and TreeIOHDF5 within 0.2
+  (TreeHydro `"0.2"`, TreeGeneralizedHarmonic and TreeWaveGR
+  `"0.2.13"`, TreeGRRMHD `"0.2.14"`); TreeHydro and TreeGRRMHD list it
+  in `test/Project.toml` too. TreeBSSN plans its checkpoints through
+  TreeIOHDF5 (a comment in `src/driver.jl`) and does not depend on it
+  yet; TreeWave, TreeWaveOLDG and TreeMultiPatch do not use it.
 
 M26 brings the checkpoints back, without bringing back what the split
 removed.
@@ -662,58 +690,267 @@ removed.
 **What moves.**
 - TreeIOHDF5's five exports, `save_checkpoint`, `load_checkpoint`,
   `write_plain`, `read_plain` and `checkpoint_environment`, become
-  TreeAMR's.
-- Their implementation goes into a package extension,
-  `TreeAMRHDF5Ext`, loaded when an application loads HDF5. HDF5 is a
-  weak dependency, as MPI is, so TreeAMR gains no hard dependency.
-  `CRC32c` is a standard library.
-- The tests move into TreeAMR's suite, with the fixtures
-  (`checkpoint-v1-*.h5`) and the MPI and device checkpoint tests.
-- The checkpoint benchmarks and their jobs move to TreeAMR's `bench/`
-  and `jobs/`.
+  TreeAMR's: stubs with their docstrings in `src/`, on a new API page
+  `docs/src/api/io.md`, and the methods in a package extension,
+  `TreeAMRHDF5Ext = "HDF5"`, which loads when an application loads
+  HDF5. HDF5 is a weak dependency, as MPI is, so TreeAMR gains no hard
+  dependency; `CRC32c` is a standard library.
+- One extension on HDF5 alone suffices. The checkpoints use no MPI-IO:
+  every file has one writer and, on reading, one opener, and the data
+  travel between ranks as messages through TreeAMR's `Communicator`
+  ("Checkpoints without parallel I/O" in TreeIOHDF5's `CODE.md`). So
+  there is no extension on HDF5 and MPI together, and the serial HDF5_jll
+  build serves every site.
+- The tests, with the fixtures (`checkpoint-v1-*.h5`), the MPI workload
+  and the device round trip; the copied oracles and applications go,
+  since TreeAMR's own `test/helpers/` are the originals.
+- The design: TreeIOHDF5's `CODE.md` sections "Checkpoint and restart"
+  and "Checkpoints over MPI" replace the pointer that TreeAMR's
+  "Checkpoint and restart" is now, and its `HISTORY.md` joins TreeAMR's
+  by topic.
+- The checkpoint benchmarks (`bench/checkpoint*.jl`,
+  `bench/romio_hints`, `bench/stress_summary.sh`) and their jobs
+  (`jobs/checkpoint-*`) move to TreeAMR's `bench/` and `jobs/`.
 
 **What does not change.**
 - The file format: the group `/TreeAMR.jl`, the format names, version 2,
-  `treeamr_version`. Files with `treeiohdf5_version` keep loading, and a
-  new file records TreeAMR's version only.
+  the features, `treeamr_version`. Files with `treeiohdf5_version` keep
+  loading, and a new file records TreeAMR's version only.
 - The functions' behaviour and keywords.
 
-**TreeIOHDF5 afterwards.** **(open)** Either a last release that
-re-exports TreeAMR's functions with a deprecation note, bounded
-`TreeAMR = "0.5"` (and so with no exact-version list), or retired
-outright. The first lets applications change their imports at their
-own pace.
+**Without HDF5.** A fallback method of each stub that throws an
+`ArgumentError` saying to load HDF5, in place of the error hint that
+needed `__init__`; the extension's methods are more specific and take
+precedence (step 1).
 
-**The companion interface.** With no companion left, the exact-version
-pinning has no user. **(open)** Whether "Companion interface" in
-`CODE.md` goes, or stays for a future companion; and whether the
-internals it lists keep their names.
+**The release.** A 0.4 patch release, 0.4.2, rather than 0.5 as first
+proposed: adding exports breaks nothing, and the exact pin makes it
+safe, because no TreeIOHDF5 release up to 0.2.14 lists the new version,
+so the resolver never loads an old TreeIOHDF5, whose functions would
+clash with TreeAMR's, beside it. With TreeIOHDF5's last release (below)
+at 0.2.15, all four downstreams, whose bounds admit TreeAMR 0.4.2 and
+TreeIOHDF5 0.2.15, pick both up without a change of their own.
 
-**Other open questions.**
-- **(open)** Parallel HDF5: TreeIOHDF5 writes one shared file through
-  MPI-IO, so the extension needs HDF5 and MPI together. Is that one
-  extension on both, `TreeAMRHDF5Ext = ["HDF5", "MPI"]`, or two?
-- **(open)** The cost to the suite's budget. HDF5 enters the test
-  environment, and the checkpoint tests join the quick or gate tier
-  (TESTING.md).
-- **(open)** `CLAUDE.md`'s rule "Checkpoints are TreeIOHDF5's; do not
-  bring HDF5 back" changes with this milestone.
+**TreeIOHDF5 afterwards.** A last release, 0.2.15, that depends on
+TreeAMR and HDF5, re-exports TreeAMR's five functions (the same
+bindings, so `using TreeAMR, TreeIOHDF5` has no clash) and says it is
+deprecated, bounded by an ordinary `TreeAMR = "0.4.x"` with `x` the new
+release, since it then uses exports only. Then the repository is
+archived. Applications drop the dependency at their own pace. (Retiring
+it with no last release would force every downstream to change before it
+takes the new TreeAMR.)
 
-**Steps.**
-1. *Move.* The extension, the exports, the tests, the fixtures, the docs
-   (an API page for checkpoints) and the benchmarks, in one pull request.
-   The rule in `CLAUDE.md`, the companion interface in `CODE.md`, and
-   `HISTORY.md`'s record of the move.
-2. *Check.* The local run, the gate on Symmetry, and the MPI checkpoint
-   jobs that TreeIOHDF5 runs today (`jobs/checkpoint-*.toml` there).
-3. *Downstream.* TreeHydro and TreeGeneralizedHarmonic change their
-   imports and drop TreeIOHDF5 (or keep the shim); their suites run
-   against the commit.
-4. *Release.* TreeAMR 0.5.0; then TreeIOHDF5's last release, as decided
-   above.
+**The companion interface.** With no companion left, the section
+"Companion interface" in `CODE.md` and its exact-version lists go, its
+reasons recorded in `HISTORY.md`, and the names it lists become ordinary
+internals; the rule in `CLAUDE.md` keeps the physics packages' half
+("exported and `public` names only"). A future companion would bring the
+arrangement back with it. TreeIOHDF5's precedent argues for not making
+one: the point-interpolation package was not split off for the same
+reason ([HISTORY.md](HISTORY.md#code-structure)).
 
-*Done when* TreeAMR 0.5.0 saves and loads every checkpoint TreeIOHDF5
-0.2 writes, serially, under MPI and on a device, with files written
-before the move loading unchanged; and the downstreams are released
-against it.
+**The suite's budget.** TreeIOHDF5's local run took 294 s on 2026-12-04
+against its own 300, and TreeAMR's local run is already over its five
+minutes (7 min measured). The quick tier takes the device round trip (7
+s at one thread in TreeIOHDF5's run), the refusal of a communicator
+without a verb (1 s) and the core of the round trip, over centerings and
+face kinds with the fixtures, at most 30 s; the rest of
+`checkpoint_tests.jl` is marked `@tier :gate`, and the restarts, the
+geometry, the components and the MPI checkpoint workload go to the gate
+tier as files. HDF5 enters `test/Project.toml`; the rule "the test
+environment must not gain a device package" is unaffected.
 
+**The MPI workload.** TreeIOHDF5's workload stays a workload of its own,
+`test/checkpoint_mpi_workload.jl`, rather than merging into
+`test/mpi_workload.jl`: it loads HDF5, its runs wait on one another's
+files, and it is the gate tier's, while `mpi_workload.jl` is in the
+quick tier. Both stay self-contained and deterministic, and they share
+`test/mpi_jobs.jl`.
+
+**History.** The files are copied, not merged with their git history:
+the first commit names TreeIOHDF5's commit it copies, and the history
+stays readable in TreeIOHDF5's archived repository.
+
+**How it is built.** Steps 1–5 are one pull request against `main`, one
+commit or more per step, so that `main` never has the checkpoints half
+moved; steps 6 and 7 check it; step 8 is a pull request in TreeIOHDF5;
+step 9 the releases. The source is TreeIOHDF5's `main` at the time
+(be81e82 at 0.2.14); a TreeIOHDF5 change merged after it is carried over
+before step 5 ends.
+
+1. **The extension and the exports.**
+   - `Project.toml`: `HDF5 = "0.17"` under `[weakdeps]` and
+     `[compat]`, `[extensions] TreeAMRHDF5Ext = "HDF5"`, and `CRC32c`
+     under `[deps]` (a standard library: an extension may load only its
+     parent's dependencies and its triggers). `MPI` needs no new
+     extension: the checkpoints talk to other ranks only through the
+     `Communicator` verbs that `TreeAMRMPIExt` implements.
+   - `src/checkpoint.jl`, from TreeIOHDF5's `src/api.jl`: the five
+     stubs with their docstrings, the examples' `using TreeAMR,
+     TreeIOHDF5` becoming `using TreeAMR, HDF5`, and every "TreeIOHDF5"
+     in the prose becoming TreeAMR or "the HDF5 extension". Each stub
+     gets a fallback method, `f(args...; kwargs...)`, that throws an
+     `ArgumentError` saying the function needs `using HDF5` when
+     `Base.get_extension(TreeAMR, :TreeAMRHDF5Ext)` is `nothing`, and
+     otherwise rethrows the `MethodError` the call would have raised,
+     so that a wrong call with HDF5 loaded is not told to load it. The
+     five are exported.
+   - `ext/TreeAMRHDF5Ext.jl`, from `src/TreeIOHDF5.jl` and
+     `src/hdf5.jl`: `import TreeAMR: save_checkpoint, …` so that its
+     methods extend the stubs; the `using TreeAMR: …` list of internals
+     unchanged, its comment no longer citing a companion interface. The
+     provenance stops writing `treeiohdf5_version`, which
+     `pkgversion` of an extension cannot give, and still reads it: the
+     files TreeIOHDF5 0.1 and 0.2 load from before the split have none.
+     The messages and test hooks that name TreeIOHDF5
+     (`TreeIOHDF5.FAIL_PART`, "the TreeIOHDF5 and TreeAMR it was written
+     with") name the extension.
+
+   *Accept:* `using TreeAMR` loads no HDF5; `using TreeAMR, HDF5` loads
+   the extension; each function called without HDF5 throws the
+   `ArgumentError`, and with HDF5 and wrong arguments a `MethodError`;
+   `--trace-compile-timing` of `test/mpi_workload.jl` is unchanged
+   against `main`, since nothing on a launch path changes.
+
+2. **The tests.**
+   - `test/Project.toml` gains `HDF5 = "0.17"`; `MultiFloats`, `SHA`
+     and `Random` are there already.
+   - The files, renamed where TreeAMR has one of the name:
+     `checkpoint_tests.jl`, `checkpoint_restart_tests.jl`,
+     `checkpoint_geometry_tests.jl`, `checkpoint_components_tests.jl`,
+     `checkpoint_device_tests.jl`, `checkpoint_partition_tests.jl`,
+     `checkpoint_mpi_tests.jl` and `checkpoint_mpi_workload.jl`; the
+     fixtures in `test/fixtures/`. Each `using TreeIOHDF5` becomes
+     `using HDF5`, and each `TreeIOHDF5.x` (the test hooks `FAIL_PART`,
+     `OPEN_LOG`, `MAX_MESSAGE`, and `FEATURES`, `typename`) reads
+     `CKPT.x`, with `CKPT = Base.get_extension(TreeAMR,
+     :TreeAMRHDF5Ext)` defined once in `test/helpers/checkpoint.jl`.
+   - TreeIOHDF5's copies of `oracles.jl`, `ghost_oracles.jl`, `wave.jl`,
+     `burgers.jl`, `helpers/tables.jl` and `helpers/ball.jl` are
+     dropped: on 2026-12-19 each differs from TreeAMR's only in its
+     two-line header.
+   - `test/helpers/checkpoint.jl` loads HDF5 at include time. Measure
+     what `using HDF5` costs a test process: if it is under a second,
+     the file joins `TEST_HELPERS`; otherwise each checkpoint test file
+     includes it once, behind a guard, so that the other processes do
+     not load HDF5.
+   - `test/mpi_jobs.jl` takes what TreeIOHDF5's copy adds, the runs
+     that wait for another run's files (`TREEAMR_CHECKPOINT_FROM`),
+     without changing what `mpi_tests.jl` gets.
+   - `test/test_groups.jl` lists the files with their tiers and
+     one-thread seconds, as under "The suite's budget" above.
+   - `jobs/gate-gpu.toml` runs `checkpoint_device_tests` beside
+     `gpu_tests`, and the local run's device half does too.
+   - **New:** a fixture written by TreeIOHDF5 0.2.14, serially, with a
+     forest of patches, an element set and a set declared by chart
+     components, so that a file TreeIOHDF5 wrote is loaded by every
+     later TreeAMR, not only by this step's check. `checkpoint_tests.jl`
+     loads it and compares it with the same save made by TreeAMR, every
+     dataset bit for bit and the provenance apart.
+
+   *Accept:* every moved testset passes by name
+   (`julia --project=test test/runtests.jl checkpoint_tests …`); the
+   gate tier runs all of them; the copies are gone and nothing failed
+   for it.
+
+3. **The documentation.**
+   - `docs/src/api/io.md`, "Checkpoints": TreeIOHDF5's
+     `docs/src/index.md` and `api.md` with the five `@docs` entries,
+     the `TreeIOHDF5` module docstring dropped; `docs/make.jl` lists
+     the page; `docs/Project.toml` gains HDF5, which the page's
+     `jldoctest` needs.
+   - `CODE.md`: TreeIOHDF5's "Checkpoint and restart" replaces the
+     pointer that "Checkpoint and restart" under "Operations" is now,
+     and its "Checkpoints over MPI" becomes a `###` section after
+     "Distributed meshes"; its "Rules that span several files" join
+     TreeAMR's, its "Tests" join "Tests", its "Open questions" join
+     "Open questions". The layer table gains `src/checkpoint.jl` and
+     `ext/TreeAMRHDF5Ext.jl`. "Companion interface" goes; every
+     reference to it is rewritten (CLAUDE.md, TESTING.md, the comment
+     in `test/partition_tests.jl`, "Distributed meshes"). The table of
+     contents follows.
+   - `HISTORY.md`: TreeIOHDF5's `HISTORY.md` by topic, following the
+     sections it lands in; under "Code structure" the reversal of the
+     split and its reasons, beside the split's own entry; the M26
+     record.
+   - `README.md` and `docs/src/index.md`: checkpoints are TreeAMR's
+     again, with `using HDF5`.
+   - `CLAUDE.md`: "What this is", the rule "Checkpoints are
+     TreeIOHDF5's; do not bring HDF5 back", the companion half of the
+     rule on physics and companion packages, "Companion checks" under
+     "Commands", and the checkpoint jobs. `TESTING.md`: the companion
+     suites. `jobs/downstream.toml`: its header's TreeIOHDF5 checkout.
+
+   *Accept:* `julia --project=docs docs/make.jl` builds, doctests
+   included; "TreeIOHDF5" is left in the repository only where it
+   names the past or the files TreeIOHDF5 wrote: `HISTORY.md`, the
+   provenance reader, the migration note, the fixtures and their tests.
+
+4. **The benchmarks and jobs.** `bench/checkpoint/` with its own
+   `Project.toml` (HDF5, MPI, the H5Z filter packages, `Printf`, and
+   TreeAMR through `[sources]` as `../..`), holding
+   `checkpoint.jl`, `checkpoint_inspect.jl`, `checkpoint_layout.jl`,
+   `checkpoint_stress.jl`, `romio_hints` and `stress_summary.sh`;
+   `jobs/checkpoint-smoke.toml`, `checkpoint-mpi.jl`,
+   `checkpoint-stress.jl` and `checkpoint-stress-hpcx.jl`, their study's
+   project now `bench/checkpoint`. `CLAUDE.md`'s "Commands" names them.
+
+   *Accept:* `jobs/checkpoint-smoke.toml` runs on the site `local`.
+
+5. **The migration note.** `docs/src/migration-checkpoints.md` (or a
+   section of `docs/src/index.md`): replace `using TreeIOHDF5` by
+   `using HDF5`, drop TreeIOHDF5 from `[deps]` and `[compat]`, and
+   files load unchanged. The status at the top of `README.md`,
+   `docs/src/index.md` and `CODE.md`; the version bump to 0.4.2.
+
+6. **The local checks.** The local run (and the tiers moved until it
+   is no longer than before step 2 plus the 30 s allowed); the device
+   half on Metal with `checkpoint_device_tests`; the docs build; and in
+   a scratch environment with TreeIOHDF5 0.1.11 and 0.2.14 from
+   General, files of each, serial and from a two-rank run, loaded by
+   this checkout.
+
+7. **The cluster checks.** The gate on Symmetry on the pull request's
+   head (`ci/gate.sh submit --site symmetry --post`), now with the
+   checkpoint files; `checkpoint-mpi.jl` on Symmetry against
+   TreeIOHDF5 0.2.14's numbers in its `HISTORY.md`, to show the move
+   cost nothing; and the downstream suites (`jobs/downstream.toml`) of
+   TreeHydro, TreeGeneralizedHarmonic, TreeGRRMHD and TreeWaveGR against
+   this checkout and the shim's branch (step 8), each from its GitHub
+   `main`. TreeHydro and TreeGeneralizedHarmonic name the checkpoint's
+   files by TreeIOHDF5's conventions (`….h5.partial`,
+   `<index>.<save id>.<j>.h5`) in their own `src/checkpoint.jl`, so the
+   move keeps those names, which are part of the format anyway.
+
+8. **TreeIOHDF5 0.2.15, the shim** (a pull request in TreeIOHDF5).
+   `src/TreeIOHDF5.jl` keeps only `using TreeAMR`, `import HDF5` (which
+   loads the extension) and `export` of the five names, TreeAMR's
+   bindings, with a module docstring that says it is deprecated and
+   names TreeAMR's version; `src/api.jl` and `src/hdf5.jl` go;
+   `[compat] TreeAMR = "0.4.2"` (an ordinary bound, since it now uses
+   exports only), `HDF5 = "0.17"`. Its test suite shrinks to a test that
+   `TreeIOHDF5.save_checkpoint === TreeAMR.save_checkpoint` for each
+   name, that `using TreeAMR, TreeIOHDF5` warns of no clash, and one
+   round trip; its `README.md` and docs point at TreeAMR. The shim
+   covers 0.4 only: TreeAMR 0.5 is when a downstream must have dropped
+   it.
+
+   *Accept:* the four downstreams' suites pass with their `[compat]`
+   unchanged (step 7).
+
+9. **The releases.** First, TreeGeneralizedHarmonic's prerequisite test
+   accepts TreeAMR defining the checkpoint names when they are
+   TreeIOHDF5's bindings (it asserts today that TreeAMR does not define
+   them, and so fails against 0.4.2 and the shim, though the package
+   works); merged there, or its CI fails on its next resolve. Then
+   TreeAMR 0.4.2, merged and tagged; until TreeIOHDF5
+   0.2.15 is registered, its 0.2.14 keeps every application on TreeAMR
+   0.4.1, which is safe. Then TreeIOHDF5 0.2.15. Then Erik archives the
+   TreeIOHDF5 repository. The downstreams drop the dependency in pull
+   requests of their own, each a session of its own.
+
+*Done when* the released TreeAMR saves and loads every checkpoint
+TreeIOHDF5 0.2 writes, serially, under MPI and on a device, with files
+written before the move loading unchanged; the downstreams resolve to it
+with the shim and pass their suites; and TreeAMR's release needs no
+release of another package beside it.

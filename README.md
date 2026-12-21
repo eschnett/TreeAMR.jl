@@ -49,7 +49,10 @@ which the forest's maps carry onto each other, as an edge's circulation
 or a face's flux on a ball of patches needs. M18, in 0.4.0, moves the
 package to KernelAbstractions 0.10, whose CPU backend compiles every
 kernel as device code, as a GPU's does (the [migration
-note](docs/src/migration04.md)). M7 is measured on a
+note](docs/src/migration04.md)). M26, in 0.4.2, brings the checkpoints
+back from the companion package TreeIOHDF5 as TreeAMR's own, loaded with
+`using HDF5` (the [migration note](docs/src/migration-checkpoints.md)).
+M7 is measured on a
 cluster: weak scaling to four nodes, the distributed run on CUDA GPUs
 with and without a CUDA-aware MPI, and checkpoints. A first checkpoint,
 one shared file written through MPI-IO, lost data between nodes on the
@@ -197,10 +200,11 @@ writes the mesh, the evolved fields and the application's own run state
 to one HDF5 file, and `load_checkpoint` reads them back exactly in a
 new process, on any thread count or backend; at any thread count the
 run then continues bit for bit. Only what cannot be recomputed is
-stored: the leaves, and the fields without their ghost zones. Since
-TreeAMR 0.2 these functions are the companion package
-[TreeIOHDF5](https://github.com/eschnett/TreeIOHDF5.jl): `using
-TreeIOHDF5`.
+stored: the leaves, and the fields without their ghost zones. HDF5 is
+an optional dependency: the functions load with `using HDF5`. (From
+TreeAMR 0.2.0 to 0.4.1 they were the companion package
+[TreeIOHDF5](https://github.com/eschnett/TreeIOHDF5.jl), whose files
+load unchanged.)
 
 **MPI.** One forest runs over many processes when it is built with
 `comm = MPI.COMM_WORLD`. Every rank holds the whole tree, which keeps
@@ -211,8 +215,7 @@ blocks between ranks), point interpolation and checkpoints all work
 across ranks, on the CPU or on GPUs. The results are bit-identical to a
 serial run at any rank count, except floating-point sums, which agree
 to roundoff. MPI is an optional dependency too: the distributed
-methods load with `using MPI`. A distributed checkpoint (TreeIOHDF5's)
-is an index file and one part file per node (or per rank, or per any
+methods load with `using MPI`. A distributed checkpoint is an index file and one part file per node (or per rank, or per any
 number of I/O processes), each written and read by a single process, so
 it needs no parallel I/O; it loads at any rank count or serially.
 

@@ -143,8 +143,8 @@ anything is pushed or queued.
   cores and the same lock.
 - During development a session runs the test files of what it changed,
   under the same budget and the same lock.
-- Not on the laptop: the gate and full tiers, downstream and companion
-  suites, and benchmarks. Those are cluster jobs.
+- Not on the laptop: the gate and full tiers, downstream suites, and
+  benchmarks. Those are cluster jobs.
 
 ### Gate, on a cluster
 
@@ -169,11 +169,10 @@ pre-merge place with a GPU and the site's MPI.
   asks for 20 minutes, since a short job is backfilled sooner.
 - If the queue is slow, the job goes to several sites and the others are
   cancelled once one starts.
-- A TreeAMR pull request that changes an exported or `public` name, or
-  the companion interface, also runs the gate tiers of TreeWave,
-  TreeHydro and TreeIOHDF5 against the commit, each as a job of its own
-  from a scratch copy (`jobs/downstream.toml`), since a study holds one
-  project.
+- A TreeAMR pull request that changes an exported or `public` name also
+  runs the gate tiers of TreeWave and TreeHydro against the commit, each
+  as a job of its own from a scratch copy (`jobs/downstream.toml`), since
+  a study holds one project.
 - **The result is a commit status**, context `gate`, on the head commit:
   pending when submitted, then success or failure with the site and each
   run's time. `ci/gate.sh` submits the jobs and posts it; the session
@@ -230,7 +229,7 @@ multi-node MPI where a repository has it.
   `jobs/full.toml` where there is one, the gate's specs otherwise, the
   device specs beside them (TreeGRRMHD's `jobs/device-tests.toml` and
   `jobs/device-mpi.toml`, TreeAMR's `jobs/mpi-gpu.toml`); TreeAMR's
-  downstream and companion suites left to the checks before a release.
+  downstream suites left to the checks before a release.
   It runs on `main`, so it reports to Erik and posts no status, and it
   deletes the studies whose runs all passed and keeps the others. It
   keeps its record in `~/.local/share/tree-full-runs/`: the commit
