@@ -7263,7 +7263,9 @@ it is ("Copies in a state" under [Closed blocks](#closed-blocks)).
      TreeGeneralizedHarmonic's right-hand-side kernel spilled 913
      registers to scratch. On an MI250X GCD that kernel ran at 26 ns a
      point unbounded, 57 with the size passed at the launch, and 9.2
-     built for a workgroup of 64 (no spills; OLCF job 6188839). On the
+     built for a workgroup of 64 (no spills; OLCF job 6188839). It is not
+     a default to copy: the package's black-hole kernels ran 1.3 to 2.4
+     times slower at that size than unbounded (job 6198014). On the
      CPU the workgroup *is* the block, so the keyword is ignored there
      rather than refused, and code written once for every backend may
      pass it unconditionally.
@@ -8436,6 +8438,18 @@ a new buffer is synchronized (OLCF job 6160847).
     `MtlArray` as before. A backend whose view is of another type gets
     an ordinary allocation. A pooled mirror is page-locked once, when it
     is allocated.
+  - *Page-locked memory is never freed.* `pagelock!` has no counterpart
+    that unlocks. CUDA.jl unlocks when the array is collected; AMDGPU.jl
+    (2.13.1) does not, so a freed mirror's address stays registered with
+    the driver, and a later array there is refused or copied through the
+    stale registration. On Frontier a process that built its third
+    forest died of it at 4 and 8 ranks: a refused lock, an invalid copy
+    and a GPU memory fault (OLCF job 6188844; the refusal is reproduced
+    without a device, the other two are attributed to the same cause).
+    So `LOCKED_MEMORY` holds every mirror's memory for the life of the
+    process, with its pool weakly. Memory a pool dropped, or whose pool
+    was collected, is the next mirror's (`locked_memory`), so what is
+    kept is bounded by what was in use at once, up to the sizes that grew.
   - *When a lease comes back.* The regrid stage gives its leases back
     after its sends have been waited on, at the end of the field set's
     transfer. A schedule's leases are reclaimed at the next lease after
