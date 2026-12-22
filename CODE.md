@@ -10323,7 +10323,7 @@ ported from `test/wave.jl`. It exists so that there is a real downstream user
 of the *public API only*. Facts that matter here:
 
 - It takes TreeAMR from the **General registry**, not from `main` and not
-  from this checkout: `Project.toml` bounds it with `TreeAMR = "0.1.0"`
+  from this checkout: `Project.toml` bounds it with `TreeAMR = "0.4"`
   under `[compat]`, and `bin/Project.toml` inherits that bound through
   its `TreeWave = {path = ".."}` source. So neither a push to `main` nor an uncommitted change
   here reaches it; a change arrives with the next release.
