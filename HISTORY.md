@@ -8894,9 +8894,13 @@ own first, so that the next commit is the adaptation.
   [JuliaRegistries/General#181997](https://github.com/JuliaRegistries/General/pull/181997)).
   TreeHydro, TreeGeneralizedHarmonic, TreeGRRMHD and TreeWaveGR, from
   their `main` with their bounds unchanged, resolve to the pair.
-- *Left*: each of the four replaces `using TreeIOHDF5` by `using HDF5`
-  in a pull request of its own, before TreeAMR 0.5, which TreeIOHDF5
-  does not accept; Erik then archives TreeIOHDF5's repository.
+- *Afterwards*, on 2026-12-22, each of the four replaced `using
+  TreeIOHDF5` by `using HDF5`: eschnett/TreeHydro.jl#20,
+  eschnett/TreeGeneralizedHarmonic.jl#58, eschnett/TreeGRRMHD.jl#40 and
+  eschnett/TreeWaveGR.jl#7, each merged after its gate passed on Symmetry
+  against the registered 0.4.2. No package depended on TreeIOHDF5 any
+  more, and Erik archived its repository the same day. Its releases stay
+  in the registry, for TreeAMR 0.4 only.
 
 ## Downstream checks
 
