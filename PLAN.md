@@ -643,8 +643,8 @@ components and groups* under "Variables and their symmetries" in
 ### M26 — Checkpoints back in TreeAMR
 
 Done, and released in 0.4.2 (2026-12-21), with TreeIOHDF5 0.2.15
-re-exporting the functions (2026-12-22). The downstreams' move to `using
-HDF5`, before 0.5, and the archiving of TreeIOHDF5 remain. The design is
+re-exporting the functions (2026-12-22). The downstreams load HDF5
+instead since then, and TreeIOHDF5's repository is archived. The design is
 under "Checkpoint and restart" and "Checkpoints over MPI" in
 [CODE.md](CODE.md#checkpoint-and-restart); the record is in
 [HISTORY.md](HISTORY.md#m26--checkpoints-back-in-treeamr).
