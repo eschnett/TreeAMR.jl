@@ -617,9 +617,9 @@ the one that says why.
   only. **Registered in General**. TagBot (`.github/workflows/TagBot.yml`)
   creates the tag and the GitHub release for each registered version, and
   needs the write deploy key behind `DOCUMENTER_KEY` to push them — the
-  file says why. All three downstreams bound TreeAMR by `[compat]` over
-  the `0.1` series, so a `0.1.x` release lands on their next resolve, and
-  an API break has to go to `0.2`.
+  file says why. The downstreams bound TreeAMR by `[compat]` within the
+  `0.4` series, so a `0.4.x` release lands on their next resolve, and an
+  API break has to go to `0.5`.
 - CI (`.github/workflows/CI.yml`) tests on Julia **1.13** only. `Project.toml`
   says `julia = "1.13"`, the floor of every Tree* package, so 1.13
   features are fine and no 1.14 ones. A pull request and a push to

@@ -7,15 +7,15 @@ milestone records, the downstream checks and the release history. The
 current design, with the reasons for it, is in [CODE.md](CODE.md), and
 the plan in [PLAN.md](PLAN.md). The sections follow CODE.md's.
 
-**Step numbers.** The milestones M0–M22 are those of
+**Step numbers.** The milestones M0–M26 are those of
 [PLAN.md](PLAN.md), numbered in the order they were planned and done in
 the order M0–M6, M8, M10, M11, M9a, M7, M12, M13, M14, M15, M16, M17,
-M22 (released, two items open) and M21, then M23–M25 and M18; M19 and
+M22 (released, two items open) and M21, then M23–M25, M18 and M26; M19 and
 M20 have TreeAMR's steps done and a downstream's left. Several were built in
 numbered steps — M8a steps 1–3 and M8b steps 4–5, M7 steps 0–9 with a
 step 6b, M12 steps 0–10, M13 steps 1–4, M14 steps 0–8, M16 steps 1–8,
 M17 steps 1–8, M19 steps 1–9, M20 steps 1–6 with a step 3b, M21 steps
-1–7, M22 steps 1–11 with steps 9a and 10b–10f — and a reference
+1–7, M22 steps 1–11 with steps 9a and 10b–10f, M26 steps 1–9 — and a reference
 such as "M7 step 6b", or "step 8" inside a milestone's record, names one
 of them. Each milestone's steps are listed in its record under
 [Milestones](#milestones).
@@ -72,6 +72,7 @@ of them. Each milestone's steps are listed in its record under
   - [M23 — Lagrange on sets interpolated across a glue](#m23--lagrange-on-sets-interpolated-across-a-glue)
   - [M24 — Variables as tensor components](#m24--variables-as-tensor-components)
   - [M25 — Chart components across sets and glues](#m25--chart-components-across-sets-and-glues)
+  - [M26 — Checkpoints back in TreeAMR](#m26--checkpoints-back-in-treeamr)
 - [Downstream checks](#downstream-checks)
 - [Development environment and CI](#development-environment-and-ci)
   - [TreeIOHDF5's CI](#treeiohdf5s-ci)
@@ -1550,7 +1551,8 @@ What the split had bought was small: about 3,300 lines against
 TreeAMR's 21,700, and a weak dependency that costs an application that
 never loads HDF5 nothing.
 
-Erik took every answer the revised plan proposed (PLAN.md's M26): the
+Erik took every answer the revised plan proposed
+([M26](#m26--checkpoints-back-in-treeamr)): the
 checkpoints come back as the extension `TreeAMRHDF5Ext`, on HDF5 alone,
 since they use no MPI-IO and send every message through the
 `Communicator` verbs; each function's stub gets a fallback method that
@@ -8833,6 +8835,69 @@ M12 was decided with Erik, after M7 and before M9b.
     signed permutation needs (AMR-17); and a map composed with an
     internal symmetry.
 
+### M26 — Checkpoints back in TreeAMR
+
+Proposed on 2026-12-15 at Erik's request, revised and decided on
+2026-12-19, built that day and released on 2026-12-21 and 22. Why the
+checkpoints came back, and Erik's decisions, are under
+[Code structure](#code-structure); the design is "Checkpoint and
+restart" and "Checkpoints over MPI" in
+[CODE.md](CODE.md#checkpoint-and-restart), and what an application
+changes is in the [migration
+note](docs/src/migration-checkpoints.md). Steps 1–7 were one pull
+request, eschnett/TreeAMR.jl#98, copied from TreeIOHDF5's be81e82
+(0.2.14); steps 2 and 4 copied their files verbatim in a commit of its
+own first, so that the next commit is the adaptation.
+
+- **Step 1 — the extension and the exports.** `src/checkpoint.jl` and
+  `ext/TreeAMRHDF5Ext.jl`. Checked beside TreeIOHDF5 0.2.14 in one
+  process: without HDF5 nothing loads it and each function says to; with
+  it a wrong call is a `MethodError`; files written by either load in
+  both. The step's comparison of compile times against `main` was not
+  made, since no launch path changed.
+- **Step 2 — the tests.** Seven files, `checkpoint_*`, and a workload of
+  their own. TreeIOHDF5's six copied helpers were TreeAMR's but for a
+  two-line header, and were dropped. Loading HDF5 costs a test process
+  0.2–0.4 s, so `helpers/checkpoint.jl` joined `TEST_HELPERS`. The new
+  fixture, written by TreeIOHDF5 0.2.14 with TreeAMR 0.4.1, saves again
+  to the same file but for the provenance and the save id.
+- **Step 3 — the documents**, by topic, and the end of "Companion
+  interface".
+- **Step 4 — the benchmarks and jobs**, `bench/checkpoint/` and
+  `jobs/checkpoint-*`; the smoke job passed on the laptop.
+- **Step 5 — the migration note and the version**, 0.4.2.
+- **Step 6 — the local checks.** The local run, 412 s, not lengthened by
+  the checkpoints; Metal; and files of TreeIOHDF5 0.1.11 and 0.2.14,
+  saved serially and at two ranks, loaded serially and at two ranks.
+- **Step 7 — the cluster checks.** The gate passed on 4aaaa1c (bounds
+  696 s, threads 718 s, MPI 638 s), over its ten minutes because
+  `group_tests`, weighted 20, took 245 s and `seam_stencil_tests`,
+  weighted 228, took 365 s; with those weights and the checkpoint
+  files' corrected it took 583, 613 and 641 s on 24777e8. The MPI
+  checkpoint benchmark is under
+  [Checkpoints over MPI](#checkpoints-over-mpi), the downstream suites
+  under [Downstream checks](#downstream-checks). TreeWave's suite, which
+  TESTING.md asks for when an exported name changes, was missing from
+  the plan, which had named the packages that checkpoint only, and ran
+  before the merge.
+- **Step 8 — TreeIOHDF5 0.2.15**, eschnett/TreeIOHDF5.jl#33: TreeAMR's
+  five functions re-exported as the same bindings, 18 tests. The step
+  removed that repository's gate specs, though its `main` requires the
+  status `gate`; for the merge its whole suite ran on Symmetry
+  bounds-checked and on four threads (job 647086, 30 and 29 s), by a
+  spec cut down from the old one, which Erik approved as its gate.
+- **Step 9 — the releases.** TreeGeneralizedHarmonic's guard first
+  (eschnett/TreeGeneralizedHarmonic.jl#57, merged on 2026-12-21), then
+  TreeAMR 0.4.2 (2026-12-21,
+  [JuliaRegistries/General#181673](https://github.com/JuliaRegistries/General/pull/181673))
+  and TreeIOHDF5 0.2.15 (2026-12-22,
+  [JuliaRegistries/General#181997](https://github.com/JuliaRegistries/General/pull/181997)).
+  TreeHydro, TreeGeneralizedHarmonic, TreeGRRMHD and TreeWaveGR, from
+  their `main` with their bounds unchanged, resolve to the pair.
+- *Left*: each of the four replaces `using TreeIOHDF5` by `using HDF5`
+  in a pull request of its own, before TreeAMR 0.5, which TreeIOHDF5
+  does not accept; Erik then archives TreeIOHDF5's repository.
+
 ## Downstream checks
 
 **TreeWave.** The `[sources]` pins to `main` went when 0.1.1 was
@@ -8972,15 +9037,20 @@ unchanged. TreeHydro passed in 354 s (job 644497) and TreeGRRMHD in
 its group (job 644503): its prerequisite test asserts that TreeAMR does
 *not* define `save_checkpoint` and `load_checkpoint`, a guard against two
 definitions of one name, while the check beside it, that the package's
-names are TreeIOHDF5's bindings, passed. The package works unchanged;
-the guard must change in TreeGeneralizedHarmonic before 0.4.2 and the
-shim are registered, or its CI fails on its next resolve (PLAN.md's
-M26, step 9). TreeWaveGR failed "The right-hand side allocates nothing
-per point", 50,641,648 bytes at 8³ points against 912 at 16³ (job
+names are TreeIOHDF5's bindings, passed. The package worked unchanged;
+the guard now asks that a name TreeAMR defines be TreeIOHDF5's binding
+(eschnett/TreeGeneralizedHarmonic.jl#57, merged before the releases,
+its `prerequisite_tests` passing on the released pair's branches; its
+whole suite was not run against them again). TreeWaveGR failed "The
+right-hand side allocates nothing per point", 50,641,648 bytes at 8³ points against 912 at 16³ (job
 644520, cn084; 644527, cn083), and failed it the same way with the
 registered TreeAMR 0.4.1 and TreeIOHDF5 0.2.14 (job 644526, cn085,
-50,559,648 against 912): older than M26 and not about checkpoints,
-though its CI on GitHub passes it. `jobs/downstream.toml` gained the
+50,559,648 against 912): older than M26 and not about checkpoints. The
+bytes are KernelAbstractions 0.10's CPU backend compiling the unchecked
+variant of a kernel at its second launch with a partial workgroup, which
+the test's one warm-up call did not reach. TreeWave, which does not
+checkpoint, passed from its `main` (af51bd8) against 24777e8 on
+2026-12-21, in 133 s (job 645912). `jobs/downstream.toml` gained the
 tier variables of TreeGeneralizedHarmonic (`TREEGH_TEST_TIER`) and
 TreeWaveGR, without which their quick tiers would have run.
 
@@ -10075,6 +10145,10 @@ before the merge.
 0.4.1 (2026-12-16) caps a CPU launch by owner at 64 work-items a
 workgroup (`TREEAMR_CPU_WORKGROUP`), which stops the PoCL crash TreeGRRMHD
 met with a heavy kernel ([M18](#m18--kernelabstractions-010));
-a patch release. The
+a patch release.
+0.4.2 (2026-12-21) brings the checkpoints back from TreeIOHDF5 as an
+extension on HDF5 ([M26](#m26--checkpoints-back-in-treeamr)), with a
+migration note; it adds five exports and changes none, and so is a patch
+release. TreeIOHDF5 0.2.15 (2026-12-22), its last, re-exports them. The
 repository keeps no changelog;
 the release commit says what changed.
