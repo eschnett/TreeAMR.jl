@@ -61,8 +61,13 @@ jobs:
     # what it did and the cache is no larger; code for it loads on any of
     # the runners, at the price of not using AVX-512 where a runner has
     # it (TESTING.md, "Quick, on GitHub").
+    # PoCL's kernels are the same: on x86-64 it compiles for one of a few
+    # variants of CPU, the runner's own unless told, so kernels saved on
+    # a runner with AVX-512 were all compiled again on one without it.
+    # `POCL_LLVM_CPU_NAME` does nothing on x86-64.
     env:
       JULIA_CPU_TARGET: "x86-64-v3"
+      POCL_KERNELLIB_NAME: "avx2"
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -78,9 +83,17 @@ jobs:
       # can run it, so without this the caches saved before the target
       # was set (built for `native`) would carry on being restored, and
       # refused only when they landed on a different CPU model.
+      # One cache serves every cell with the same Julia options, the
+      # scheduled run's too (`include-matrix: false`; the first cell to
+      # finish saves it): one of 0.6 GB for each cell filled the
+      # repository's 10 GB, and GitHub drops the caches that were not
+      # read for longest, which can be the ones pull requests restore
+      # from. The options in the name are those given to
+      # `julia-runtest` below.
       - uses: julia-actions/cache@v3
         with:
-          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ env.JULIA_CPU_TARGET }}
+          cache-name: julia-cache;cpu=${{ env.JULIA_CPU_TARGET }};bounds=yes;coverage=false
+          include-matrix: false
       # PoCL's kernel cache (KernelAbstractions 0.10's CPU backend, M18):
       # each CPU kernel is compiled by PoCL on first use and kept here, by
       # the kernel's own hash, so the newest earlier cache serves every
@@ -89,11 +102,14 @@ jobs:
       # laptop (106 s against 60 for `centering_tests`).
       # Restored here and saved after the tests even when they fail or run
       # out of time, so that a cold run still leaves its kernels behind.
+      # The key names the run, not the commit: a cache is never
+      # overwritten, and a second run of one commit may have compiled for
+      # dependencies that have changed since the first.
       - uses: actions/cache/restore@v4
         with:
           path: ~/.cache/pocl
-          key: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};${{ github.sha }}-${{ github.run_attempt }}
-          restore-keys: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};
+          key: pocl;cpu=${{ env.JULIA_CPU_TARGET }};job=${{ github.job }}-${{ strategy.job-index }};run=${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: pocl;cpu=${{ env.JULIA_CPU_TARGET }};job=${{ github.job }}-${{ strategy.job-index }};
       - uses: julia-actions/julia-buildpkg@v1
       # `check_bounds: yes` is the action's default, but it is stated
       # here because the package relies on it: the transfer kernel's
@@ -112,7 +128,7 @@ jobs:
         if: always()
         with:
           path: ~/.cache/pocl
-          key: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};${{ github.sha }}-${{ github.run_attempt }}
+          key: pocl;cpu=${{ env.JULIA_CPU_TARGET }};job=${{ github.job }}-${{ strategy.job-index }};run=${{ github.run_id }}-${{ github.run_attempt }}
 
   # Whether the scheduled run has anything to test: on a Monday always,
   # on other days only if `main` got a commit in the last day (25 hours,
@@ -186,6 +202,7 @@ jobs:
     # architecture: `x86-64-v3` is an error on arm64.
     env:
       JULIA_CPU_TARGET: ${{ matrix.os == 'ubuntu-latest' && 'x86-64-v3' || 'apple-m1' }}
+      POCL_KERNELLIB_NAME: "avx2"         # read on x86-64 only
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -198,22 +215,18 @@ jobs:
           else
             sysctl -n machdep.cpu.brand_string
           fi
+      # One cache for the cells with the same Julia options, shared with
+      # the quick job.
       - uses: julia-actions/cache@v3
         with:
-          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ env.JULIA_CPU_TARGET }}
-      # PoCL's kernel cache (KernelAbstractions 0.10's CPU backend, M18):
-      # each CPU kernel is compiled by PoCL on first use and kept here, by
-      # the kernel's own hash, so the newest earlier cache serves every
-      # kernel a commit did not change. Without it a fresh runner compiles
-      # them all, which cost a bounds-checked test file up to 1.8x on the
-      # laptop (106 s against 60 for `centering_tests`).
-      # Restored here and saved after the tests even when they fail or run
-      # out of time, so that a cold run still leaves its kernels behind.
+          cache-name: julia-cache;cpu=${{ env.JULIA_CPU_TARGET }};bounds=${{ matrix.bounds }};coverage=${{ matrix.coverage == true }}
+          include-matrix: false
+      # PoCL's kernel cache, as in the quick job.
       - uses: actions/cache/restore@v4
         with:
           path: ~/.cache/pocl
-          key: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};${{ github.sha }}-${{ github.run_attempt }}
-          restore-keys: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};
+          key: pocl;cpu=${{ env.JULIA_CPU_TARGET }};job=${{ github.job }}-${{ strategy.job-index }};run=${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: pocl;cpu=${{ env.JULIA_CPU_TARGET }};job=${{ github.job }}-${{ strategy.job-index }};
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
         with:
@@ -227,7 +240,7 @@ jobs:
         if: always()
         with:
           path: ~/.cache/pocl
-          key: pocl;job=${{ github.job }}-${{ strategy.job-index }};os=${{ runner.os }};${{ github.sha }}-${{ github.run_attempt }}
+          key: pocl;cpu=${{ env.JULIA_CPU_TARGET }};job=${{ github.job }}-${{ strategy.job-index }};run=${{ github.run_id }}-${{ github.run_attempt }}
       - uses: julia-actions/julia-processcoverage@v1
         if: matrix.coverage == true
       - uses: codecov/codecov-action@v7

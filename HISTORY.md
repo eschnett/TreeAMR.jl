@@ -9507,6 +9507,62 @@ minutes (Erik, 2026-12-09). With it, TreeWaveOLDG's local run took
 about 6½ minutes against 4m35 for the CPU half, and TreeHydro's 294 s
 against 226 s; the CPU half is what the five minutes bound.
 
+**GitHub's caches** (2026-12-23). `CI.yml` kept a Julia cache for each
+cell of its matrices and named PoCL's kernel caches by commit. Bringing
+TreeGRRMHD's quick job back into its budget (eschnett/TreeGRRMHD.jl#41,
+2026-12-22) had shown what is wrong with both, and TreeAMR's own logs
+show the same:
+
+- *The repository was full.* On 2026-12-23 it held 33 caches of 10.5 GB
+  together, over GitHub's 10. A scheduled run saved three Linux Julia
+  caches of 0.66 GB, two of them for cells that differ in threads only,
+  and a push to `main` two of 0.57 GB. The quick job's on `main` were
+  still there, last read on 2026-12-21, but among the next to go. In
+  TreeGRRMHD, with 18 scheduled cells, they had gone. The precompile
+  step of all four Linux cells with bounds checks prints the same
+  configuration (runs 50899194441 and 51326808836), so they now share
+  one cache; the coverage cell's differs in `--code-coverage` and
+  `--check-bounds`, and macOS's in its CPU.
+- *Kernels for the wrong CPU.* The `plain` job of run 50122887837
+  (2026-12-17) ran on an EPYC 7763, which has no AVX-512, and restored
+  the kernels that `main`'s run had saved on a Xeon 8573C, which has.
+  It saved twice what it had restored (24.1 MB after 12.3) and took
+  757 s of tests, 875 s in all, 25 s short of its timeout; the next run
+  on `main`, on an EPYC 9V74 with the same cache, took 451 s and added
+  next to nothing. `POCL_KERNELLIB_NAME=avx2` makes PoCL compile for the
+  variant every runner has. On Symmetry, kernels cached on an EPYC 7532,
+  which has AVX2 only, were all reused on an EPYC 8534P with AVX-512
+  under that setting, and compiled again without it;
+  `POCL_LLVM_CPU_NAME` changed nothing there (TreeGRRMHD's `HISTORY.md`,
+  "The test suite").
+- *A key made of the commit.* Two scheduled runs of one commit have the
+  same key, and a cache is never overwritten. TreeAMR's of 2026-12-18
+  and 2026-12-21 were both of 4b41ba4, with 44 packages to precompile
+  anew in the second, and none of its three Linux cells could save its
+  kernels ("Unable to reserve cache with key …"). In TreeGRRMHD, PoCL's
+  and GPUCompiler's releases between two such runs had made the second
+  compile every kernel again and lose them.
+
+The keys changed with this, so the first run on a pull request and the
+first on `main` start with both caches empty. `plain` with only the
+kernels missing took 591 and 600 s on an EPYC 9V45 (2026-12-15); with
+every package to precompile too, the first run may reach its timeout of
+fifteen minutes. Not yet measured here: that run, and one that restores
+the shared cache. In TreeGRRMHD, with the same keys, a quick job took 7
+to 13 minutes with every cache empty and 4 to 7 with both restored from
+`main`, kernels saved on a Xeon 8573C serving an EPYC 9V74 (its
+`HISTORY.md`, "The test suite"). A release low in the dependency tree
+still empties most of the Julia cache, as LLVM.jl 10.13 did there. The
+other seven repositories still have a Julia cache per cell, and the four
+of them that cache PoCL's kernels name them by commit.
+
+A kernel cache that is still missing: macOS's. Its scheduled cell was
+stopped at its 90 minutes on 2026-12-21 and 2026-12-23, and both times
+the kernels could not be saved: the test processes outlive the cancelled
+step and were still writing them while `tar` read ("file changed as we
+read it"). So each run there starts cold and runs out of time again.
+**(open)**
+
 **Cluster jobs** (2026-11-16, Erik's request). The hand-written
 `bench/symmetry_*.sh` jobs became SimLaunch specs in `jobs/`, following
 SimLaunch's `CONVERTING.md`. Each script had set up its own environment

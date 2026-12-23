@@ -10265,7 +10265,12 @@ and tags are not tested, since TagBot tags a commit that has passed on
 because GitHub's runners of one label have different CPUs and a cache
 built for one was rebuilt on another, 89 to 131 s of the quick job's
 ten minutes; the tests themselves still compile for the runner's own
-CPU. The measurements behind this are in
+CPU, except for the CPU kernels, which PoCL compiles for `avx2` on
+x86-64. The four Linux cells that force bounds checks, two quick and two
+scheduled, precompile with the same options and share one Julia cache;
+the coverage cell and macOS have their own. Each job has its own cache
+of PoCL's kernels, saved under the run's number. TESTING.md, "Quick, on
+GitHub", has the rules and their reasons, and the measurements are in
 [HISTORY.md](HISTORY.md#development-environment-and-ci).
 
 `julia-actions/julia-runtest` defaults `coverage` to `true`; CI.yml

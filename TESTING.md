@@ -9,7 +9,9 @@ records](#what-each-repository-records)).
 **In force in every Tree* repository** since 2026-12-09; how each
 changed over is in [HISTORY.md](HISTORY.md), "Development environment
 and CI", *Test tiers and budgets*, which also has what Erik decided
-and when; he accepted these rules as a whole on 2026-12-09.
+and when; he accepted these rules as a whole on 2026-12-09. The rules
+for GitHub's caches ([Quick, on GitHub](#quick-on-github)) are newer,
+and so far only TreeAMR and TreeGRRMHD follow them.
 
 **Contents**
 
@@ -111,6 +113,27 @@ walks out of its block is caught.
   of its ten minutes. Each job prints its runner's CPU, so that a slow
   run or a rebuilt cache can be matched to it. The same holds for the
   scheduled run and the documentation build.
+- PoCL compiles the CPU kernels for one fixed CPU too:
+  `POCL_KERNELLIB_NAME` is `avx2` in the x86-64 jobs, so that one kernel
+  cache serves runners with and without AVX-512. `POCL_LLVM_CPU_NAME`
+  does nothing on x86-64.
+- **One Julia cache per set of Julia options** (CPU target, bounds
+  checks, coverage), not one per job: `julia-actions/cache` with
+  `include-matrix: false` and those options in `cache-name`, the same
+  name in the quick and the scheduled run. The first job of a run to
+  finish saves it, and the others log "Unable to reserve cache", which
+  is no fault. Threads and test arguments do not change what is
+  precompiled. A job with another environment
+  (the documentation, a companion suite) has a cache of its own. A
+  repository has 10 GB, and GitHub drops the caches that were not read
+  for longest, so a cache per scheduled job can push out the ones that
+  pull requests restore from.
+- **A cache's key names the run** (`github.run_id` and
+  `github.run_attempt`), not the commit. A cache is never overwritten,
+  so under a key made of the commit a second scheduled run of one
+  commit cannot save the kernels it compiled for a dependency that
+  changed. `restore-keys` holds the key without the run, and finds the
+  newest.
 - No macOS job: the laptop covers macOS, and macOS runners are often
   not assigned at all.
 - No viewer or figure job: those are the scheduled run's.
