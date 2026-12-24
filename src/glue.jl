@@ -322,7 +322,7 @@ function glue_plan(::Type{T}, forest::Forest{D,R}, regions, G::NTuple{D,Int},
                    c::NTuple{D,Int}, ops::Operators, atlas, owned::UnitRange{Int},
                    backend::Backend) where {T,D,R}
     offset = first(owned) - 1
-    k = ops.glue
+    k, positive = ops.glue, ops.glue_positive
     # Asked once, not per ghost: `hasmethod` costs a method lookup.
     aligned = hasmethod(chart_aligned, Tuple{typeof(atlas),Int,Int})
     # Located and checked in threaded chunks of regions, each with its
@@ -334,7 +334,8 @@ function glue_plan(::Type{T}, forest::Forest{D,R}, regions, G::NTuple{D,Int},
         parts = Vector{Any}(undef, length(threadchunks(nr)))
         threaded_chunks(nr) do ci, range
             ghosts = locate_glue_ghosts(forest, view(regions, range), G, c, atlas)
-            parts[ci] = (ghosts, glue_stencils(T, forest, atlas, aligned, G, c, k, ghosts)...)
+            parts[ci] = (ghosts, glue_stencils(T, forest, atlas, aligned, G, c, k, positive,
+                                               ghosts)...)
         end
         isempty(parts) && return (GlueGhost{D,R}[], NTuple{D,Int32}[], NTuple{D,Int8}[], T[],
                                   Int[]), UInt(0)
@@ -363,7 +364,8 @@ function glue_plan(::Type{T}, forest::Forest{D,R}, regions, G::NTuple{D,Int},
     # What the other ranks ask this one for, in their rank order.
     received, rcounts = P > 1 ? alltoallv(forest.comm, asked, counts) :
                         (GlueGhost{D,R}[], Int[0])
-    sfirst, swidth, sweights, _ = glue_stencils(T, forest, atlas, aligned, G, c, k, received)
+    sfirst, swidth, sweights, _ = glue_stencils(T, forest, atlas, aligned, G, c, k,
+                                                 positive, received)
     nonzero(cs) = [r - 1 for r in eachindex(cs) if cs[r] > 0]
     plan = GluePlan{T,D}(k,
                          Int32[ghosts[i].target - offset for i in mine],
@@ -547,14 +549,15 @@ end
 # checked, bit for bit. What a stencil reads beyond its source is checked
 # once per source block and direction (`cache`), not per ghost.
 function glue_stencils(::Type{T}, forest::Forest{D}, atlas, aligned::Bool,
-                       G::NTuple{D,Int}, c::NTuple{D,Int}, k::Int, ghosts) where {T,D}
+                       G::NTuple{D,Int}, c::NTuple{D,Int}, k::Int, positive::Bool,
+                       ghosts) where {T,D}
     firsts = Vector{NTuple{D,Int32}}(undef, length(ghosts))
     widths = Vector{NTuple{D,Int8}}(undef, length(ghosts))
     weights = zeros(T, k * D * length(ghosts))
     cache = Dict{Tuple{Int,NTuple{D,Int}},Vector{Int}}()
     for (j, g) in enumerate(ghosts)
         firsts[j], widths[j] = glue_stencil!(weights, (j - 1) * k * D, cache, forest, atlas,
-                                             aligned, G, c, k, g)
+                                             aligned, G, c, k, positive, g)
     end
     reads = Int[]
     for ((s, _), nbrs) in cache
@@ -567,7 +570,7 @@ end
 # One located ghost's stencil, its weights into `weights[at + 1 … at + kD]`.
 function glue_stencil!(weights::Vector{T}, at::Int, cache, forest::Forest{D,R}, atlas,
                        aligned::Bool, G::NTuple{D,Int}, c::NTuple{D,Int}, k::Int,
-                       g::GlueGhost{D}) where {T,D,R}
+                       positive::Bool, g::GlueGhost{D}) where {T,D,R}
     N = forest.N
     S = promote_type(T, Float64)
     p = Int(g.from)
@@ -612,8 +615,15 @@ function glue_stencil!(weights::Vector{T}, at::Int, cache, forest::Forest{D,R}, 
                 "patch $q has $(hi + 1) points along dimension $e at level $lvl, fewer " *
                 "than the glue order $k"))
             f = clamp(floor(Int, t) - k ÷ 2 + 1, lowest, highest - k + 1)
-            w = k
-            glue_weights!(weights, at + (e - 1) * k, S, t, f, k)
+            if positive && !(f <= t <= f + k - 1)
+                # Past the patch's last centre, where two points would
+                # extrapolate: the nearest alone (`glue_positive`, k = 2).
+                f, w = t < f ? f : f + k - 1, 1
+                weights[at + (e - 1) * k + 1] = one(T)
+            else
+                w = k
+                glue_weights!(weights, at + (e - 1) * k, S, t, f, k)
+            end
         end
         first = f - start[e] + G[e] + 1
         last = first + w - 1

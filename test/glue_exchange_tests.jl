@@ -92,6 +92,39 @@ const GLUE_EXCHANGE_CASES = [
     end
 end
 
+@testset "Over simulated ranks glue_positive fills as the serial fill, and must agree" begin
+    # Guards the sender's half of `glue_positive` (AMR-18): the owner of a
+    # ghost's source rebuilds the stencil, and must drop to one point where
+    # the target's rank did. A rank that asks for it alone is refused on
+    # every rank, since the others would build other stencils.
+    ball = seven_ball(2, 1)
+    ops(positive) = Operators(prolongation=2, restriction=2, glue=2, glue_positive=positive)
+    f(ξ, p) = sin(sum(TreeAMR.chart_map(ball, ξ, p)))
+    makeset(forest) = FieldSet(forest, 2; G=1, centering=cellcentered(3), glue=:interpolate)
+    serial = ball_forest(ball)
+    sfs = makeset(serial)
+    fill_from_owned!(sfs, GhostSchedule(sfs, ops(true); atlas=ball), f; boundary=ball_hook(f))
+    P = 3
+    comms = gather_ranks(P)
+    results = on_ranks(P) do r
+        fs = makeset(glue_rank_forest(serial, comms[r]))
+        sched = GhostSchedule(fs, ops(true); atlas=ball)
+        fill_from_owned!(fs, sched, f; boundary=ball_hook(f))
+        part = selectdim(sfs.work, ndims(sfs.work), blockrange(fs.forest))
+        widths = Iterators.flatten(sched.glueplan.sendwidth)
+        refused = try
+            GhostSchedule(fs, ops(r == 1); atlas=ball)
+            false
+        catch err
+            err isa ArgumentError
+        end
+        return isequal(fs.work, part), count(==(1), widths), refused
+    end
+    @test all(first, results)
+    @test sum(r -> r[2], results) > 0
+    @test all(last, results)
+end
+
 # The kinked torus declared aligned, which its maps are not.
 struct MisalignedTorus end
 TreeAMR.chart_locate(::MisalignedTorus, x) = TreeAMR.chart_locate(KINKED, x)

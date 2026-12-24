@@ -110,6 +110,14 @@ end
     @test_throws "glue order must be even" Operators(prolongation=4, restriction=4,
                                                      glue=5)
     @test_throws "takes no glue order" Operators(family=ElementLocal, glue=4)
+    @test_throws "takes no glue order" Operators(family=ElementLocal, glue_positive=true)
+    # Weights that are not negative (AMR-18) exist at glue = 2 only.
+    @test_throws "glue_positive = true needs glue = 2" Operators(prolongation=2,
+                                                                 restriction=2, glue=4,
+                                                                 glue_positive=true)
+    @test_throws "glue_positive = true needs glue = 2" Operators(prolongation=2,
+                                                                 restriction=2,
+                                                                 glue_positive=true)
     # A refinement boundary at a glue: refine one block on patch 1's high
     # face, then balance.
     f2 = kinked_forest(2)
@@ -541,4 +549,109 @@ glue_poly_k(k) = (ξ, p) -> 0.5 + (ξ[1] * (1 - ξ[1]) * ξ[2] * (1 - ξ[2]))^(k
         c = staggers(fs)
         @test statelength(fs) == nblocks(fs) * prod(ntuple(d -> fs.forest.N + c[d], 2))
     end
+end
+
+# The two-point stencils across a glue, as they are and with
+# `glue_positive` (TreeGRRMHD's AMR-18).
+const PLAIN2 = Operators(prolongation=2, restriction=2, glue=2)
+const POSITIVE2 = Operators(prolongation=2, restriction=2, glue=2, glue_positive=true)
+
+# The layouts of the two testsets below, each with its atlas and dimension.
+positive_layouts() = (("the kinked torus", kinked_forest(2), KINKED, 2),
+                      ("the five-patch disk", ball_forest(five_disk(2, 1)), five_disk(2, 1), 2),
+                      ("the seven-patch ball", ball_forest(seven_ball(2, 1)),
+                       seven_ball(2, 1), 3))
+
+@testset "glue_positive drops to the nearest point exactly where a weight was negative" begin
+    # Guards the promise and its extent: no weight is negative and each
+    # dimension's sum to one; along a dimension where the plain stencil
+    # extrapolates the stencil is the nearest of its two points; and
+    # everywhere else, so at every ghost of a vertex-centered set, it is
+    # the plain stencil bit for bit.
+    for (name, forest, atlas, D) in positive_layouts(), T in (Float64, Float32),
+        C in (cellcentered(D), vertexcentered(D))
+        D == 3 && T === Float32 && continue        # the 2D ones cover the type
+        fs = FieldSet{T}(forest, 1; G=2, centering=C, glue=:interpolate)
+        plain = GhostSchedule(fs, PLAIN2; atlas=atlas).glueplan
+        positive = GhostSchedule(fs, POSITIVE2; atlas=atlas).glueplan
+        @test (plain.target, plain.index) == (positive.target, positive.index)
+        dropped, right = 0, true
+        for j in eachindex(plain.target), e in 1:D
+            w = plain.weights[(2e - 1):(2e), j]
+            v = positive.weights[(2e - 1):(2e), j]
+            f, g = plain.first[j][e], positive.first[j][e]
+            if any(<(0), w)
+                dropped += 1
+                # The point with the weight above one is the nearer.
+                right &= positive.width[j][e] == 1 && v[1] == 1 && g == f + argmax(w) - 1
+            else
+                right &= positive.width[j][e] == 2 && isequal(v, w) && g == f
+                right &= abs(sum(v) - 1) <= eps(T)
+            end
+        end
+        @testset "$name, $T, $(C[1])" begin
+            @test right
+            @test (dropped > 0) == (C[1] === :cell)
+        end
+    end
+end
+
+@testset "With glue_positive a fill is monotone and never enlarges a difference" begin
+    # Guards what an iteration over neighbours relies on (an optical
+    # depth's sweep settles by it): raising the sources raises no ghost by
+    # more and lowers none, and data that are nowhere negative stay so. The
+    # plain stencil does neither, on the same data: a unit spike, which its
+    # negative weight turns over.
+    for (name, forest, atlas, D) in positive_layouts()
+        fs = FieldSet(forest, 1; G=2, centering=cellcentered(D), glue=:interpolate)
+        plain = GhostSchedule(fs, PLAIN2; atlas=atlas)
+        positive = GhostSchedule(fs, POSITIVE2; atlas=atlas)
+        zerohook = CellBoundary(AllVariables((x, δ) -> (zero(x[1]),)))
+        # The spike at a point the plain stencil reads with a negative
+        # weight along one dimension and positive ones along the others.
+        plan = plain.glueplan
+        j = findfirst(j -> count(<(0), view(plan.weights, :, j)) == 1 &&
+                           all(!=(0), view(plan.weights, :, j)), eachindex(plan.target))
+        at = ntuple(D) do e
+            w = plan.weights[(2e - 1):(2e), j]
+            return Int(plan.first[j][e]) + argmin(w) - 1
+        end
+        filled(sched, base, spike) = begin
+            fs.work .= 0
+            own = ntuple(_ -> 3:(forest.N + 2), D)
+            fs.work[own..., 1, :] .= base
+            fs.work[at..., 1, plan.source[j]] += spike
+            fill_ghosts!(fs, sched; boundary=zerohook)
+            return copy(fs.work)
+        end
+        shape = (ntuple(_ -> forest.N, D)..., nblocks(fs))
+        base = rand(Xoshiro(18), shape...)
+        @testset "$name" begin
+            @test all(d -> 0 <= d <= 1 + 8eps(),
+                      filled(positive, base, 1.0) .- filled(positive, base, 0.0) .+ 4eps())
+            @test all(>=(0), filled(positive, 0.0, 1.0))
+            @test minimum(filled(plain, 0.0, 1.0)) < 0
+        end
+    end
+end
+
+@testset "A glue_positive fill repeats the patch's nearest value, and is exact elsewhere" begin
+    # Guards the values the stencils give: data linear in each chart
+    # coordinate come back exactly at the ghosts between a patch's points,
+    # and beyond its last centre as at the position clamped onto it.
+    forest = kinked_forest(2)
+    fs = FieldSet(forest, 1; G=2, centering=cellcentered(2), glue=:interpolate)
+    sched = GhostSchedule(fs, POSITIVE2; atlas=KINKED)
+    f(ξ, p) = p + (1 + ξ[1]) * (2 - ξ[2])
+    fill_from_owned!(fs, sched, f)
+    h = 1 / (2 * forest.N)
+    onto(ξ) = map(x -> clamp(x, h / 2, 1 - h / 2), ξ)
+    beyond = 0
+    err = maximum(glue_ghosts(fs)) do (b, idx, ξ, p)
+        ξ′, q = TreeAMR.chart_locate(KINKED, TreeAMR.chart_map(KINKED, ξ, p))
+        beyond += onto(ξ′) != ξ′
+        return abs(fs.work[idx..., 1, b] - f(onto(ξ′), q))
+    end
+    @test err < 1e-13
+    @test 0 < beyond < length(sched.glueplan)
 end

@@ -1256,6 +1256,35 @@ gpu_glue_poly(ξ::NTuple{3}, p) =
     end
 end
 
+@testset "$bname: a glue_positive fill is the CPU's on the device: T=$T, D=$D" for
+        (bname, backend, types) in BACKENDS, T in types, D in (2, 3)
+    # AMR-18. Stencils of one point along some dimensions and two along
+    # others, cell-centered: the uploaded widths must be honoured, since a
+    # kernel that read two points throughout would add a weight of zero
+    # times whatever lies past the first. The sources being positive, so is
+    # every ghost, on the device too.
+    atlas = D == 2 ? KINKED : seven_ball(2, 1)
+    ops = Operators(prolongation=2, restriction=2, glue=2, glue_positive=true)
+    zerohook = CellBoundary(AllVariables((x, δ) -> (zero(x[1]), zero(x[1]))))
+    wh, wd = map((CPU(), backend)) do bk
+        forest = D == 2 ? kinked_forest(2) : ball_forest(seven_ball(2, 1))
+        fs = FieldSet{T}(forest, 2; G=1, centering=cellcentered(D), glue=:interpolate,
+                         backend=bk)
+        u = statevector(fs)
+        copyto!(u, T.(1:statelength(fs)) ./ T(statelength(fs)))
+        fill!(fs.work, T(NaN))
+        scatter!(fs, u)
+        sched = GhostSchedule(fs, ops; atlas=atlas)
+        @test extrema(Iterators.flatten(sched.glueplan.width)) == (1, 2)
+        fill_ghosts!(fs, sched; boundary=zerohook)
+        return Array(fs.work)
+    end
+    @test isnan.(wd) == isnan.(wh)
+    good = .!isnan.(wh)
+    @test maximum(abs, wd[good] - wh[good]) < gputol(T) * maximum(abs, wh[good])
+    @test all(>=(0), wd[good])
+end
+
 @testset "$bname: turned glue entries fill and regrid on the device: T=$T" for
         (bname, backend, types) in BACKENDS, T in types
     # M21. A brick's seams written as glue entries of the one patch they
