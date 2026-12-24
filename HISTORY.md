@@ -9095,6 +9095,18 @@ checkpoint, passed from its `main` (af51bd8) against 24777e8 on
 tier variables of TreeGeneralizedHarmonic (`TREEGH_TEST_TIER`) and
 TreeWaveGR, without which their quick tiers would have run.
 
+**Against AMR-18 (0.4.3, 2026-12-23).** Five downstreams from their GitHub
+`main`, each a scratch copy whose `[sources]` named the head of
+eschnett/TreeAMR.jl#102 (75ca579), their gate tiers on Symmetry
+(`jobs/downstream.toml`), all passing: TreeWave (af51bd8) 422 tests in
+136 s (job 650030), TreeHydro (adf32aa) 12,725 in 358 s (job 650029),
+TreeGeneralizedHarmonic (36a3165) 8,614 (15 broken) in 921 s (job
+650045), TreeGRRMHD (0587272) 103,843 (36 broken) in 1200 s (job 650042)
+and TreeWaveGR (e3c3ee2) 46,606 in 147 s (job 650049). None of them
+passes `glue_positive`, so what this checks is that the default is
+unchanged; TreeGRRMHD's optical depth takes the keyword up after the
+release.
+
 ## Development environment and CI
 
 **Julia floor.** The floor was 1.10 (the LTS) through 0.1.2 and was
@@ -10246,6 +10258,8 @@ a patch release.
 0.4.2 (2026-12-21) brings the checkpoints back from TreeIOHDF5 as an
 extension on HDF5 ([M26](#m26--checkpoints-back-in-treeamr)), with a
 migration note; it adds five exports and changes none, and so is a patch
-release. TreeIOHDF5 0.2.15 (2026-12-22), its last, re-exports them. The
-repository keeps no changelog;
+release. TreeIOHDF5 0.2.15 (2026-12-22), its last, re-exports them.
+0.4.3 (2026-12-24) carries `glue_positive`, interpolation across a glue
+without negative weights (TreeGRRMHD's AMR-18, [Operators](#operators)),
+opt-in and so a patch release. The repository keeps no changelog;
 the release commit says what changed.
