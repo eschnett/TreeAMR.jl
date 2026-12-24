@@ -431,6 +431,43 @@ Bounded point values are TreeGRRMHD's AMR-10, requested on 2026-10-15 after Erik
 
 The conservative family on staggered sets is TreeGRRMHD's AMR-9 (2026-10-15). Its vector potential lives on edges and was transferred with the point-value family, which interpolates along each edge, so the flux through a plane drifted across levels while every rate stayed consistent to rounding. Until then the conservative family was refused along a vertex-like dimension, with order-`(p+1)` Lagrange recorded as the candidate for the operator there, since nothing needed it. The request offered a keyword or a family of its own and left the shape to TreeAMR; Erik chose the keyword, `vertex_prolongation`, with no default. The candidate width `p + 1` was not adopted as a default for the same reason no order has one. Whether `bounded = true` should be accepted with it was left to TreeAMR, since TreeGRRMHD does not need it; it is refused as not implemented rather than generalising `bounded_sum` to a mixed group.
 
+`glue_positive` is TreeGRRMHD's AMR-18, implemented on 2026-12-23. The
+request asked for a bounded interpolation across a glue at every order,
+`glue_bounded`, the value clamped into the range of its `2^D` sources:
+for the matter, so that a surface or a shock crossing a glue makes no new
+extremum, and for the neutrinos' optical depth, whose sweeps did not
+converge on a ball and kept its step 31 from finishing. It had tried the
+clamp and the one-point stencil, found 180 media with 10% noise in the
+opacity settled by either, and preferred the clamp as the more accurate.
+Reviewing it, the two needs came apart: the optical depth takes a minimum
+over neighbours, sweep after sweep, and needs a monotone fill, which a
+bound on the value does not give. Measured on the laptop with a copy of the
+sweep on TreeAMR's glue plan (`SevenPatchBall(1, 3, (2, 1))`, `N = 8`,
+`G = 1`, flat space, 30 media a case, 3000 sweeps at most), the runs that
+reached an exact fixed point:
+
+| opacity, type | start | value clamped | one point |
+|---|---|---|---|
+| ±10%, `Float32` | zero / random | 30 / 30 of 30 | 30 / 30 of 30 |
+| ±90%, `Float32` | zero / random | 26 / 25 of 30 | 30 / 30 of 30 |
+| over 2, 3 and 4 decades, `Float64` | zero / random | 82 / 83 of 90 | 90 / 90 of 90 |
+| over 2, 3 and 4 decades, `Float32` | zero / random | 82 / 83 of 90 | 90 / 89 of 90 |
+
+What did not settle flickered in its last digits, but for a few that
+changed by 6% or 26% a sweep for ever; the one-point run that did not
+flickered in the last digit, from a random start, from which floating
+point promises nothing. From random starts the largest change of a sweep
+grew in 10 of 200 runs under the clamp and in none with one point.
+The keyword as built settled all 480 of the runs at ±90% and over
+decades, at both types and from both starts.
+TreeGRRMHD's session agreed, for the optical depth only, named the
+keyword and added that the sweep must not enlarge a difference, since a
+run makes one sweep a step. It expects first order at the glue to cost
+the matter its second order there, unmeasured, so the bound at `glue ≥ 4`
+was dropped from the request, and a stencil that also reads the target
+patch's own last cell, second order with weights that are not negative,
+was left for later.
+
 The element-local family is M16's. The proposal of 2026-10-15 had the
 coarse ghost as the `L²` projection of the two fine polynomials, exact
 to the element's degree, so that the interface-order rule would cost

@@ -310,6 +310,25 @@ derivative of order 4 needs `glue = 6`. A set that copies across its
 glue ignores it. It must fit the set's stored array, `glue ≤ 2(G + c)`
 along every dimension, `c = 1` in a vertex-like one. See "Finite
 differences across a glue" in `CODE.md`.
+
+**No negative weight across a glue.** The cell centres of a patch end
+half a cell short of its faces, so a ghost of the patch across can lie
+past the last of them, where the stencil extrapolates and one of its
+weights is negative, at `glue = 2` too. `glue_positive = true` takes the
+nearest centre alone along such a dimension, as if the field were
+constant from there to the face, and interpolates along the others as
+before. Every weight is then at least zero and their sum is one, so that,
+to rounding, a ghost lies within the range of the points it is formed
+from, a field that is nowhere negative stays so, and raising a source
+never lowers a ghost: what an iteration needs that takes a minimum over
+neighbours, such as an optical depth's (TreeGRRMHD's AMR-18), and what
+clamping the value into its bracket does not give. The price is first
+order at those ghosts, which are most of those nearest a kinked glue, so
+it is `false` by default. It needs `glue = 2`: a wider Lagrange stencil
+has negative weights between the points too. A ghost that lies between
+the points it reads, and so every ghost of a vertex-centered set, is
+unchanged bit for bit. A variable that a mirror or a turn negates is
+negated after the sum. See *Weights that are not negative* there.
 """
 struct Operators
     family::OperatorFamily
@@ -318,6 +337,7 @@ struct Operators
     bounded::Bool                      # the operators create no new extrema
     vertex_prolongation::Int           # conservative, along a stagger; 0 if none
     glue::Int                          # interpolation across a glue (M20); 0 if none
+    glue_positive::Bool                # its weights at least zero (AMR-18)
 
     # Sentinel defaults rather than required keywords, so that omitting
     # one reports *why* there is no default instead of a bare
@@ -326,7 +346,8 @@ struct Operators
                        restriction::Union{Integer,Nothing}=nothing,
                        family::OperatorFamily=PointValue, bounded::Bool=false,
                        vertex_prolongation::Union{Integer,Nothing}=nothing,
-                       glue::Union{Integer,Nothing}=nothing)
+                       glue::Union{Integer,Nothing}=nothing,
+                       glue_positive::Bool=false)
         # Before the missing-order check: the element family has no
         # orders, so asking for them is the error, not omitting them.
         if family === ElementLocal
@@ -345,12 +366,12 @@ struct Operators
                 "compatible restriction, fixed by the order P of the field set, and " *
                 "bounding them would break the compatibility that keeps a " *
                 "summation-by-parts scheme's energy invariant across a coarse-fine face"))
-            glue === nothing || throw(ArgumentError(
+            glue === nothing && !glue_positive || throw(ArgumentError(
                 "the ElementLocal family takes no glue order: an element set copies " *
                 "its face nodes across a glue rather than interpolating them, so " *
                 "there is no order to choose here. Write " *
                 "`Operators(family = ElementLocal)`."))
-            return new(family, 0, 0, false, 0, 0)
+            return new(family, 0, 0, false, 0, 0, false)
         end
         for (name, p) in (("prolongation", prolongation), ("restriction", restriction))
             p === nothing && throw(ArgumentError(
@@ -408,9 +429,13 @@ struct Operators
                 "the glue order must be even and at least 2 (the stencil is centered " *
                 "on the cell or node interval the point lies in), got $glue"))
         end
+        !glue_positive || glue == 2 || throw(ArgumentError(
+            "glue_positive = true needs glue = 2, got glue = $glue: it promises that no " *
+            "weight of the interpolation across a glue is negative, and a Lagrange " *
+            "stencil of more than two points has negative weights between its points too"))
         return new(family, Int(prolongation), Int(restriction), bounded,
                    vertex_prolongation === nothing ? 0 : Int(vertex_prolongation),
-                   glue === nothing ? 0 : Int(glue))
+                   glue === nothing ? 0 : Int(glue), glue_positive)
     end
 end
 
@@ -448,7 +473,8 @@ Base.show(io::IO, ops::Operators) =
           ops.bounded ? ", bounded=true" : "",
           ops.vertex_prolongation == 0 ? "" :
           ", vertex_prolongation=$(ops.vertex_prolongation)",
-          ops.glue == 0 ? "" : ", glue=$(ops.glue)", ")")
+          ops.glue == 0 ? "" : ", glue=$(ops.glue)",
+          ops.glue_positive ? ", glue_positive=true" : "", ")")
 
 # The prolongation width along a vertex-like dimension: the family's own
 # order for point values, `vertex_prolongation` for the conservative

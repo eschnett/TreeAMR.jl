@@ -1264,7 +1264,7 @@ function check_regrid_set!(layout, forest::Forest, fs::FieldSet, sched)
         "own schedule"))
     ops = sched.operators
     push!(layout, (Int(ops.family), ops.prolongation, ops.restriction, ops.bounded,
-                   ops.vertex_prolongation, ops.glue))
+                   ops.vertex_prolongation, ops.glue, ops.glue_positive))
     return nothing
 end
 

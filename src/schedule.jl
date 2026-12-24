@@ -3368,6 +3368,7 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
                             operators.prolongation,
                             operators.restriction, operators.bounded,
                             operators.vertex_prolongation, glue, operators.glue,
+                            operators.glue_positive,
                             interpolates(forest, glue) ? hash(atlas) : UInt(0), T,
                             nameof(typeof(backend)), action)
         return (gs, cs, ss, order), layout

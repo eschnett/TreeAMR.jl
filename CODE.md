@@ -5050,6 +5050,49 @@ Rounding to a nearby node without the declaration would not guarantee
 this: it would depend on how well the atlas inverts its map, and would
 also round ghosts that are near a node by coincidence.
 
+**Weights that are not negative.** `Operators(…; glue = 2, glue_positive =
+true)`, for TreeGRRMHD's AMR-18. A patch's cell centres end half a cell
+short of its faces, so where the two patches' spacings differ, or the
+kink shifts a ghost, it lies past the last centre of the patch across,
+and the stencil, clamped into that patch, extrapolates with a negative
+weight, at two points too. With the keyword the stencil along such a
+dimension is the nearest centre alone, a width of one as along an aligned
+dimension: the field is taken as constant from there to the face. Along
+the other dimensions nothing changes, so a ghost between the points it
+reads, and every ghost of a vertex-centered set, whose points reach the
+face, is the plain one bit for bit.
+
+- *What it promises*: every weight is at least zero and they sum to one.
+  To rounding, then, a ghost lies in the range of its sources, what is
+  nowhere negative stays so, and the fill is monotone and does not enlarge
+  a difference: raising the sources by at most `δ` raises no ghost by more
+  than `δ` and lowers none. An iteration that takes a minimum over
+  neighbours, an optical depth's sweep, settles by that. The promise is
+  about the stencil: a variable that a fold negates is negated after it.
+- *Why not a clamp of the value* into the range of its sources, as the
+  bounded point values have it: a value inside the range is still formed
+  with the negative weight, so raising a source can lower the ghost, and
+  sweeps over it did not all settle ([HISTORY.md](HISTORY.md#operators)
+  has the measurement).
+- *Why only `glue = 2`*: a wider Lagrange stencil has negative weights
+  between its points as well, so the keyword is refused there.
+- *The price* is first order at the ghosts concerned, and they are most of
+  those nearest a glue: 6344 of the 8216 of a one-layer cell set on
+  `SevenPatchBall(1, 3, (2, 1))` at `N = 8`. No monotone rule that reads
+  one patch's points does better past the last of them: with points at 1
+  and 2 and a ghost at ½, exactness for linear data takes the values
+  `(1, 2)` to ½ and `(1, 1)` to 1, so lowering a source raises the ghost.
+  So the keyword is `false` by default and separate from `bounded`. It is
+  for a set whose scheme is first order at the glue anyway or needs the
+  monotonicity; a second-order scheme's matter would want a stencil that
+  also reads the target patch's own cells on the near side of the gap,
+  which is not built **(open)**.
+
+The choice is made where the stencil is built (`glue_stencil!`), on the
+target's rank and again on the source's owner, so the kernels, the
+messages and the device path are untouched, and the ranks agree on the
+keyword as they do on the order.
+
 **Closed blocks across a kinked glue** (M22; the record of the appendix
 it replaced is under M20 in
 [HISTORY.md](HISTORY.md#m20--treemultipatch-and-finite-differences-on-patches)).
@@ -9827,7 +9870,11 @@ degree `glue - 1` to rounding and converge at the glue order; the
 annulus, declared aligned, bit for bit the copy; two patches glued low
 to low and high to high; the refusals at schedule build; the closed
 state and its round trip; the folds over the primaries and the norms
-counting each point once; and `regrid!`'s guard. `glue_ball_tests.jl` holds the same on the seven- and
+counting each point once; `regrid!`'s guard; and `glue_positive`, on the
+torus, the disk and the ball: one point exactly where the plain stencil
+has a negative weight and its bits elsewhere, and a fill that is monotone
+and enlarges no difference, which the plain stencil fails on the same
+spike. `glue_ball_tests.jl` holds the same on the seven- and
 thirteen-patch balls of TreeMultiPatch, written out again in
 `helpers/ball.jl`, since the test environment cannot depend on a
 package that depends on TreeAMR, which builds the five-patch disk the
@@ -9848,7 +9895,8 @@ communicator: the kinked torus and the seven-patch ball, two variables,
 over 2, 3 and 5 ranks, bit for bit the serial fill, with no collective
 call in the fill, every ghost sent received and stage A's means the
 serial ones; a fold over the primaries counting each point once; a
-refusal of the glue plan raised on every rank; and a regrid whose kept
+refusal of the glue plan raised on every rank; a `glue_positive` fill,
+and its refusal where the ranks disagree on it; and a regrid whose kept
 blocks move between ranks as the serial regrid moves them.
 `mpi_workload.jl`'s `G2` is the kinked torus through MPI: a fill, the
 reductions, a regrid and the fill again, with a `#` line counting the
