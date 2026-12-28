@@ -10178,9 +10178,13 @@ the others has loaded neither the package nor the helpers and only
 waits, so it does not count. Each child gets the parent's project and,
 through `Base.julia_cmd()`, its `--check-bounds` and `--code-coverage`;
 the parent prints each one's output when it ends and fails a process
-that fails. `--plain` and `--subprocesses` narrow a run to the groups or
-to the files with subprocesses, which are the two jobs CI's quick run
-has.
+that fails. Until then the log has one line as each test file starts and
+one as it ends (`report_progress`, which the parent copies from a file
+the children append to), so that a run killed at its time limit says
+which files it was in. `--plain` and `--subprocesses` narrow a run to
+the groups or to the files with subprocesses, which are the two jobs
+CI's quick run has, and `--shard=k/n` keeps the `k`th of `n` shares of
+the plain files by weight, which is how CI splits its macOS run.
 
 A run holds the **machine-wide test lock**
 (`with_test_lock`, a directory `~/.julia/tree-tests.lock` with its
@@ -10302,9 +10306,12 @@ jobs of at most ten minutes (a timeout of fifteen): the plain files in
 three processes, and the files with subprocesses. What GitHub adds
 to the local run and the gate is a clean environment resolved from the
 registry, and x86-64 Linux under forced bounds checks. The **scheduled**
-run is the gate tier: daily when `main` got a commit in the last day and
+run is the gate tier: daily when `main` changed since the last one and
 every Monday regardless, on Linux at one thread and at four with bounds
-checks, on macOS, and once more on Linux for coverage. A macOS cell that
+checks, on macOS, and once more on Linux for coverage. macOS takes four
+jobs, three shares of the plain files and the files with subprocesses,
+because one job of everything no longer ended within its time limit
+([HISTORY.md](HISTORY.md#development-environment-and-ci)). A macOS cell that
 was never assigned a runner ends cancelled with no steps; it is rerun
 and is not a failure. Changes to Markdown and `docs/` run no CI at all,
 and tags are not tested, since TagBot tags a commit that has passed on

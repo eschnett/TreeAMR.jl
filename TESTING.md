@@ -221,12 +221,23 @@ environment, macOS, coverage, and whatever changed without a push: the
 registry, and dependencies taken from `main` through `[sources]`.
 
 - **Daily when `main` changed since the last scheduled run, and once a
-  week regardless.** The repositories stay staggered.
+  week regardless.** The repositories stay staggered, by 20 minutes
+  from 17:00 UTC. GitHub starts a scheduled run hours late (5 to 11 in
+  the second half of December 2026), and between 10:00 and 19:00 UTC it
+  left half of the macOS jobs without a runner (70 of 131, against 4 of
+  42 at the other hours that had any), so the times are chosen to start
+  after that window at any delay from 2 to 14 hours. A run that late
+  may start on the next day, so the weekly run is a cron line of its
+  own, not a check of the date.
 - The gate tier on the CPU, bounds checks forced, at one and at four
   threads, in as many jobs as it needs. Every job ends within 60
   minutes.
-- One macOS cell. A macOS job that was never assigned a runner (it ends
-  cancelled with no steps) is rerun, and is not a failure.
+- One macOS configuration, at one thread, split into jobs only as the
+  time budget and the runner's 7 GB need it, and into five at most: the
+  account runs five macOS jobs at once, across all the repositories, and
+  every further job is one more that may get no runner. A macOS job that
+  was never assigned a runner (it ends cancelled with no steps) is
+  rerun, and is not a failure.
 - Coverage on one Linux cell that does not force bounds checks.
 - The viewer and figure jobs.
 

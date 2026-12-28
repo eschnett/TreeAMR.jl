@@ -9925,6 +9925,41 @@ node-pair ping-pong on cn091–cn095 and the ports' error counters
 would say. Benchmarks on more than one node avoid these nodes until
 then.
 
+**The scheduled runs moved, and macOS split** (2026-12-28, Erik asked why
+so many of the Tree* repositories' CI runs failed). Of the 99 jobs of
+scheduled runs in the nine repositories that did not pass between
+2026-12-08 and 2026-12-28, 74 were macOS cells that GitHub never
+assigned a runner ("The job was not acquired by Runner of type hosted
+even after multiple attempts"), and in 29 of the 47 runs that were not
+green nothing else was wrong. How many of the account's own macOS jobs
+ran at the time made no difference; the hour did: 70 of 131 macOS jobs
+created between 10:00 and 19:00 UTC got no runner, against 4 of 42 at
+other hours. The crons said 05:00 to 08:00 UTC, but GitHub starts a
+scheduled run late, 5 to 11 hours from 2026-12-17 on and up to 20 before
+that, which put them into those hours. They moved by twelve hours in
+every repository, and the weekly run got a cron line of its own: the
+check whether it was Monday had looked at the date on which the run
+started. On the other days the runs had asked for a commit of the last 25
+hours, which misses one when the delay grows by more than an hour from
+one day to the next (it grew by 2.3 h from 2026-12-27 to 28); they now
+compare `main` with the commit of the scheduled run before.
+
+Five of the other failures were TreeAMR's macOS cell. It passed in
+37 min on 2026-12-14 (1fbbcd1), and all five times it had a runner after
+that (from 29fbce3 on) it ran into its limit of 90 min, with not a line
+in the log between the start of the tests and the end. In between came
+KernelAbstractions 0.10 (M18), with which the peak of a test process in
+the one-thread Linux cell went from 1.7–2.3 GB to 3.2–4.3 GB, and a macOS
+runner has 7 GB for two processes and what they start. Whether memory is
+the cause or a test hangs there is not known **(open)**: the other
+repositories' macOS cells pass on the same KernelAbstractions, with
+peaks up to 4.5 GB. So the cell became four, three shares of the plain
+files and the files with subprocesses, as TreeGeneralizedHarmonic had
+it, and the shared runner now logs each file as it starts and ends.
+`TESTING.md` had said "One macOS cell" since 2026-12-02, without a reason,
+while three downstreams split theirs over three to five jobs; Erik had it
+reworded to one macOS configuration, split only as needed.
+
 ### TreeIOHDF5's CI
 
 *(TreeIOHDF5's, from 2026-10-08 to M26. The paths are its repository's;

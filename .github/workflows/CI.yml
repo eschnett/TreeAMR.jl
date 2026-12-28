@@ -2,15 +2,16 @@ name: CI
 
 # The two GitHub runs of TESTING.md. A pull request and a push to `main`
 # run the quick tier on Linux, bounds checks forced, in two jobs of at
-# most ten minutes: what GitHub adds to the laptop's run and the cluster's
-# gate is a clean environment resolved from the registry, and x86-64
-# Linux under `--check-bounds=yes`. The schedule runs the gate tier:
-# daily when `main` changed in the last day, and every Monday regardless,
-# for what changes without a push here (the registry, and the
-# dependencies taken from `main` through `[sources]`). macOS and coverage
-# are the schedule's. Markdown and `docs/` changes run nothing: no test
-# reads them, and the doctests run in Documentation.yml. Tags are not
-# tested: TagBot tags a commit that has already passed on `main`.
+# most ten minutes: what GitHub adds to the laptop's run and the
+# cluster's gate is a clean environment resolved from the registry, and
+# x86-64 Linux under `--check-bounds=yes`. The schedule runs the gate
+# tier: daily when `main` changed since the last scheduled run, and
+# every Monday regardless, for what changes without a push here (the
+# registry, and the dependencies taken from `main` through `[sources]`).
+# macOS and coverage are the schedule's. Markdown and `docs/` changes
+# run nothing: no test reads them, and the doctests run in
+# Documentation.yml. Tags are not tested: TagBot tags a commit that has
+# already passed on `main`.
 on:
   push:
     branches: [main]
@@ -19,8 +20,14 @@ on:
     paths-ignore: ["**.md", "docs/**"]
   # The Tree* repositories are staggered by 20 minutes so that their macOS
   # cells do not queue behind each other (five run at once per account).
+  # The hour keeps them out of 10:00 to 19:00 UTC, when half of the macOS
+  # cells were never assigned a runner; GitHub starts a scheduled run 5 to
+  # 11 hours late (TESTING.md, "Scheduled, on GitHub"). The weekly run has
+  # a line of its own, since a run that starts that late cannot tell from
+  # the date whether it is Monday's.
   schedule:
-    - cron: "0 5 * * *"
+    - cron: "0 17 * * 0,2-6"
+    - cron: "0 17 * * 1"
   workflow_dispatch:
     inputs:
       run:
@@ -130,32 +137,44 @@ jobs:
           path: ~/.cache/pocl
           key: pocl;cpu=${{ env.JULIA_CPU_TARGET }};job=${{ github.job }}-${{ strategy.job-index }};run=${{ github.run_id }}-${{ github.run_attempt }}
 
-  # Whether the scheduled run has anything to test: on a Monday always,
-  # on other days only if `main` got a commit in the last day (25 hours,
-  # for the schedule's jitter).
+  # Whether the scheduled run has anything to test: Monday's always, the
+  # other days' only if `main` is not at the commit of the scheduled run
+  # before it, which either tested that commit or found it tested. The
+  # commit's age would not do: GitHub's delay changes from day to day,
+  # by more than an hour, and a commit could fall between two runs. If
+  # GitHub does not answer, the run goes ahead.
   changed:
     name: Scheduled - anything new?
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run == 'scheduled')
     runs-on: ubuntu-latest
     outputs:
       run: ${{ steps.check.outputs.run }}
+    permissions:
+      actions: read
     steps:
-      - uses: actions/checkout@v7
       - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEEKLY: ${{ endsWith(github.event.schedule, '* 1') }}
         run: |
-          if [ "${{ github.event_name }}" != schedule ] || [ "$(date -u +%u)" = 1 ] ||
-             [ -n "$(git log -1 --since='25 hours ago' --format=%h)" ]; then
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/CI.yml/runs?event=schedule&per_page=20"
+          last=$(gh api "$runs" --jq "[.workflow_runs[] | select(.id < $GITHUB_RUN_ID)][0].head_sha // empty") || last=
+          echo "This commit: $GITHUB_SHA; the last scheduled run's: ${last:-unknown}"
+          if [ "$GITHUB_EVENT_NAME" != schedule ] || [ "$WEEKLY" = true ] ||
+             [ "$last" != "$GITHUB_SHA" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "No commit on main in the last day, and it is not Monday: nothing to run."
+            echo "main has not changed since the last scheduled run, and this is not Monday's: nothing to run."
           fi
 
   # The gate tier on GitHub's runners: bounds checks forced on Linux at one
   # thread and at four, macOS for arm64, and coverage. Every job is to end
-  # within an hour.
+  # within an hour. On macOS the suite is split over jobs: the files that
+  # start no subprocess in shares by weight (`--plain --shard=k/n`), and
+  # those that do (`--subprocesses`).
   scheduled:
-    name: Scheduled - ${{ matrix.os }} - ${{ matrix.threads }} thread(s)${{ matrix.coverage && ' - coverage' || '' }}
+    name: Scheduled - ${{ matrix.os }} - ${{ matrix.threads }} thread(s)${{ matrix.coverage && ' - coverage' || '' }}${{ matrix.part && format(' - {0}', matrix.part) || '' }}
     needs: changed
     if: needs.changed.outputs.run == 'true'
     runs-on: ${{ matrix.os }}
@@ -178,13 +197,16 @@ jobs:
             threads: 4
             cores: 8
             bounds: 'yes'
-          # A macOS runner has three vCPUs and 7 GB: two processes. A cell
-          # that is never assigned a runner ends cancelled with no steps;
-          # it is rerun, and is not a failure (TESTING.md).
-          - os: macOS-latest
-            threads: 1
-            cores: 2
-            bounds: 'yes'
+          # A macOS runner has three vCPUs and 7 GB: two processes, in
+          # three shares. As one job the suite ran into the time limit
+          # every time from KernelAbstractions 0.10 on (HISTORY.md,
+          # "Development environment and CI"). A cell that is never
+          # assigned a runner ends cancelled with no steps; it is rerun,
+          # and is not a failure (TESTING.md).
+          - {os: macOS-latest, threads: 1, cores: 2, bounds: 'yes', part: plain 1 of 3, args: --plain --shard=1/3}
+          - {os: macOS-latest, threads: 1, cores: 2, bounds: 'yes', part: plain 2 of 3, args: --plain --shard=2/3}
+          - {os: macOS-latest, threads: 1, cores: 2, bounds: 'yes', part: plain 3 of 3, args: --plain --shard=3/3}
+          - {os: macOS-latest, threads: 1, cores: 2, bounds: 'yes', part: subprocesses, args: --subprocesses}
           # Coverage on a Linux cell without forced bounds checks:
           # `--code-coverage` together with `--check-bounds=yes`
           # miscompiles on GitHub's AVX-512 Zen 4/5 runners under Julia
@@ -232,6 +254,7 @@ jobs:
         with:
           check_bounds: ${{ matrix.bounds }}
           coverage: ${{ matrix.coverage == true }}
+          test_args: ${{ matrix.args }}
         env:
           JULIA_NUM_THREADS: ${{ matrix.threads }}
           TREEAMR_TEST_TIER: gate
