@@ -9148,6 +9148,18 @@ passes `glue_positive`, so what this checks is that the default is
 unchanged; TreeGRRMHD's optical depth takes the keyword up after the
 release.
 
+**Against the whole-workgroup launches (0.4.4, 2026-12-29).** Five
+downstreams from their GitHub `main`, each a scratch copy whose
+`[sources]` named 1de616d, the merge of eschnett/TreeAMR.jl#106, at the
+version 0.4.4, their gate tiers on Symmetry (`jobs/downstream.toml`), all
+passing: TreeWave (2bacf8d) 422 tests in 108 s (job 657244), TreeHydro
+(2beee3e) 12,725 in 277 s (job 657246), TreeGeneralizedHarmonic (a12a5da)
+8,614 (15 broken) in 708 s (job 657249), TreeGRRMHD (f180eee) 103,982 (41
+broken) in 1337 s (job 657263) and TreeWaveGR (f4fafb0) 46,606 in 159 s
+(job 657250). No name of the API changed; they were run because the
+release changes how each of their hooks, initial data and `map_blocks!`
+kernels is launched.
+
 ## Development environment and CI
 
 **Julia floor.** The floor was 1.10 (the LTS) through 0.1.2 and was
@@ -10354,5 +10366,11 @@ migration note; it adds five exports and changes none, and so is a patch
 release. TreeIOHDF5 0.2.15 (2026-12-22), its last, re-exports them.
 0.4.3 (2026-12-24) carries `glue_positive`, interpolation across a glue
 without negative weights (TreeGRRMHD's AMR-18, [Operators](#operators)),
-opt-in and so a patch release. The repository keeps no changelog;
-the release commit says what changed.
+opt-in and so a patch release.
+0.4.4 (2026-12-29) launches every function of an application in whole
+workgroups that follow from the block's shape, so that a boundary hook, an
+initial condition or a `map_blocks!` kernel that calls `cos` or `exp`
+gives the same bits from its first launch on and at every thread count
+([M18](#m18--kernelabstractions-010)); a fix of what 0.4.0 to 0.4.3 got
+wrong on Linux, and so a patch release. The repository keeps no
+changelog; the release commit says what changed.
