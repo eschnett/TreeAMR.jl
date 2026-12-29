@@ -120,7 +120,7 @@ end
     @test wall_direction(forest, at((0, 1)), (0, 1)) == ((0, 1), (O, O))
 end
 
-@testset "An outflow ghost repeats the nearest owned point: D=$D" for D in (1, 2, 3)
+@tier_each (D == 3 ? :gate : :quick) @testset "An outflow ghost repeats the nearest owned point: D=$D" for D in (1, 2, 3)
     # The definition, for data that vary along the outflow dimension: on
     # an unrefined brick every transfer is a copy, so each ghost beyond
     # an outflow face holds exactly the value of the owned point it is
@@ -150,7 +150,7 @@ end
     isempty(bad) || foreach(println, bad)
 end
 
-@testset "Every ghost is defined and none is read undefined at outflow faces: D=$D" for
+@tier_each (D == 3 ? :gate : :quick) @testset "Every ghost is defined and none is read undefined at outflow faces: D=$D" for
         D in (1, 2, 3)
     # The ordering failure the reflecting faces guard against, at an
     # outflow face: on a mesh refined into the faces, a clamped ghost may
@@ -192,7 +192,7 @@ end
     end
 end
 
-@testset "The regrid transfer is exact at an outflow face: D=$D" for D in (1, 2, 3)
+@tier_each (D == 3 ? :gate : :quick) @testset "The regrid transfer is exact at an outflow face: D=$D" for D in (1, 2, 3)
     # A prolongation onto a fresh child at the face reads its parent's
     # clamped ghosts, which `regrid!` fills first; ghosts left unfilled
     # there would put a wrong value into the child's interior.

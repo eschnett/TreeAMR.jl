@@ -10133,9 +10133,13 @@ command line runs whatever its tier.
 
 A new test starts in the quick tier and moves when the quick run is
 measured over its budget; `TREE_TEST_VERBOSE=1` prints every testset's
-time, which says what to move.
+time, which says what to move. Moving a testset costs the gate nothing,
+since the gate tier runs the quick one's tests already. A claim made in
+`D = 1, 2, 3` whose third instance is the slow one keeps the first two in
+the quick tier (`@tier_each (D == 3 ? :gate : :quick)`), and the
+interpolation's exactness its orders up to 4.
 
-The tiers are cut by file, with `@tier` used only in `mpi_tests.jl`.
+Whole areas are cut by file, though.
 That falls short of TESTING.md's rule that the quick tier keeps every
 claim and drops instantiations: reflecting walls, the seams, patches,
 glues, elements, the bounded prolongation and the exchange over
@@ -10162,8 +10166,10 @@ laptop of twelve threads started eleven Julia processes
 thread as many processes as its budget has cores, and a run started with
 more threads keeps them, up to the budget, in the processes that fit.
 `pack_groups` splits the plain files by their weights, heaviest first
-into the lightest group; a group lighter than a minute of weight gets no
-process, since each pays the shared compilation again;
+into the lightest group; a file in the quick tier has a weight for each
+tier, since what it leaves to the gate changes its share; a group
+lighter than a minute of weight gets no process, since each pays the
+shared compilation again;
 `TREEAMR_TEST_GROUPS` sets the number by hand. The files that start
 subprocesses of their own (`runner_tests.jl`, `thread_tests.jl`,
 `mpi_tests.jl`) run in a process of their own after the groups, so that
@@ -10253,10 +10259,10 @@ pull request that brought the tiers (run 46939314028): 105 and 130 s
 of precompilation, all 125 packages of the test environment, then 355
 and 157 s of tests, against Symmetry's 305 and 133 s. Under the old
 workflow that pull request would have waited 55 to 71 minutes for each
-of two cells. On the laptop the quick run, both halves, took 420 s
-while another session's work held eight of its twelve cores (three
-groups of 260–302 s, then 116 s), at 1.4 GB resident a process; on an
-idle laptop it is not measured **(open)**.
+of two cells. On the laptop the quick run, both halves, took 307 s
+at a load of 7 to 10 on its twelve cores, other sessions' work (three
+groups of 159–211 s, then 93 s); on an idle laptop it is not measured
+**(open)**.
 
 
 **The gate.** `jobs/gate.toml` runs the gate tier on one CPU node three

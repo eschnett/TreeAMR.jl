@@ -59,7 +59,7 @@ staggered_centerings(D) =
     D == 2 ? [edgecentered(2, 1), edgecentered(2, 2), vertexcentered(2)] :
     [edgecentered(3, 1), edgecentered(3, 3), facecentered(3, 2)]
 
-@testset "A coarse edge is the mean of its fine edges after a ghost fill: D=$D" for
+@tier_each (D == 3 ? :gate : :quick) @testset "A coarse edge is the mean of its fine edges after a ghost fill: D=$D" for
         D in (2, 3)
     # Restricted coarse ghosts against the fine edges they cover, and
     # prolongated fine ghosts against the coarse edges they lie along, on
