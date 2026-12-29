@@ -960,6 +960,16 @@ exact at any thread count. That is
 worth relying on when debugging: a difference between two runs beyond
 the last bits of a sum is never the thread count.
 
+One exception: on Linux the last bit of a `cos`, `exp` or the like
+in a kernel depends on how the compiler vectorized it. TreeAMR launches
+your boundary hooks, initial data and `map_blocks!` kernels so that this
+does not change with the thread count or from call to call, but the same
+function called in two different kernels may differ in its last bit, and
+so may the map of an atlas evaluated for different lists of
+points. A kernel you launch yourself with `kernel(CPU())(…)` has
+KernelAbstractions' own workgroups, which follow the thread count; launch
+it with [`map_blocks!`](@ref).
+
 Two consequences for application code:
 
 - callbacks run concurrently. The `f(x, v)` of

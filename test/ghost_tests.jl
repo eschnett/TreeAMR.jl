@@ -452,6 +452,36 @@ end
     @test ngrouped >= 3                             # the order was free somewhere
 end
 
+@testset "A hook gives the same bits from its first launch on: $name" for
+                                                                    (name, make) in (
+        ("CellBoundary", () -> CellBoundary((x, v, δ) -> cos(sum(x) + v))),
+        ("AllVariables", () -> CellBoundary(AllVariables((x, δ) -> (cos(sum(x)), sin(x[1]))))),
+        ("Relative", () -> CellBoundary(Relative(AllVariables(x -> (cos(sum(x)), exp(x[1])))))))
+    # KernelAbstractions compiles a kernel for PoCL twice, bounds-checked and
+    # unchecked, and runs the first launch that has a partial workgroup
+    # checked throughout. On x86-64 Linux the unchecked one may be vectorized
+    # where the checked one is not, and PoCL's vector `cos` is not its scalar
+    # one: a process's first fill then differed from every later one by an ulp
+    # (Zen 5, four threads; "The CPU backend" in CODE.md). A kernel is compiled
+    # for its function's type, so each hook here, a type of its own, starts
+    # from its first launch. Elsewhere this cannot fail; the workgroups
+    # themselves are checked on every machine in `thread_tests.jl`.
+    D = 3
+    even = [ntuple(_ -> EvenParity, D) for _ in 1:2]
+    fs = FieldSet(faces_forest((:reflect_lo, :outer, :outflow_hi)), 2; G=2,
+                  centering=vertexcentered(D), parity=even)
+    s = GhostSchedule(fs, Operators(prolongation=4, restriction=4))
+    fill_by_coordinates!((x, v) -> sum(x)^2 + v, fs)
+    start = copy(fs.work)
+    hook = make()
+    first_, second, third = map(1:3) do _
+        copyto!(fs.work, start)
+        fill_ghosts!(fs, s; boundary=hook)
+        copy(reinterpret(UInt64, vec(fs.work)))
+    end
+    @test first_ == second == third
+end
+
 @testset "Periodic wraparound equals an explicit tiling: D=$D" for D in (1, 2, 3)
     # M = 1 is the self-neighbor case: a lone periodic root abuts itself
     # on every side.

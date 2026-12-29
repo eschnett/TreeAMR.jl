@@ -127,6 +127,11 @@ end
     his[l, b] = hi
 end
 
+# The kernel takes its linear index, one for each lane of each block: flat on
+# a device, which would divide for a shaped one, and by block on the CPU.
+lanes_ndrange(::Backend, W, n) = W * n
+lanes_ndrange(::CPU, W, n) = (W, n)
+
 @kernel function firing_fold_kernel!(counts, los, his, @Const(lcounts), @Const(llos),
                                      @Const(lhis), ::Val{D}, ::Val{W}) where {D,W}
     b = @index(Global)
@@ -212,10 +217,12 @@ function firing_boxes(fires, fs::FieldSet{T,D}) where {T,D}
     bases = todevice(backend, block_bases(forest))
     spacings = todevice(backend, block_spacings(forest, T))
     with_nodes(backend, T, fs.P) do nodes
-        firing_lanes_kernel!(backend)(lcounts, llos, lhis, fs.work, fires, lows, bases,
-                                      spacings, nodes, Val(D), Val(fs.G),
-                                      Val(staggers(fs)), Val(forest.N), Val(W);
-                                      ndrange=W * n)
+        # `fires` is the application's, so on the CPU the lanes go in workgroups
+        # that depend on neither the thread count nor the number of blocks.
+        launch_by_owner!(firing_lanes_kernel!, backend, lcounts, llos, lhis, fs.work,
+                         fires, lows, bases, spacings, nodes, Val(D), Val(fs.G),
+                         Val(staggers(fs)), Val(forest.N), Val(W);
+                         ndrange=lanes_ndrange(backend, W, n))
     end
     firing_fold_kernel!(backend)(counts, los, his, lcounts, llos, lhis, Val(D), Val(W);
                                  ndrange=n)

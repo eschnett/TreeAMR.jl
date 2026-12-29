@@ -6936,7 +6936,8 @@ it is ("Copies in a state" under [Closed blocks](#closed-blocks)).
   and not on which thread ran it. What SIMD breaks is identity across
   *machines*, which was never claimed and which TreeHydro measured at
   1–4 ulp across CI runners. The claim is therefore: everything that is
-  not a floating-point sum is bit-identical across thread counts; a
+  not a floating-point sum is bit-identical across thread counts (but for
+  an atlas's map that calls a `cos` or the like, "The CPU backend"); a
   floating-point sum is reproducible to roundoff across thread counts,
   rank counts, backends and machines, and exactly from run to run at a
   fixed configuration wherever the reduction underneath uses a fixed
@@ -7784,6 +7785,39 @@ went this way, and what it measured, is M18 in `PLAN.md` and
   on the CPU, which may round differently from Julia's: a value formed in
   a kernel agrees with the host's to rounding, arithmetic alone bit for
   bit.
+- **A launch that calls an application's function has whole workgroups,
+  whose size follows from one block's shape.** On Linux PoCL (measured
+  on x86-64; its build does the same on aarch64, and not on macOS)
+  replaces the `cos`, `sin`, `exp`, … of a vectorized kernel by a vector
+  library's (SLEEF's, `_ZGVdN4v_cos`), whose last bit is not the scalar
+  one's, so a value depends on whether the kernel that computed it was
+  vectorized. That is decided per compilation, and there are several per
+  kernel: one per workgroup size, and per size a bounds-checked one for
+  partial workgroups beside the unchecked one, where the first launch that
+  has a partial workgroup runs checked throughout (`KA.split_launch`).
+  PoCL's default workgroup follows the thread count and the number of
+  work-items. So a hook's first fill in a process differed from every later
+  one by an ulp, and its fills at four threads from those at one, two and
+  eight (Zen 5; [HISTORY.md](HISTORY.md#m18--kernelabstractions-010) has
+  the experiment). The boundary hooks, `fill_by_coordinates!`,
+  `map_blocks!`, `block_fold` and `firing_boxes` therefore launch through
+  `launch_by_owner!`, whose workgroup is a slab that *divides* the block or
+  the hook's region (`owner_workgroup`): the same size in every launch of
+  that shape, and never a partial one. The kernels that only copy, add and
+  multiply give the same bits in every variant, PoCL contracting nothing,
+  and keep the larger slab (`whole = false`) or PoCL's own workgroup.
+  *The cost* (Zen 5, 512 blocks, pinned, 1 to 96 threads): none for a
+  ghost fill with a hook (within 1 %), `fill_by_coordinates!` or blocks of
+  `16³` points; on `17³`, whose slab is 17 work-items rather than 51, a
+  seven-point stencil takes 2 to 22 % longer, under 1 % of the ghost fill
+  beside it. A block whose first extent is a prime over the cap of 64 would
+  run in single work-items.
+  *What it does not cover:* the same function called by two different
+  kernels, or by one kernel over regions of different shapes, may differ in
+  the last bit; and so may an atlas's map, whose launches run over a list
+  of points that follows the rank and the caller, not a block's shape.
+  Both would need PoCL's scalar and vector functions to agree
+  **(open)**.
 - **Launch by owner: a block per workgroup.** `launch_by_owner!` on the
   CPU is one launch whose workgroup is the block, or its leading slab
   where the block is over the kernel's cap (`launch_by_slab!`,
@@ -9251,6 +9285,10 @@ The ideas that span several files and are easy to violate:
   GPUCompiler, and a CPU launch with an explicit workgroup goes through
   `launch_by_slab!`, which retries under a kernel's own cap ("The CPU
   backend").
+- **A kernel that calls an application's function is launched through
+  `launch_by_owner!`**, never by a bare `kernel(backend)(…)`, and without
+  `whole = false`: PoCL's `cos` depends in its last bit on the workgroup,
+  and the bare launch's follows the thread count ("The CPU backend").
 - **Phased ghost fill.** For a layout with a vertex-like dimension,
   stage W (a hook that prescribes the wall) and stage 0 (every secondary
   copy of a shared point from its primary, `UNIFY_TAG`, keyed by

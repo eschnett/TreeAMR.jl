@@ -874,7 +874,7 @@ function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{T,D}, tables, backend,
                              runs.order, runs.start, plan.sendsource, plan.sendfirst,
                              plan.sendwidth, plan.sendweights, plan.sendfold, factors,
                              vars, nv, Val(F), Val(D), Val(plan.k);
-                             ndrange=(runs.longest, nb))
+                             ndrange=(runs.longest, nb), whole=false)
         else
             glue_pack_kernel!(backend)(bufs.send, fs.work, tables.sendsource,
                                        tables.sendfirst, tables.sendwidth,
@@ -894,7 +894,7 @@ function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{T,D}, tables, backend,
             launch_by_owner!(glue_owner_kernel!, backend, fs.work, runs.order, runs.start,
                              plan.target, plan.index, plan.source, plan.first, plan.width,
                              plan.weights, plan.fold, factors, vars, nv, Val(F), Val(D),
-                             Val(plan.k); ndrange=(runs.longest, nb))
+                             Val(plan.k); ndrange=(runs.longest, nb), whole=false)
         else
             glue_kernel!(backend)(fs.work, tables.target, tables.index, tables.source,
                                   tables.first, tables.width, tables.weights, tables.fold,
@@ -909,7 +909,7 @@ function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{T,D}, tables, backend,
             runs = plan.recvruns
             launch_by_owner!(glue_owner_unpack_kernel!, backend, fs.work, bufs.recv,
                              runs.order, runs.start, plan.recvtarget, plan.recvindex, nv,
-                             Val(D); ndrange=(runs.longest, nb))
+                             Val(D); ndrange=(runs.longest, nb), whole=false)
         else
             glue_unpack_kernel!(backend)(fs.work, bufs.recv, tables.recvtarget,
                                          tables.recvindex, nv, Val(D);
