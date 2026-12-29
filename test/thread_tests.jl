@@ -229,9 +229,9 @@ end
     r = LaunchRecorder()
     TreeAMR.launch_by_owner!(r, CPU(); ndrange=(N, N, nb))
     @test r.calls == [(Threads.threadid(), (N, N, nb), (N, N, 1))]
-    @test TreeAMR.owner_workgroup((32, 32, 32), 4096) == (32, 32, 4)
-    @test TreeAMR.owner_workgroup((16, 16, 16), 4096) == (16, 16, 16)
-    @test TreeAMR.owner_workgroup((5000,), 4096) == (4096,)
+    @test TreeAMR.owner_workgroup((32, 32, 32), 4096, true) == (32, 32, 4)
+    @test TreeAMR.owner_workgroup((16, 16, 16), 4096, true) == (16, 16, 16)
+    @test TreeAMR.owner_workgroup((5000,), 4096, false) == (4096,)
     # A kernel whose own cap is lower is launched again with half the
     # work-items until it fits, and the next launch starts from what fit.
     c = CappedRecorder(N + 1)
@@ -242,6 +242,35 @@ end
     n = length(c.calls)
     TreeAMR.launch_by_owner!(c, CPU(); ndrange=(N, N, nb))
     @test length(c.calls) == n + 1 && last(c.calls)[3] == fit
+end
+
+@testset "A launch that calls the application's functions has whole workgroups" begin
+    # Under PoCL the last bit of a `cos` depends on whether the compiler
+    # vectorized the kernel, which depends on the workgroup and on whether the
+    # launch has a partial one ("The CPU backend" in CODE.md). So those
+    # launches take a workgroup that follows from one block's extents and
+    # tiles it, whatever the thread count and the number of blocks. Most
+    # machines give the same bits either way; the shapes are checked here on
+    # every one.
+    tiles(ext, cap) = (wg = TreeAMR.owner_workgroup(ext, cap, true);
+                       all(iszero, ext .% wg) && 1 <= prod(wg) <= cap)
+    for cap in (64, 7, 1)
+        @test all(n -> all(ext -> tiles(ext, cap),
+                           ((n,), (n, n, n), (n, 2, n, 3), (2, n, 5))), 1:130)
+    end
+    @test TreeAMR.owner_workgroup((17, 17, 17), 64, true) == (17, 1, 1)
+    @test TreeAMR.owner_workgroup((9, 9, 2), 64, true) == (9, 3, 1)
+    # The package's own copies and sums give the same bits however they are
+    # split, and keep the larger workgroup.
+    @test TreeAMR.owner_workgroup((17, 17, 17), 64, false) == (17, 3, 1)
+    for nb in (1, 5, 12)
+        r = LaunchRecorder()
+        TreeAMR.launch_by_owner!(r, CPU(); ndrange=(17, 17, 17, nb))
+        @test only(r.calls)[3] == (17, 1, 1, 1)
+        r = LaunchRecorder()
+        TreeAMR.launch_by_owner!(r, CPU(); ndrange=(17, 17, 17, nb), whole=false)
+        @test only(r.calls)[3] == (17, 3, 1, 1)
+    end
 end
 
 @testset "Per-block passes still run inside a caller's own threaded loop" begin

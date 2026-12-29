@@ -1858,7 +1858,7 @@ end
 # will compute on it — which is what makes first-touch placement
 # domain-local without `numactl` (`CODE.md`, "What one process loses").
 function zerofill!(work, backend)
-    launch_by_owner!(zero_kernel!, backend, work; ndrange=size(work))
+    launch_by_owner!(zero_kernel!, backend, work; ndrange=size(work), whole=false)
     synchronize(backend)
     return work
 end

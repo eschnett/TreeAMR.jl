@@ -477,6 +477,10 @@ the one that says why.
   range, no capture of a non-bits value, no allocation — and an explicit
   CPU workgroup goes through `launch_by_slab!`, which retries under a
   kernel's own cap ("The CPU backend" in `CODE.md`).
+- **A kernel that calls an application's function is launched through
+  `launch_by_owner!`**, whose workgroup tiles the block: under PoCL the
+  last bit of a `cos` depends on the workgroup, and a bare launch's
+  follows the thread count ("The CPU backend").
 - **Phased ghost fill**: the boundary hook runs *between* the phases,
   not last; the relative hook's regions run after the stage that fills
   what they read ("Ghost filling"). Prolongation levels run as groups

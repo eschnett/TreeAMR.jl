@@ -5662,6 +5662,47 @@ M12 was decided with Erik, after M7 and before M9b.
     unchecked and with DD2, passed (310 tests, 1005 s at four threads,
     Symmetry cn085). The control at a cap of 4096 did not reach the
     crashing testset within its hour.
+  - *A hook's `cos` that depended on the launch (2026-12-28).* The gate of
+    eschnett/TreeAMR.jl#104, which changed nothing in `src/`, failed on
+    Trillium (EPYC 9655, Zen 5) at four threads in "A grouped fill is the
+    same in any order within the group: D=3": the first fill of a process
+    differed from every later one in the same 47 values, by an ulp. It had
+    been possible since 0.4.0; the gates before it had run on Symmetry's
+    Zen 2 and 3. Found by tracing the input and output of each launch
+    (job 3246003): `relative_kernel!`'s launch over `(9, 9, 2, 10)` alone
+    differed on equal input. Shown by forcing KernelAbstractions'
+    choice of variant: bounds-checked throughout, every fill was the
+    first fill; split from the start, every fill was the later one. The
+    kept object files say why: the checked kernel calls `cos`, the
+    unchecked one `_ZGVdN4v_cos`. With PoCL's vector width held at 1 the
+    two agreed. `transfer_kernel!` never differed, nor did any kernel
+    of arithmetic alone. The same job showed more than the first launch:
+    the later fills at four threads differed from those at 1, 2, 8 and 16,
+    since the default workgroup follows the thread count; and that it is
+    no matter of AVX-512, since kernels of one `cos`, `sin` or `exp`
+    depended on their workgroup's size with PoCL held to AVX2 too. With
+    workgroups that tile the block (job 3246076) the hooks, the initial
+    data and `map_blocks!`-like kernels gave one result at 1, 2, 3, 4, 8
+    and 16 threads, in both.
+    Erik chose to change every launch that calls an application's function
+    rather than the hooks and initial data alone, over a light kernel's cost
+    on `17³` points. Rejected: warming the test up, which hides it, and a
+    weaker claim. The cost, from a prototype
+    (job 3246332, alone on a node, 512 blocks, two variables, medians at
+    1, 8, 48 and 96 threads, new over old): the ghost fill with either
+    hook 0.99–1.01 on `16³` and `17³`; a hook alone 0.89–1.20;
+    `fill_by_coordinates!` 0.99–1.02; a seven-point stencil on `17³` 1.05,
+    1.02, 1.22 and 1.13, on `16³` unchanged. `launch_by_owner!` passed its
+    arguments on as a plain `args...`, on which Julia does not specialize,
+    and dispatched dynamically at 0.6 µs and 400 bytes a launch, which the
+    hooks, now launched through it, would have paid; it no longer does.
+    On Zen 5 the tests added with it fail without it (job 3246499):
+    `ghost_tests.jl`'s "A hook gives the same bits from its first launch on"
+    for two of its three hooks, and the `H3v` lines of
+    `thread_workload.jl` at four threads against one, two and eight.
+    Compile time in a fresh process, `bench/firstcall.jl` in three rounds
+    each (job 3246608): 6.86–6.99 s against 6.69–6.80 s before, the first
+    ghost fill the same (2.13–2.16 s against 2.11–2.14).
 
 ### M19 — Interpolation on element sets and patches
 

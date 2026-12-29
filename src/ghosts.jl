@@ -1531,10 +1531,10 @@ function cell_boundary!(fs::FieldSet{T,D}, hook::CellBoundary,
         n == 0 && continue
         blen = batch.boxlen
         with_nodes(plan.nodes) do nodes
-            boundary_kernel!(backend)(fs.work, hook.g, batch.blocks, batch.directions,
-                                      batch.firsts, plan.lows, plan.bases, plan.spacings,
-                                      nodes, Val(D), Val(fs.G), Val(staggers(fs));
-                                      ndrange=(blen..., fs.nvars, n))
+            launch_by_owner!(boundary_kernel!, backend, fs.work, hook.g, batch.blocks,
+                             batch.directions, batch.firsts, plan.lows, plan.bases,
+                             plan.spacings, nodes, Val(D), Val(fs.G), Val(staggers(fs));
+                             ndrange=(blen..., fs.nvars, n))
         end
     end
     synchronize(backend)
@@ -1555,8 +1555,7 @@ function cell_boundary!(fs::FieldSet{T,D}, hook::CellBoundary{<:Relative},
         "CellBoundary(Relative(f)) sets one variable from `f(x)`, but the field set " *
         "has nvars = $(fs.nvars); for several, wrap the function in AllVariables, " *
         "`CellBoundary(Relative(AllVariables(x -> (u1, u2, ...))))`"))
-    return relative_launch!(relative_kernel!(backend), fs, f, schedule, backend, slot,
-                            batches)
+    return relative_launch!(relative_kernel!, fs, f, schedule, backend, slot, batches)
 end
 
 function cell_boundary!(fs::FieldSet{T,D}, hook::CellBoundary{<:Relative{<:AllVariables}},
@@ -1566,11 +1565,11 @@ function cell_boundary!(fs::FieldSet{T,D}, hook::CellBoundary{<:Relative{<:AllVa
     nblocks(fs) == 0 && return nothing
     f = hook.g.f.f
     check_allvariables(f(allvariables_sample(fs)), fs, "boundary hook")
-    return relative_launch!(relative_all_kernel!(backend), fs, f, schedule, backend, slot,
-                            batches, Val(fs.nvars))
+    return relative_launch!(relative_all_kernel!, fs, f, schedule, backend, slot, batches,
+                            Val(fs.nvars))
 end
 
-function relative_launch!(kernel!, fs::FieldSet{T,D}, f, schedule, backend, slot, batches,
+function relative_launch!(kernel, fs::FieldSet{T,D}, f, schedule, backend, slot, batches,
                           nv...) where {T,D}
     plan = schedule.boundaryplan
     for batch in batches
@@ -1578,10 +1577,10 @@ function relative_launch!(kernel!, fs::FieldSet{T,D}, f, schedule, backend, slot
         n = nregions(batch)
         n == 0 && continue
         with_nodes(plan.nodes) do nodes
-            kernel!(fs.work, f, batch.blocks, batch.firsts, batch.clamps, plan.lows,
-                    plan.bases, plan.spacings, nodes, Val(D), Val(fs.G),
-                    Val(staggers(fs)), nv...;
-                    ndrange=(batch.boxlen..., n))
+            launch_by_owner!(kernel, backend, fs.work, f, batch.blocks, batch.firsts,
+                             batch.clamps, plan.lows, plan.bases, plan.spacings, nodes,
+                             Val(D), Val(fs.G), Val(staggers(fs)), nv...;
+                             ndrange=(batch.boxlen..., n))
         end
     end
     synchronize(backend)
@@ -1611,11 +1610,10 @@ function cell_boundary!(fs::FieldSet{T,D}, hook::CellBoundary{<:AllVariables},
         n == 0 && continue
         blen = batch.boxlen
         with_nodes(plan.nodes) do nodes
-            boundary_all_kernel!(backend)(fs.work, g, batch.blocks, batch.directions,
-                                          batch.firsts, plan.lows, plan.bases,
-                                          plan.spacings, nodes, Val(D), Val(fs.G),
-                                          Val(staggers(fs)), Val(fs.nvars);
-                                          ndrange=(blen..., n))
+            launch_by_owner!(boundary_all_kernel!, backend, fs.work, g, batch.blocks,
+                             batch.directions, batch.firsts, plan.lows, plan.bases,
+                             plan.spacings, nodes, Val(D), Val(fs.G), Val(staggers(fs)),
+                             Val(fs.nvars); ndrange=(blen..., n))
         end
     end
     synchronize(backend)
@@ -1632,11 +1630,11 @@ function cell_boundary!(fs::FieldSet{T,D}, hook::CellBoundary{<:WithPatch},
         n = nregions(batch)
         n == 0 && continue
         with_nodes(plan.nodes) do nodes
-            boundary_patch_kernel!(backend)(fs.work, hook.g.f, batch.blocks,
-                                            batch.directions, batch.firsts, plan.lows,
-                                            plan.bases, plan.spacings, plan.patches, nodes,
-                                            Val(D), Val(fs.G), Val(staggers(fs));
-                                            ndrange=(batch.boxlen..., fs.nvars, n))
+            launch_by_owner!(boundary_patch_kernel!, backend, fs.work, hook.g.f,
+                             batch.blocks, batch.directions, batch.firsts, plan.lows,
+                             plan.bases, plan.spacings, plan.patches, nodes, Val(D),
+                             Val(fs.G), Val(staggers(fs));
+                             ndrange=(batch.boxlen..., fs.nvars, n))
         end
     end
     synchronize(backend)
@@ -1656,11 +1654,11 @@ function cell_boundary!(fs::FieldSet{T,D}, hook::CellBoundary{<:WithPatch{<:AllV
         n = nregions(batch)
         n == 0 && continue
         with_nodes(plan.nodes) do nodes
-            boundary_patch_all_kernel!(backend)(fs.work, g, batch.blocks, batch.directions,
-                                                batch.firsts, plan.lows, plan.bases,
-                                                plan.spacings, plan.patches, nodes, Val(D),
-                                                Val(fs.G), Val(staggers(fs)), Val(fs.nvars);
-                                                ndrange=(batch.boxlen..., n))
+            launch_by_owner!(boundary_patch_all_kernel!, backend, fs.work, g, batch.blocks,
+                             batch.directions, batch.firsts, plan.lows, plan.bases,
+                             plan.spacings, plan.patches, nodes, Val(D), Val(fs.G),
+                             Val(staggers(fs)), Val(fs.nvars);
+                             ndrange=(batch.boxlen..., n))
         end
     end
     synchronize(backend)
