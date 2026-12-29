@@ -72,7 +72,7 @@ using InteractiveUtils: code_llvm
     @test_throws "has 2 coordinates" locate_point(Forest((1, 1); N=4), (0.5,))
 end
 
-@testset "Interpolation is exact on polynomials of degree n − 1: D=$D, n=$n, C=$C" for
+@tier_each (D == 3 || n > 4 ? :gate : :quick) @testset "Interpolation is exact on polynomials of degree n − 1: D=$D, n=$n, C=$C" for
         (D, ns, Cs) in ((1, 2:6, (cellcentered(1), vertexcentered(1))),
                         (2, 2:6, (cellcentered(2), vertexcentered(2), facecentered(2, 1))),
                         (3, (3, 4), (cellcentered(3), vertexcentered(3)))),
@@ -600,7 +600,7 @@ end
     @test sprint(show, Lagrange(4)) == "Lagrange(4)"
 end
 
-@testset "Interpolation mirrors with the data, near a high face as near a low one: D=$D" for
+@tier_each (D == 3 ? :gate : :quick) @testset "Interpolation mirrors with the data, near a high face as near a low one: D=$D" for
         D in (1, 2, 3)
     # Guards the windows on closed blocks (M22): a vertex-like block's
     # stored array, `G | N + 1 | G`, is symmetric under reversal, so a

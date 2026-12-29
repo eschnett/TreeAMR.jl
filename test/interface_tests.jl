@@ -180,7 +180,7 @@ end
     end
 end
 
-@testset "A flux's copies at a same-level face are one number after unify!: D=$D" for
+@tier_each (D == 3 ? :gate : :quick) @testset "A flux's copies at a same-level face are one number after unify!: D=$D" for
         D in (1, 2, 3)
     # Guards the exactness at a same-level face that the interface
     # restriction left to the application: two blocks that computed the

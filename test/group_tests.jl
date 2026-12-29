@@ -304,7 +304,7 @@ end
     end
 end
 
-@testset "A RotationPair fills and unifies as the SetGroup of its sets: D=$D" for D in 2:3
+@tier_each (D == 3 ? :gate : :quick) @testset "A RotationPair fills and unifies as the SetGroup of its sets: D=$D" for D in 2:3
     # Guards the pair's fill, which is the group's: two face sets declared
     # by components, filled and unified as a RotationPair and as the
     # SetGroup of copies of them, with the group's tables from the
