@@ -5700,6 +5700,9 @@ M12 was decided with Erik, after M7 and before M9b.
     `ghost_tests.jl`'s "A hook gives the same bits from its first launch on"
     for two of its three hooks, and the `H3v` lines of
     `thread_workload.jl` at four threads against one, two and eight.
+    Compile time in a fresh process, `bench/firstcall.jl` in three rounds
+    each (job 3246608): 6.86–6.99 s against 6.69–6.80 s before, the first
+    ghost fill the same (2.13–2.16 s against 2.11–2.14).
 
 ### M19 — Interpolation on element sets and patches
 
