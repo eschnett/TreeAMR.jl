@@ -9960,6 +9960,23 @@ it, and the shared runner now logs each file as it starts and ends.
 while three downstreams split theirs over three to five jobs; Erik had it
 reworded to one macOS configuration, split only as needed.
 
+**The quick tier back under its budget** (2026-12-29). GitHub's plain job
+had taken 8.3 to 14.5 minutes on the runs it finished since 2026-12-17,
+against a budget of ten, and 4 of its last 12 runs had been cut off at
+fifteen, three of them after rebuilding some 165 packages (290 to 313 s).
+Half of the excess was the layout: the files were weighted by the gate's
+seconds in both tiers, and the three groups took 307, 309 and 533 s on an
+EPYC 9V74. With weights of its own for the quick tier the laptop's plain
+half went from 390 to 247 s, no test moved. The rest is instances: 16
+claims made in `D = 1, 2, 3` left their `D = 3` to the gate, and the
+interpolation's exactness its orders 5 and 6, which took the test files
+from 664 to 575 s summed over the processes on the laptop. Two testsets of
+16 and 18 s stayed: "Locating on patches compiles no read of a fold a
+table lacks" and "A group regridded with its members' hooks holds the
+brick's values" pay a compilation that the next of their kind would pay
+instead. The local run then took 307 s on the CPU, against 484 s the day
+before, and its Metal half 305 s.
+
 ### TreeIOHDF5's CI
 
 *(TreeIOHDF5's, from 2026-10-08 to M26. The paths are its repository's;

@@ -96,8 +96,8 @@ at a time; it waits for the lock and says who holds it.
 
 **Before opening a pull request, run the local run**: the quick tier, in
 three processes of one thread, then the thread-independence and MPI
-comparisons (7 min measured while the laptop was busy with other work;
-the budget is 5). `JULIA_NUM_PRECOMPILE_TASKS=3` keeps
+comparisons (5 min 7 s measured while the laptop was busy with other
+work; the budget is 5). `JULIA_NUM_PRECOMPILE_TASKS=3` keeps
 precompilation, which the runner cannot bound, to the same three cores:
 
 ```bash

@@ -559,7 +559,7 @@ end
     @test nunit > 0                                # the copy path was taken
 end
 
-@testset "Skipping zero-weight taps fills bit for bit: D=$D" for D in (1, 2, 3)
+@tier_each (D == 3 ? :gate : :quick) @testset "Skipping zero-weight taps fills bit for bit: D=$D" for D in (1, 2, 3)
     # On the CPU a column with one nonzero weight takes one tap along its
     # dimension instead of the whole window; a device, the flat launch,
     # takes the full sum. Got wrong — the wrong row, the row of a column a
