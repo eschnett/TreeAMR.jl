@@ -78,7 +78,7 @@ quick budget is all `quick`, and its other tiers are the same set.
 | quick | `quick` | GitHub, Linux x86-64 | every push to a pull request and to `main` | 10 min a job, at most 4 jobs |
 | local | `quick` | the laptop, CPU and Metal | before a pull request is opened | 5 min, 3 cores, 8 GB |
 | gate | `gate` | a cluster, CPU and CUDA | on the head commit, before a merge | 10 min a job, at most 2 jobs |
-| scheduled | `gate` | GitHub, Linux and macOS | daily if `main` changed, weekly always | 60 min a job |
+| scheduled | `gate` | GitHub, Linux x86-64 | daily if `main` changed, weekly always | 60 min a job |
 | full | `full` | a cluster | before a milestone or a breaking release | 2 h a job |
 
 A merge needs the quick run and the gate run green on the pull request's
@@ -106,8 +106,8 @@ walks out of its block is caught.
 - A push to `main` runs the same jobs. They confirm the merged commit
   and keep the caches that pull requests restore from.
 - Precompiled code is built for one fixed CPU, not the runner's own:
-  `JULIA_CPU_TARGET` is `x86-64-v3` on Linux (AVX2 and FMA, which every
-  runner has) and `apple-m1` on macOS, and the cache's key names it.
+  `JULIA_CPU_TARGET` is `x86-64-v3` (AVX2 and FMA, which every runner
+  has), and the cache's key names it.
   GitHub's runners of one label have different CPUs, and a cache built
   for one of them is rebuilt on another, which costs a suite one to two
   of its ten minutes. Each job prints its runner's CPU, so that a slow
@@ -134,15 +134,17 @@ walks out of its block is caught.
   commit cannot save the kernels it compiled for a dependency that
   changed. `restore-keys` holds the key without the run, and finds the
   newest.
-- No macOS job: the laptop covers macOS, and macOS runners are often
-  not assigned at all.
+- No macOS job, here or in the scheduled run: the laptop covers macOS,
+  and GitHub's macOS runners are often not assigned at all.
 - No viewer or figure job: those are the scheduled run's.
 - Markdown and `docs/` changes run nothing, as now.
 
 ### Local, on the laptop
 
 What it adds is arm64, macOS and Metal, and an answer in minutes before
-anything is pushed or queued.
+anything is pushed or queued. It is the only run on macOS, so what the
+gate tier adds to the quick one is not tested there. Where a fault may be
+macOS's, run the test file by name, whatever its tier.
 
 - The quick tier on the CPU, then the device tests on Metal in
   `Float32`.
@@ -217,27 +219,17 @@ pre-merge place with a GPU and the site's MPI.
 ### Scheduled, on GitHub
 
 What it adds is the gate tier under bounds checks in a clean
-environment, macOS, coverage, and whatever changed without a push: the
+environment, coverage, and whatever changed without a push: the
 registry, and dependencies taken from `main` through `[sources]`.
 
 - **Daily when `main` changed since the last scheduled run, and once a
-  week regardless.** The repositories stay staggered, by 20 minutes
-  from 17:00 UTC. GitHub starts a scheduled run hours late (5 to 11 in
-  the second half of December 2026), and between 10:00 and 19:00 UTC it
-  left half of the macOS jobs without a runner (70 of 131, against 4 of
-  42 at the other hours that had any), so the times are chosen to start
-  after that window at any delay from 2 to 14 hours. A run that late
-  may start on the next day, so the weekly run is a cron line of its
-  own, not a check of the date.
-- The gate tier on the CPU, bounds checks forced, at one and at four
-  threads, in as many jobs as it needs. Every job ends within 60
+  week regardless.** The repositories are staggered, by 20 minutes from
+  17:00 UTC. GitHub starts a scheduled run hours late, which may be the
+  next day, so the weekly run is a cron line of its own, not a check of
+  the date.
+- The gate tier on the CPU, on Linux, bounds checks forced, at one and at
+  four threads, in as many jobs as it needs. Every job ends within 60
   minutes.
-- One macOS configuration, at one thread, split into jobs only as the
-  time budget and the runner's 7 GB need it, and into five at most: the
-  account runs five macOS jobs at once, across all the repositories, and
-  every further job is one more that may get no runner. A macOS job that
-  was never assigned a runner (it ends cancelled with no steps) is
-  rerun, and is not a failure.
 - Coverage on one Linux cell that does not force bounds checks.
 - The viewer and figure jobs.
 
@@ -380,8 +372,7 @@ using .TreeTests
   before anything else is merged.
 - **A red scheduled or full run blocks releases, not merges.** No
   release is made while the repository's last scheduled run or last
-  full run is red. A macOS job that was never assigned a runner does
-  not make a run red for this purpose: the laptop covers macOS.
+  full run is red.
 - A session starting work in a repository looks at its last scheduled
   run first, and says so if it is red.
 - A release is made from a commit whose quick and gate runs are green.
