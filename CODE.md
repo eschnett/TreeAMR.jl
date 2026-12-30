@@ -9730,10 +9730,10 @@ starts all three at the start of the process that runs `mpi_tests.jl`
 (`early_launches`); on six or more `mpi_tests.jl` starts them together
 (`concurrent_launches`); on less it runs the reference, the three-rank
 job and the two-rank job one after the other (the three ranks beside
-the reference outgrew CI's 7 GB macOS runners and timed out).
+the reference outgrew the 7 GB macOS runners CI had and timed out).
 `TREEAMR_TEST_MPI_CONCURRENT=0/1` decides it by hand. On a budget below
 four cores (`three_ranks`, or `TREEAMR_TEST_MPI_THREE=0/1`) the
-three-rank job is skipped: on CI's 3-vCPU macOS runners three ranks got
+three-rank job is skipped: on CI's former 3-vCPU macOS runners three ranks got
 less than one core between them and missed the 900 s deadline even
 alone, while two ranks there and three on Ubuntu's 4 vCPUs take about
 4 min ([HISTORY.md](HISTORY.md#development-environment-and-ci)), so a
@@ -10228,7 +10228,7 @@ the children append to), so that a run killed at its time limit says
 which files it was in. `--plain` and `--subprocesses` narrow a run to
 the groups or to the files with subprocesses, which are the two jobs
 CI's quick run has, and `--shard=k/n` keeps the `k`th of `n` shares of
-the plain files by weight, which is how CI splits its macOS run.
+the plain files by weight, for a CI run split over jobs.
 
 A run holds the **machine-wide test lock**
 (`with_test_lock`, a directory `~/.julia/tree-tests.lock` with its
@@ -10352,22 +10352,20 @@ to the local run and the gate is a clean environment resolved from the
 registry, and x86-64 Linux under forced bounds checks. The **scheduled**
 run is the gate tier: daily when `main` changed since the last one and
 every Monday regardless, on Linux at one thread and at four with bounds
-checks, on macOS, and once more on Linux for coverage. macOS takes four
-jobs, three shares of the plain files and the files with subprocesses,
-because one job of everything no longer ended within its time limit
-([HISTORY.md](HISTORY.md#development-environment-and-ci)). A macOS cell that
-was never assigned a runner ends cancelled with no steps; it is rerun
-and is not a failure. Changes to Markdown and `docs/` run no CI at all,
+checks, and once more for coverage. GitHub runs nothing on macOS, which
+is the local run's
+([HISTORY.md](HISTORY.md#development-environment-and-ci) has why the
+macOS jobs went). Changes to Markdown and `docs/` run no CI at all,
 and tags are not tested, since TagBot tags a commit that has passed on
 `main`. Every job builds its precompiled code for one fixed CPU,
-`x86-64-v3` on Linux and `apple-m1` on macOS, and keys its cache by it,
+`x86-64-v3`, and keys its cache by it,
 because GitHub's runners of one label have different CPUs and a cache
 built for one was rebuilt on another, 89 to 131 s of the quick job's
 ten minutes; the tests themselves still compile for the runner's own
 CPU, except for the CPU kernels, which PoCL compiles for `avx2` on
 x86-64. The four Linux cells that force bounds checks, two quick and two
 scheduled, precompile with the same options and share one Julia cache;
-the coverage cell and macOS have their own. Each job has its own cache
+the coverage cell has its own. Each job has its own cache
 of PoCL's kernels, saved under the run's number. TESTING.md, "Quick, on
 GitHub", has the rules and their reasons, and the measurements are in
 [HISTORY.md](HISTORY.md#development-environment-and-ci).
@@ -10376,8 +10374,7 @@ GitHub", has the rules and their reasons, and the measurements are in
 instruments exactly one cell, the scheduled run's Linux cell that does
 not force bounds checks: `--code-coverage` with `--check-bounds=yes`
 miscompiles on GitHub's AVX-512 Zen 4/5 runners under Julia 1.13
-(TreeGeneralizedHarmonic's CI.yml has the probes), and a macOS cell,
-which had it until 2026-12-02, may wait for a runner it never gets.
+(TreeGeneralizedHarmonic's CI.yml has the probes).
 Instrumentation cost **2.61x** locally (measured: 3m23.6s → 8m51.8s,
 88819 tests, 4 threads both times).
 `Base.julia_cmd()` forwards `--code-coverage` to every process the

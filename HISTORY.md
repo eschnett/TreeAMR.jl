@@ -10030,6 +10030,26 @@ brick's values" pay a compilation that the next of their kind would pay
 instead. The local run then took 307 s on the CPU, against 484 s the day
 before, and its Metal half 305 s.
 
+**No macOS on GitHub** (2026-12-30, Erik). The first scheduled runs at the
+new hour (2026-12-29) left 6 of 21 macOS jobs without a runner, against 74
+of 172 before: better, and still a red run in five of nine repositories,
+four of them for nothing else. TreeAMR's own four macOS jobs passed, in 21
+to 30 minutes each, so what had held its one job to the time limit was
+never found. Of the 23 macOS jobs since 2026-11-15 that ran and did not
+pass, one had found a fault of macOS's, a stack overflow in
+TreeGeneralizedHarmonic's fitted hole (2026-12-16); the others were time
+limits, MPI comparisons too slow for three vCPUs, and cancelled runs. The
+macOS jobs left the scheduled runs of every repository, and with them went
+the rules that only they needed: that a job without a runner is rerun and
+is not a failure, that it does not count against a release, and the limit
+on how many jobs macOS may take. What is lost is the gate tier on macOS.
+Weighed and dropped: the gate tier on the laptop before a release, too
+long there (guessed at 30 minutes for TreeAMR); a weekly macOS workflow of
+its own, a sixth run with rules of its own; and Intel macOS runners, which
+GitHub means to end in August 2027 and which add to Linux's x86-64 and the
+laptop's macOS only their combination. The crons stay where they are, and
+`runtests.jl --shard=k/n` stays for a run that has to be split.
+
 ### TreeIOHDF5's CI
 
 *(TreeIOHDF5's, from 2026-10-08 to M26. The paths are its repository's;

@@ -11,8 +11,8 @@
 # `--subprocesses` narrow the suite to the files that start no subprocess
 # of their own, or to those that do (the thread-independence and MPI
 # tests): the two halves CI runs as two jobs. `--shard=k/n` keeps the `k`th
-# of `n` shares of the plain files, by weight, which is how CI splits the
-# macOS run over jobs. `TREE_TEST_VERBOSE=1` prints every testset's time.
+# of `n` shares of the plain files, by weight, for a CI run split over
+# jobs. `TREE_TEST_VERBOSE=1` prints every testset's time.
 
 using Test
 

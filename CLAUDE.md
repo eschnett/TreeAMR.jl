@@ -628,10 +628,10 @@ the one that says why.
   says `julia = "1.13"`, the floor of every Tree* package, so 1.13
   features are fine and no 1.14 ones. A pull request and a push to
   `main` run the quick tier on Linux, bounds checks forced, in two jobs;
-  the gate tier, macOS (arm64) and coverage run on a schedule, daily
-  when `main` changed and every Monday, and Markdown-only changes run
-  nothing (`CODE.md`, "Tests"). So **run the local run before opening a
-  pull request**, which is the arm64 run the pull request does not get,
+  the gate tier and coverage run on a schedule, on Linux too, daily when
+  `main` changed and every Monday, and Markdown-only changes run nothing
+  (`CODE.md`, "Tests"). So **run the local run before opening a pull
+  request**, which is the only arm64 and macOS run there is,
   **and the gate before it is merged** ("Commands").
 - The `[sources]` entries in `test/Project.toml` and `docs/Project.toml`
   are committed and meant to be. Do not `Pkg.develop` TreeAMR into
