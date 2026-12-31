@@ -5703,6 +5703,34 @@ M12 was decided with Erik, after M7 and before M9b.
     Compile time in a fresh process, `bench/firstcall.jl` in three rounds
     each (job 3246608): 6.86–6.99 s against 6.69–6.80 s before, the first
     ghost fill the same (2.13–2.16 s against 2.11–2.14).
+  - *A kernel PoCL did not finish compiling (2026-12-30).* 0.4.4's
+    dividing slabs cut a `20³` block into `20×2` where 0.4.3 took `20×3`,
+    and TreeGRRMHD's coupled suite hung in the set-up of its tabulated
+    star (jobs 659442 and 659583 on Symmetry), in LLVM's SLP vectorizer.
+    TreeGRRMHD's request, AMR-25, asked for a keyword that bounds a
+    launch's workgroup, or a default rule that avoids the case. Two scans
+    of that one kernel, each shape from an empty cache (jobs 659732 and
+    659736, Zen 2), showed that the size is not what matters: exactly the
+    shapes whose last extent over 1 is 2 did not finish (stopped after
+    10 to 16 minutes), from `2×1` to `32×2`, and the others took 109 to
+    175 s, up to `20×4`, over the cap. Bounds checks, which 0.4.3's first
+    launch had and 0.4.4's has not, were suspected and are not the cause:
+    `20×3` compiles unchecked. So the rule changed and no keyword was
+    added: a bound would have moved the hang to other block sizes (32 for
+    `16³`), and would have left it to each application to know. Every
+    shape gave the kernel's result bit for bit. Turning the SLP vectorizer
+    off (`POCL_DEBUG_LLVM_OPTS`) also ends the hang, but takes 376 s and
+    is a debugging option of PoCL's, for the whole process. With the rule
+    the star's set-up at `N = 20` takes 142 to 221 s from an empty cache
+    (job 659744), and TreeGRRMHD's four tabulated testsets of the coupled
+    suite pass at one thread, at four, and bounds-checked, each from an
+    empty cache, side by side with 0.4.3 on one node (jobs 659760 and
+    659797, Zen 3), and no slower: the one that hung in 540–583 s against
+    560–615 s unchecked, three runs each, the others in 592–917 s against
+    597–1066 s, and bounds-checked in 1391–2042 s against 1544–2192 s. An
+    empty cache is what makes them long: a first check, limited to 30
+    minutes, ran out of time in all three modes and looked like a second
+    hang. The cost to a light kernel (job 659745) is in `CODE.md`.
 
 ### M19 — Interpolation on element sets and patches
 

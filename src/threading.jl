@@ -170,7 +170,9 @@ Every kernel that calls an application's function goes through here,
 since on the CPU the workgroup follows from the shape of one block alone
 and divides it: no launch has a partial workgroup, and none is sized by
 the thread count, on either of which the last bit of a `cos` depends
-under PoCL ("The CPU backend" in `CODE.md`). `whole=false` is for the
+under PoCL ("The CPU backend" in `CODE.md`). Nor is a workgroup two rows
+deep, a shape in which PoCL does not finish compiling a heavy kernel.
+`whole=false` is for the
 package's own kernels that only copy, add and multiply, which give the
 same bits however they are split: they take the largest workgroup that
 fits, the block's last one partial.
@@ -306,7 +308,8 @@ end
 # of the next as fits, or if `whole` the largest *divisor* of it that fits,
 # then 1. The block itself whenever it fits.
 #
-# A divisor, for the kernels that call an application's function, so that the slabs tile the block and no workgroup is partial.
+# A divisor, for the kernels that call an application's function, so that
+# the slabs tile the block and no workgroup is partial.
 # KernelAbstractions compiles a kernel twice for PoCL, bounds-checked for
 # partial workgroups and unchecked for whole ones, and runs the first launch
 # that has a partial one checked throughout. The two may be vectorized
@@ -315,13 +318,22 @@ end
 # a smaller workgroup where the extent has no large divisor (17 items for a
 # `17³` block, not 51), and single work-items for a first axis whose extent
 # is a prime over the cap.
+#
+# And never a slab whose last extent over 1 is 2, for the same kernels: PoCL
+# then has two copies of a heavy kernel's body side by side, on which LLVM's
+# SLP vectorizer does not finish (TreeGRRMHD's initial state from a tabulated
+# equation of state: not within a two-hour job at 20×2, in 2 to 3 minutes at
+# 20×1, 20×3 or 20×4). An extent of 2 before a longer one is harmless. "The CPU backend" in
+# `CODE.md` has the shapes measured.
 owner_workgroup(front::Tuple, cap::Integer, whole::Bool) =
     _owner_workgroup(front, Int(cap), whole)
 _owner_workgroup(::Tuple{}, room::Int, whole::Bool) = ()
 function _owner_workgroup(front::Tuple, room::Int, whole::Bool)
     n = Int(first(front))
     m = whole ? largest_divisor(n, room) : min(n, room)
-    return (m, _owner_workgroup(Base.tail(front), m == n ? room ÷ m : 1, whole)...)
+    rest = _owner_workgroup(Base.tail(front), m == n ? room ÷ m : 1, whole)
+    whole && m == 2 && all(isone, rest) && (m = 1)
+    return (m, rest...)
 end
 
 # The largest divisor of `n ≥ 1` that is at most `room ≥ 1`.
