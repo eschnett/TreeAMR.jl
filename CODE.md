@@ -9704,7 +9704,8 @@ M7 files `partition_tests.jl`, `exchange_tests.jl`,
 `regrid_tests.jl`, `bounded_tests.jl` (the bounded prolongation),
 `staggered_conservative_tests.jl`,
 `relative_tests.jl` (the relative boundary hook), `wave_tests.jl`,
-`wave_cell_tests.jl`, `unified_tests.jl` (every stored state unified:
+`wave_cell_tests.jl`, `subcycle_tests.jl` (two clocks on one mesh),
+`unified_tests.jl` (every stored state unified:
 `unify!` idempotent on every kind of shared point, `isunified` against
 `isequal(v, unify!(copy(v)))`, a state unified bit for bit after every
 RK4 step on refined bricks, walls, glues, a mirror at a glue, a seam's
@@ -9854,6 +9855,27 @@ never reaches the state (the drift of a conserved total is the step
 limiter's injection) and that OrdinaryDiffEq's Shu–Osher SSPRK33 is
 different there. Its names clash with OrdinaryDiffEq's (`RK4`,
 `SSPRK33`), so it uses `import IMEXRungeKutta as IRK`.
+
+`subcycle_tests.jl` holds the reference step of time subcycling
+([SUBCYCLING-FD.md](SUBCYCLING-FD.md)), which `subcycle.jl` below
+defines and which a step on part of the mesh is to reproduce. The points
+that keep the fast calculation, against masks written out in 1D and
+counts in closed form in 1D to 3D, where the primary of a shared point
+lies on the slow block included; the step bit for bit the fast or the
+slow calculation at every copy; the time each stage's right-hand side
+gets; one clock equal to global stepping, bit for bit with the same stage
+arithmetic and to `1e-13` with OrdinaryDiffEq's `RK4` for a source that
+depends on time; fourth order in time on a fixed mesh against an accurate
+solution of the same semidiscrete equations (and the 3/8 rule's and
+SSPRK33's orders), apart for `u` and `v` and for the points of either
+clock; orders 2 and 4 under joint refinement with the two Laplacians, in
+1D and 2D, for waves crossing the change of clock both ways, with the
+error at the finest resolution within 1.01 and 1.5 times global
+stepping's; each on a refined mesh and on a uniform one; and `isunified`
+after every slow step. The control holds the slow points still during
+the fast steps, which leaves first order in time and no convergence
+under joint refinement. The 3D cases and part of the second-order
+Laplacian's run in the gate tier.
 
 `position_tests.jl` holds the positions from integer coordinates (M22
 step 1, *Positions* under [Centerings](#centerings)): every stored point
@@ -10089,10 +10111,20 @@ These files are not tests:
   `undefined_patch_ghosts` (the `NaN`-prefill check).
 - `wave.jl` — the scalar wave equation as an application of the mesh
   (`WaveProblem`, `wave_rhs!`, `wave_errors`, `track_pulse`,
-  `uniform_pulse`). It lives in the tests because the package has no physics.
+  `uniform_pulse`; `wave_rhs4!` has the fourth-order Laplacian, for `G >=
+  2` and prolongation order 6). It lives in the tests because the package
+  has no physics.
   Every entry point takes `centering`, defaulting to `vertexcentered(D)`;
   `wave_forest` does not, because a centering does not change how space is
   cut into blocks.
+- `subcycle.jl` — time subcycling on two clocks as an application of the
+  mesh, on the wave problems of `wave.jl`: `reference_step` computes one
+  step of `H` and two of `H/2` on the whole mesh, for any
+  `ExplicitTableau`, and keeps the second at every point that a fast
+  block holds (`retained_fast`, found from the points' exact integer
+  places without the package's search, so that it can serve as an oracle).
+  `two_clock_step` takes the two calculations as functions and `evolve`
+  the step, for a step on part of the mesh to stand beside it.
 - `burgers.jl` — Burgers' equation as a **conservative** application
   (`BurgersProblem`, `burgers_rhs!`, `burgers_errors`, `track_shock`,
   `uniform_shock`), the M8b counterpart of `wave.jl`: the three-step
