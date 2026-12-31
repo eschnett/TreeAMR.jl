@@ -657,7 +657,34 @@ function hook_workload(tag)
             println(tag, " ", name, " ", n, " ", digest(vec(fs.work)))
         end
     end
+    println(tag, " plan ", plan_digest(fs, schedule))
     return nothing
+end
+
+# The plan of a subcycled step (M27), with the finest level fast: the marks
+# of its backward pass are found by a loop over threads, and neither its boxes
+# nor the partial schedules may depend on how many there were.
+function plan_digest(fs, schedule)
+    tableau = (; A=[0 0 0 0; 1//2 0 0 0; 0 1//2 0 0; 0 0 1 0], b=[1//6, 1//3, 1//3, 1//6],
+               c=[0, 1//2, 1//2, 1])
+    clocks = BlockClocks(fs.forest; fast=k -> level(k) == maxlevel(fs.forest))
+    TreeAMR.PLAN_THREADED_BLOCKS[] = 0          # this mesh is below it
+    plan = SubcyclePlan(fs, schedule, clocks; tableau=tableau, reach=2)
+    io = IOBuffer()
+    for w in plan.stages
+        for p in (w.evaluate, w.value), b in p.batches
+            print(io, b.boxlen, b.blocks, b.firsts)
+        end
+        s = w.schedule
+        for stage in s.stages
+            # A stage's groups come in a dictionary's order, which follows the
+            # thread count, as the full schedule's do.
+            join(io, sort!([string(g.kind, g.targetblocks, g.sourceblocks)
+                            for g in stage.locals]))
+        end
+        foreach(r -> print(io, r.block, r.region), s.boundaries)
+    end
+    return digest(String(take!(io)))
 end
 
 hook_workload("H3v")

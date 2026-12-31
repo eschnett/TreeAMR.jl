@@ -326,8 +326,26 @@ central `2³` roots refined, 120 blocks, 64 fast. "Ideal" has no overlap.
 - **More clocks would help further.** Without overlap the same mesh needs
   0.64 with two clocks, 0.52 with three and 0.49 with four.
 
-These are counts, not times. There are eleven fills instead of eight, so
-launch latency on a device and message rounds under MPI rise.
+FD2's plan reproduces the evaluated column within 0.007 (it widens by the
+full box of the reach). Its filled ratios agree at reach 3. At reach 1
+they are lower, since it divides by the global fill as it runs, corners a
+star stencil never reads included.
+
+On the downstream's own meshes, reach 3 and order 6, finest level fast:
+
+| Mesh | Blocks | `N` | Evaluated | Filled |
+|---|---:|---:|---:|---:|
+| Pair, radii 8, 4, 2, 1, 3/4 | 3928 | 24 | 0.65 | 0.70 |
+| Pair, radii 16, 8, 4, 2 | 4600 | 24 | 0.70 | 0.76 |
+| Octant hole, `bench/nested.jl`'s mesh | 232 | 32 | 0.67 | 0.73 |
+| Hole fixture | 512 | 16 | 0.92 | 1.08 |
+
+Two finest levels fast is worse on every one. The orbit runs use the
+13-patch ball, which a plan refuses so far.
+
+These are counts, not times. **A device's launches do not fall with the
+points**: 4799 a step against 4688 on the nested mesh at `N = 16`, in up to
+87 box shapes a stage. FD5 has to say what that costs.
 
 ### Accuracy
 
@@ -405,6 +423,9 @@ independent of each other.
 
 ### FD1 — Reference step
 
+*Done.* `test/subcycle.jl` and `test/subcycle_tests.jl`; `CODE.md`,
+"Tests". What it set out to do:
+
 `test/subcycle.jl`: the slow step with both calculations on the whole
 mesh, for any explicit tableau, using today's API only. Also a
 fourth-order Laplacian beside `test/wave.jl`'s, and the retained-point
@@ -422,6 +443,9 @@ selection written independently of FD2. Nothing in `src/` changes.
 - `isunified` is true after every slow step.
 
 ### FD2 — Clocks and the plan
+
+*Done.* `src/clocks.jl`; `CODE.md`, "Two clocks". The counts on the
+downstream's meshes ([Work](#work)) say to go on. What it set out to do:
 
 `src/clocks.jl`: `BlockClocks`, the retained mask, the backward pass, and
 `SubcyclePlan` with its boxes and its `work` report. It runs nothing.
@@ -550,6 +574,9 @@ numbers.
 
 ## Open questions
 
+- **Patches.** The downstream's orbits run on a 13-patch ball. A plan would
+  have to follow turned and interpolated glues and stage A backwards.
+  Decide after FD5 whether that comes before more clocks.
 - **Where the driver lives.** IMEXRungeKutta is the natural home: it owns
   the tableaus, and lists multirate as out of scope until a use case
   appears. The alternative is a small loop in each application. Decide

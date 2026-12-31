@@ -136,6 +136,34 @@ end
     end
 end
 
+@tier_each (D == 3 ? :gate : :quick) @testset "The plan keeps the fast calculation where the reference does: D=$D" for D in 1:3
+    # Two independent answers to one question: the plan reads who holds a
+    # copy off stage 0's transfers, the reference off the points' integer
+    # places. A plan that keeps the wrong calculation at a few points is
+    # still of the right order, so only a comparison of the masks sees it.
+    for refined in (false, true), region in (central_box, central_ell),
+        periodic in (true, false)
+        forest = Forest(ntuple(_ -> 4, D); N=4, periodic=ntuple(_ -> periodic, D),
+                        extents=ntuple(_ -> (0.0, 1.0), D))
+        inside(k) = region(ntuple(d -> sum(block_extent(forest, k)[d]) / 2, D))
+        refined && refine!(forest, filter(inside, forest.leaves))
+        # Beside the region, blocks on the domain's edge, so that a shared
+        # point's copies meet through the periodic wrap too.
+        isfast(k) = inside(k) || all(e -> first(e) == 0, block_extent(forest, k))
+        fs = vertex_set(forest)
+        schedule = GhostSchedule(fs, Operators(prolongation=4, restriction=4))
+        plan = SubcyclePlan(fs, schedule, BlockClocks(forest; fast=isfast);
+                            tableau=RK4_TABLEAU, reach=1)
+        keep = retained_fast(fs, isfast.(forest.leaves)) .& primaries(fs)
+        planned = [isprimary(plan.retained, Tuple(I)..., b)
+                   for I in CartesianIndices(ntuple(_ -> 5, D)), _ in 1:1,
+                       b in 1:nblocks(fs)]
+        @test planned == keep
+        @test length(plan.fast) == count(keep)
+        @test length(plan.slow) == count(primaries(fs) .& .!keep)
+    end
+end
+
 @tier_each (D == 3 ? :gate : :quick) @testset "The step keeps F or C whole, also where the primary's block is slow: D=$D" for D in 1:3
     # A step that mixes the two (`u` of one calculation and `v` of the
     # other), or that reads the choice off the wrong copy, is still of the
