@@ -89,6 +89,9 @@ export communicator, blockrange
 # (AMR-13): public, but not exported, since their names are generic.
 public Communicator, SerialCommunicator, commrank, commsize, allgather, allgatherv
 
+# Two clocks (M27), experimental
+export BlockClocks, SubcyclePlan, StageWork, subcycle_work
+
 # Folds over points (M15)
 export mesh_fold, block_fold, Sum, Max, Min, addto
 public combine, FoldPoint
@@ -113,6 +116,7 @@ include("schedule.jl")
 include("unify.jl")
 include("ghosts.jl")
 include("state.jl")
+include("clocks.jl")
 include("regrid.jl")
 include("interpolate.jl")
 include("atlas.jl")
