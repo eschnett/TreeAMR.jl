@@ -344,9 +344,11 @@ where the box has corners. Maximum error in `u`:
 
 `v` converges at the same orders. The fourth-order case is the useful
 one: at second order the spatial error hides everything, so FD4 must test
-both. On a fixed mesh, halving `H` gives rates of 3.8 to 3.9, the same as
-global stepping's, against the exact solution of the same semidiscrete
-equations.
+both. On a fixed mesh the step is of fourth order against an accurate
+solution of the same semidiscrete equations: rates of 3.89 to 4.06 at
+`H/h` of 0.2 to 0.05, on either side of the change of clock
+(`test/subcycle_tests.jl`). The control, slow points held still during
+the fast steps, drops to first order.
 
 ### Stability
 
