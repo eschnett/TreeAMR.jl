@@ -67,6 +67,7 @@ below names a step of the milestone records there
   - [Checkpoint and restart](#checkpoint-and-restart)
 - [Application interface (sketch)](#application-interface-sketch)
 - [Time integration](#time-integration)
+  - [Two clocks](#two-clocks)
 - [Parallelism](#parallelism)
   - [The CPU backend](#the-cpu-backend)
   - [Distributed meshes](#distributed-meshes)
@@ -6900,6 +6901,100 @@ regrid unify after they write. The state is then unified at all times,
 and the integrator's output, a norm, a checkpoint or a limiter read it as
 it is ("Copies in a state" under [Closed blocks](#closed-blocks)).
 
+### Two clocks
+
+**(proposed)** [SUBCYCLING-FD.md](SUBCYCLING-FD.md) designs subcycling for
+vertex-centered finite differences: the slow blocks take one Runge–Kutta
+step of `H`, the fast ones two of `H/2`, as two complete calculations from
+one synchronized state that overlap at the change of clock. What exists,
+in `src/clocks.jl`, is its plan. **Nothing runs a step with it yet**, and
+the names are experimental.
+
+**The clocks.** `BlockClocks(forest; fast)` asks a function of the key
+which blocks are fast. A block may not be slower than a coarser block it
+touches, across an edge, a corner or a periodic wrap too. Two things rest
+on that rule. The finest holder of a shared point, which has its primary,
+is then also one of its fastest. And whether a primary's point is held by
+a fast block is one bit per piece of its block's closed box, as whether it
+is a primary is: a finer block does not hold it, a coarser fast one makes
+its own block fast, and a neighbor of its level covers the whole piece.
+Only a slow block finer than some fast one can break the rule, so clocks
+chosen by level ask the tree nothing.
+
+**Which result a point keeps.** The fast one if *any* block holding it is
+fast. Asking the primary's own block is wrong where a slow and a fast block
+of one level meet: the primary is chosen by position and may lie on the
+slow one. Stage 0's transfers say who holds a copy of what, so the mask
+(`SubcyclePlan`'s `retained`) comes from the schedule without a search.
+
+**Which points a stage needs.** `SubcyclePlan` goes backwards. A stage
+evaluates the right-hand side where the step's result is needed, if its
+weight in the tableau is not zero, and where the state of a later stage is
+needed that uses its derivative. Its own state is needed at the primaries
+those evaluations read, and `reads` finds them by running the fill in
+reverse: widen the points by the stencil's reach inside each block's stored
+array, then go from the finest prolongation down through phase 1 to stage
+0, and wherever a transfer writes a marked point mark the window it reads.
+So corners, walls, several levels and a change of clock away from the
+change of spacing are nothing special, and no tree query is made. Three
+choices in it matter:
+
+- *The whole window counts*, zero weights included. A device sums them all,
+  and `0 · NaN` is `NaN`.
+- *The widening is a full box of the declared reach*, and every variable is
+  read in all of it. A stencil that reaches one point less for its mixed
+  derivatives would need fewer corners, up to 0.7% of a step's
+  evaluations on the meshes below.
+- *Hook regions count as the relative hook reads them*, at the stage they
+  run after, and so do the walls a prescribing hook writes, since which
+  hook will run is not known. A hook in the region form that reads deeper
+  into its block is outside what a plan can see.
+
+The first stage of the two calculations is one evaluation where the
+tableau's first abscissa is zero, and covers the whole mesh. A stage that
+does is given the full schedule itself.
+
+**Sets are boxes.** A transfer maps a box to a box, so each block has a
+short list of them. While marks are collected they may overlap;
+`disjoint_boxes` then rewrites a set as boxes that depend on the set alone.
+That is what makes a plan independent of the thread count and of the
+dictionary order of a schedule's groups. A block with all its primaries in
+a set shares the list of its primaries with it, so that the test is `===`
+and a whole-mesh stage costs nothing. The boxes of a stage are batched by
+shape, `PointBatch`, as a boundary's regions are. Over the exact dependence
+set, found point by point, the plan evaluates at most 1.5% more
+(`clocks_tests.jl`): a restriction by injection reads every other fine
+point, and its box covers those between.
+
+**A partial schedule is a `GhostSchedule`** of the same concrete type:
+the full one's groups with shorter block lists, still sorted, sharing their
+stencils, and the hook regions of stages W, 1 and 2 and stage P's
+projections filtered alike. So whatever runs a schedule runs it, and
+nothing new is compiled. Empty groups and levels are dropped; the stage
+groups carry over, since fewer transfers cannot conflict where more did
+not. A kept transfer fills its whole target box, and may read a value the
+stage did not compute, but then only for ghosts nothing reads. `unify!` of
+a state through a partial schedule still unifies all of it.
+
+**What it costs.** `subcycle_work` counts the points evaluated, the points
+filled and a device's launches. On the mesh of `bench/nested.jl`, with
+RK4, reach 3 and order 6, relative to stepping everything at `H/2`:
+
+| `N` | fast levels | without overlap | evaluated | filled |
+|---:|---|---:|---:|---:|
+| 16 | finest | 0.639 | 0.698 | 0.754 |
+| 16 | two finest | 0.759 | 0.818 | 0.880 |
+| 16 | three finest | 0.880 | 0.938 | 1.006 |
+| 32 | finest | 0.638 | 0.665 | 0.734 |
+
+The launches do not go down with the points: 4799 a step against 4688, in
+up to 87 shapes a stage. Building the plan of that mesh took 4.5 ms on the
+laptop at one thread, against 15 ms for its schedule.
+
+**Refused so far**, each with its reason: a set that is not vertex-centered
+in every dimension, element sets, rotating seams, forests of patches, pairs
+and groups of sets, and a distributed forest.
+
 ## Parallelism
 
 - **Multi-threading:** parallelize over blocks. Blocks are uniform-sized
@@ -9218,7 +9313,7 @@ built, is in [HISTORY.md](HISTORY.md#checkpoints-over-mpi).
 
 ## Code structure
 
-Twenty-two source files, included in dependency order from `src/TreeAMR.jl`, plus
+Twenty-three source files, included in dependency order from `src/TreeAMR.jl`, plus
 two package extensions in `ext/`; each layer uses only the ones before it:
 
 | layer | files | what |
@@ -9233,6 +9328,7 @@ two package extensions in `ext/`; each layer uses only the ones before it:
 | exchange | `schedule.jl`, `ghosts.jl` | `GhostSchedule` (built when the tree changes) and `fill_ghosts!` (replays it) |
 | conservation | `unify.jl` | `UnifySchedule`: stage 0 alone, `unify!` on a flux set as the flux fixup at coarse-fine faces, over the same `TransferGroup`/`run_phase!` machinery; `isunified` and `unified_deviation`, the read-only check that a state is unified (save the face planes, unify in place, compare, restore) |
 | ODE | `state.jl` | flat interior-only state vector, `scatter!`/`gather!`, `map_blocks!`, the reductions `block_mapreduce` (per block) and `mesh_mapreduce` (one number; its cross-rank step is the rank-order fold of gathered partials in `combine_blocks`), `volume_weighted_norm`; the folds over points `block_fold` and `mesh_fold` with `FoldPoint`, `Sum`/`Max`/`Min`, `combine` and `addto` |
+| clocks | `clocks.jl` | M27, experimental: `BlockClocks`, which blocks step fast and which slow; `SubcyclePlan`, the points and the partial `GhostSchedule` of every stage of a step with two clocks, found backwards through a schedule's transfers; `subcycle_work`, what that costs. Runs nothing ([Two clocks](#two-clocks)) |
 | regrid | `regrid.jl` | flags → `buffered_flags` → `complete_marks` → rebuild → transfer; `adapt_to_initial_data!` |
 | interpolation | `interpolate.jl` | `locate_point` (one binary search) and `interpolate`: a batch of arbitrary points, tensor-product `Lagrange(n)` over one block's stored array, first and second derivatives, periodic wrap and reflecting fold, `exclude` region flags |
 | checkpoints | `checkpoint.jl`; `ext/TreeAMRHDF5Ext.jl` | M9a, back in M26: the five checkpoint functions declared with their docstrings and a fallback that says to load HDF5; the HDF5 extension (weak dependency HDF5.jl) implements them — the file format of [Checkpoint and restart](#checkpoint-and-restart), and over a distributed forest the I/O groups, part files and index of [Checkpoints over MPI](#checkpoints-over-mpi), every message through the communicator's verbs |
@@ -9704,7 +9800,11 @@ M7 files `partition_tests.jl`, `exchange_tests.jl`,
 `regrid_tests.jl`, `bounded_tests.jl` (the bounded prolongation),
 `staggered_conservative_tests.jl`,
 `relative_tests.jl` (the relative boundary hook), `wave_tests.jl`,
-`wave_cell_tests.jl`, `unified_tests.jl` (every stored state unified:
+`wave_cell_tests.jl`, `clocks_tests.jl` (M27: the clocks, and the plan of
+a step with two of them against a forward replay of the fill on sets of
+points; every partial schedule filled from the planned values alone, with
+every other one `NaN`; the design's work table),
+`unified_tests.jl` (every stored state unified:
 `unify!` idempotent on every kind of shared point, `isunified` against
 `isequal(v, unify!(copy(v)))`, a state unified bit for bit after every
 RK4 step on refined bricks, walls, glues, a mirror at a glue, a seam's
