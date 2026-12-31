@@ -66,6 +66,39 @@ using SciMLBase: ODEProblem, solve
     @inbounds du[inner..., 2, b] = laplacian / (h * h)
 end
 
+# The same equation with the fourth-order centered Laplacian,
+#
+#     (-u₋₂ + 16 u₋₁ - 30 u₀ + 16 u₊₁ - u₊₂) / 12h²
+#
+# along each dimension: it reads two points either side, so `G = 2`, and
+# it divides an interface ghost's error by `h²` as the second-order one
+# does, so it takes prolongation order 6 to keep its order at a
+# coarse-fine face. The time subcycling needs it (`subcycle.jl`): with
+# the second-order Laplacian the spatial error hides what a clock change
+# does to a fourth-order time step.
+@kernel function wave_rhs4_kernel!(du, @Const(work), @Const(spacings),
+                                   ::Val{D}, ::Val{G}) where {D,G}
+    I = @index(Global, NTuple)                 # (i1..iD, block)
+    b = I[D + 1]
+    inner = ntuple(d -> I[d], Val(D))          # state-layout index
+    c = ntuple(d -> I[d] + G[d], Val(D))       # working-array index
+
+    @inbounds u0 = work[c..., 1, b]
+    laplacian = zero(eltype(du))               # twelve times h² ∇²u
+    @inbounds for d in 1:D
+        up = Base.setindex(c, c[d] + 1, d)
+        um = Base.setindex(c, c[d] - 1, d)
+        upp = Base.setindex(c, c[d] + 2, d)
+        umm = Base.setindex(c, c[d] - 2, d)
+        laplacian += 16 * (work[up..., 1, b] + work[um..., 1, b]) - 30 * u0 -
+                     (work[upp..., 1, b] + work[umm..., 1, b])
+    end
+    @inbounds h = spacings[b]
+
+    @inbounds du[inner..., 1, b] = work[c..., 2, b]
+    @inbounds du[inner..., 2, b] = laplacian / (12 * h * h)
+end
+
 """
 Everything the right-hand side needs, built once. The application writes
 `f!` itself and calls scatter -> fill_ghosts -> map_blocks explicitly, as
@@ -108,6 +141,20 @@ function wave_rhs!(du, u, p, t)
     scatter!(p.fs, u)
     fill_ghosts!(p.fs, p.schedule)
     map_blocks!(wave_rhs_kernel!, p.fs, statearray(du, p.fs), p.fs.work,
+                p.spacings, p.valD, p.valG)
+    unify!(du, p.fs, p.schedule)
+    return nothing
+end
+
+# The same with the fourth-order Laplacian. Its stencil reaches past one
+# ghost plane, which `@inbounds` would not notice.
+function wave_rhs4!(du, u, p, t)
+    all(>=(2), p.fs.G) ||
+        throw(ArgumentError("the fourth-order Laplacian reads two points either " *
+                            "side, so it needs G >= 2, got G = $(p.fs.G)"))
+    scatter!(p.fs, u)
+    fill_ghosts!(p.fs, p.schedule)
+    map_blocks!(wave_rhs4_kernel!, p.fs, statearray(du, p.fs), p.fs.work,
                 p.spacings, p.valD, p.valG)
     unify!(du, p.fs, p.schedule)
     return nothing

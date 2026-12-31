@@ -5,12 +5,13 @@
 # is the shared module's (`suite_plan` in `shared/TreeTests.jl`).
 
 # The helper files every test process includes, in this order: the
-# oracles and the two test applications first, then the definitions split
+# oracles and the test applications first, then the definitions split
 # off from test files (`helpers/`), which call nothing at include time.
 # `helpers/checkpoint.jl` loads HDF5, and with it TreeAMR's HDF5
 # extension, which costs a process 0.2–0.4 s (the laptop, 2026-12-19).
-const TEST_HELPERS = ["oracles.jl", "ghost_oracles.jl", "wave.jl", "burgers.jl",
-                      "helpers/ghost.jl", "helpers/centering.jl", "helpers/reflect.jl",
+const TEST_HELPERS = ["oracles.jl", "ghost_oracles.jl", "wave.jl", "subcycle.jl",
+                      "burgers.jl", "helpers/ghost.jl", "helpers/centering.jl",
+                      "helpers/reflect.jl",
                       "helpers/rotate.jl", "helpers/interpolate.jl",
                       "helpers/partition.jl", "helpers/exchange.jl",
                       "helpers/regrid_exchange.jl", "helpers/state.jl",
@@ -74,6 +75,7 @@ const TEST_FILES = [testfile("tree_tests", seconds(25, 18)),
                     testfile("relative_tests", seconds(9, 28)),
                     testfile("wave_tests", seconds(44, 40)),
                     testfile("wave_cell_tests", seconds(5, 40)),
+                    testfile("subcycle_tests", seconds(46, 59)),
                     testfile("unified_tests", seconds(54, 61)),
                     testfile("burgers_tests", seconds(39, 56)),
                     testfile("imex_tests", 25, :gate),
