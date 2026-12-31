@@ -659,6 +659,10 @@ interface. Use temporary overlap on the existing leaves so that each
 Runge–Kutta stage has all its inputs. See the [numerical proposal](SUBCYCLING.md)
 and [boundary cost estimates](SUBCYCLING-COSTS.md).
 
+The implementation for vertex-centered finite differences, steps 1, 2
+and 5, is designed in [SUBCYCLING-FD.md](SUBCYCLING-FD.md), with
+milestones FD1 to FD8 of its own.
+
 TreeAMR schedules the work, transfers data, resolves shared vertices
 and accounts for shared face integrals. Applications supply the time
 integrator, spatial operator and physics, including admissibility checks,
