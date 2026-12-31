@@ -6829,6 +6829,16 @@ The whole hierarchy advances with one global `dt` (finest-level CFL). The
 state is one flat vector; standard integrators (OrdinaryDiffEq.jl) drive
 it unmodified.
 
+**(proposed)** [Subcycling in time](SUBCYCLING.md) examines an optional
+alternative, including the different coupling conditions for finite
+differences, conservative fluxes and OLDG. [M27](PLAN.md#m27--time-subcycling-for-finite-differences-and-hydro)
+sets out the first two-level tests for finite differences and hydro.
+[OLDG subcycling at a single
+interface](OLDG-SUBCYCLING.md) derives a space-time mortar and explicit
+alternatives. [Eight-point OLDG](OLDG-EIGHTH-ORDER.md) examines
+eighth-order time integration with degree-seven elements. The matrix
+studies are independent of the package integrator.
+
 **The state vector contains interiors only**. Each RHS
 evaluation:
 
