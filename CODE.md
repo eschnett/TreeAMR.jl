@@ -7803,8 +7803,8 @@ went this way, and what it measured, is M18 in `PLAN.md` and
   `map_blocks!`, `block_fold` and `firing_boxes` therefore launch through
   `launch_by_owner!`, whose workgroup is a slab that *divides* the block or
   the hook's region (`owner_workgroup`): the same size in every launch of
-  that shape, and never a partial one. The kernels that only copy, add and
-  multiply give the same bits in every variant, PoCL contracting nothing,
+  that shape, never a partial one, and never one that ends in two rows
+  (below). The kernels that only copy, add and multiply give the same bits in every variant, PoCL contracting nothing,
   and keep the larger slab (`whole = false`) or PoCL's own workgroup.
   *The cost* (Zen 5, 512 blocks, pinned, 1 to 96 threads): none for a
   ghost fill with a hook (within 1 %), `fill_by_coordinates!` or blocks of
@@ -7818,6 +7818,27 @@ went this way, and what it measured, is M18 in `PLAN.md` and
   of points that follows the rank and the caller, not a block's shape.
   Both would need PoCL's scalar and vector functions to agree
   **(open)**.
+- **No such workgroup's last extent over 1 is 2.** In that shape PoCL
+  does not finish compiling a heavy kernel: TreeGRRMHD's initial state
+  from a tabulated equation of state (`cell_average_kernel!` with DD2)
+  was still compiling at the end of a two-hour job on `20³` blocks in
+  slabs of `20×2`, nearly all of the time in one function of LLVM's SLP
+  vectorizer (`BoUpSLP::isGatherShuffledSingleRegisterEntry`), and takes
+  2 to 3 minutes in every other shape tried. It is the shape and not the
+  size: on Zen 2, `2×1`, `1×2`, `2×2`, `10×2`, `16×2`, `20×2`, `32×2`,
+  `20×1×2`, `10×2×2` and `2×10×2` do not finish; `1`, `20×1`, `32×1`,
+  `12×3`, `16×4`, `10×5`, `20×4` do, and so does an extent of 2 before a
+  longer one (`2×20`, `4×2×4`, `2×2×10`). With the SLP vectorizer off
+  `20×2` compiles, in 6 minutes; PoCL's unrolling limit and a vector
+  width of 1 change nothing. So `owner_workgroup` takes one row where
+  two are the most that fit and divide: `20×1` for `20³`, `32×1` for
+  `32³`. The reason inside PoCL is presumably that a loop of two
+  iterations leaves two copies of the kernel's body side by side
+  **(open)**. The package's own light kernels (`whole = false`) are not
+  held to it. *The cost*, one row over two in a seven-point stencil of
+  two variables on 512 blocks (Zen 2, pinned): on `20³` points 16, 0 and
+  21 % at 1, 8 and 64 threads, on `24³` 13, 0 and 20 %, on `32³` 8, 0
+  and 1 %.
 - **Launch by owner: a block per workgroup.** `launch_by_owner!` on the
   CPU is one launch whose workgroup is the block, or its leading slab
   where the block is over the kernel's cap (`launch_by_slab!`,

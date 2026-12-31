@@ -260,6 +260,19 @@ end
     end
     @test TreeAMR.owner_workgroup((17, 17, 17), 64, true) == (17, 1, 1)
     @test TreeAMR.owner_workgroup((9, 9, 2), 64, true) == (9, 3, 1)
+    # No slab ends in an extent of 2, in which PoCL does not finish compiling
+    # a heavy kernel (AMR-25, TreeGRRMHD's tabulated initial state on `20³`):
+    # one row instead. A 2 before a longer extent stays.
+    ends_in_two(ext, cap) = (i = findlast(>(1), TreeAMR.owner_workgroup(ext, cap, true));
+                             i !== nothing && TreeAMR.owner_workgroup(ext, cap, true)[i] == 2)
+    for cap in (4096, 64, 32, 7, 2, 1)
+        @test !any(n -> any(ext -> ends_in_two(ext, cap),
+                            ((n,), (n, n), (n, n, n), (n, 2, n), (2, n, n), (n, n, 2))), 1:130)
+    end
+    @test TreeAMR.owner_workgroup((20, 20, 20), 64, true) == (20, 1, 1)
+    @test TreeAMR.owner_workgroup((32, 32, 32), 64, true) == (32, 1, 1)
+    @test TreeAMR.owner_workgroup((2, 20, 20), 64, true) == (2, 20, 1)
+    @test TreeAMR.owner_workgroup((2, 2, 2), 64, true) == (1, 1, 1)
     # The package's own copies and sums give the same bits however they are
     # split, and keep the larger workgroup.
     @test TreeAMR.owner_workgroup((17, 17, 17), 64, false) == (17, 3, 1)
