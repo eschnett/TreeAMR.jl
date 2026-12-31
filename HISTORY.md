@@ -9188,6 +9188,19 @@ broken) in 1337 s (job 657263) and TreeWaveGR (f4fafb0) 46,606 in 159 s
 release changes how each of their hooks, initial data and `map_blocks!`
 kernels is launched.
 
+**Against the slabs that never end in two rows (0.4.5, 2026-12-30).** The
+same five from their GitHub `main`, each a scratch copy whose `[sources]`
+named f4f9098, the head of eschnett/TreeAMR.jl#109, whose tree is the
+merge's (6ced7a8), at the version 0.4.5, their gate tiers on Symmetry
+(`jobs/downstream.toml`), all passing: TreeWave (da26e32) 422 tests in
+131 s (job 659913), TreeHydro (700c9ef) 12,725 in 277 s (job 659905),
+TreeGeneralizedHarmonic (697b973) 8,695 (15 broken) in 1026 s (job
+659898), TreeGRRMHD (b60e02a) 103,982 (41 broken) in 1041 s (job 659895)
+and TreeWaveGR (6d17a58) 46,606 in 148 s (job 659916). No name of the API
+changed; they were run because the release changes the workgroups of
+their kernels again. What hung is not in TreeGRRMHD's gate tier but in
+its coupled suite ([M18](#m18--kernelabstractions-010) has its runs).
+
 ## Development environment and CI
 
 **Julia floor.** The floor was 1.10 (the LTS) through 0.1.2 and was
@@ -10078,6 +10091,19 @@ GitHub means to end in August 2027 and which add to Linux's x86-64 and the
 laptop's macOS only their combination. The crons stay where they are, and
 `runtests.jl --shard=k/n` stays for a run that has to be split.
 
+**A crash in `MPI.Init()` on Trillium** (2026-12-30). The gate of
+eschnett/TreeAMR.jl#109 ran its GPU half on Trillium, and `device-mpi`
+failed in 87 s (job 1722919, trig0020): rank 0 of 2 died of a
+segmentation fault in `MPI.Init()` (`mpi_device_workload.jl:80`), before
+any of TreeAMR's launches. The same commit passed there on the second run
+(job 1723021, 159 s). It is the second such crash: the first, on
+2026-12-14 on trig0049, passed on a rerun as well. The cause is not known
+**(open)**. The same day the weekly full run counted as red for TreeAMR
+because it had submitted TreeGRRMHD's `gate-gpu.toml` for it (Symmetry
+job 659129, "device_tests is not a test file of this suite"), so no
+device test had run; that gate's device runs, on newer code, stand in
+for it.
+
 ### TreeIOHDF5's CI
 
 *(TreeIOHDF5's, from 2026-10-08 to M26. The paths are its repository's;
@@ -10420,5 +10446,9 @@ workgroups that follow from the block's shape, so that a boundary hook, an
 initial condition or a `map_blocks!` kernel that calls `cos` or `exp`
 gives the same bits from its first launch on and at every thread count
 ([M18](#m18--kernelabstractions-010)); a fix of what 0.4.0 to 0.4.3 got
-wrong on Linux, and so a patch release. The repository keeps no
+wrong on Linux, and so a patch release.
+0.4.5 (2026-12-30) launches no application's kernel in a workgroup two
+rows deep, in which PoCL did not finish compiling TreeGRRMHD's tabulated
+initial state (AMR-25, [M18](#m18--kernelabstractions-010)); a fix of what
+0.4.4 brought on, and so a patch release. The repository keeps no
 changelog; the release commit says what changed.
