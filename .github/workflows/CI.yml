@@ -108,7 +108,7 @@ jobs:
       # The key names the run, not the commit: a cache is never
       # overwritten, and a second run of one commit may have compiled for
       # dependencies that have changed since the first.
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: ~/.cache/pocl
           key: pocl;cpu=${{ env.JULIA_CPU_TARGET }};job=${{ github.job }}-${{ strategy.job-index }};run=${{ github.run_id }}-${{ github.run_attempt }}
@@ -127,7 +127,7 @@ jobs:
         env:
           JULIA_NUM_THREADS: 1
           TREEAMR_TEST_TIER: quick
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: always()
         with:
           path: ~/.cache/pocl
@@ -216,7 +216,7 @@ jobs:
           cache-name: julia-cache;cpu=${{ env.JULIA_CPU_TARGET }};bounds=${{ matrix.bounds }};coverage=${{ matrix.coverage == true }}
           include-matrix: false
       # PoCL's kernel cache, as in the quick job.
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: ~/.cache/pocl
           key: pocl;cpu=${{ env.JULIA_CPU_TARGET }};job=${{ github.job }}-${{ strategy.job-index }};run=${{ github.run_id }}-${{ github.run_attempt }}
@@ -230,7 +230,7 @@ jobs:
           JULIA_NUM_THREADS: ${{ matrix.threads }}
           TREEAMR_TEST_TIER: gate
           TREE_TEST_CORES: ${{ matrix.cores }}
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: always()
         with:
           path: ~/.cache/pocl
