@@ -91,6 +91,7 @@ public Communicator, SerialCommunicator, commrank, commsize, allgather, allgathe
 
 # Two clocks (M27), experimental
 export BlockClocks, SubcyclePlan, StageWork, subcycle_work
+export map_points!, own_index, combine_points!, poison!
 
 # Folds over points (M15)
 export mesh_fold, block_fold, Sum, Max, Min, addto
@@ -117,6 +118,7 @@ include("unify.jl")
 include("ghosts.jl")
 include("state.jl")
 include("clocks.jl")
+include("points.jl")
 include("regrid.jl")
 include("interpolate.jl")
 include("atlas.jl")

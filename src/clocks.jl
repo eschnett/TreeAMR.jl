@@ -7,7 +7,8 @@
 # stage of the two has to run, and builds what running it takes: the points
 # where the right-hand side is evaluated, as boxes batched by shape, the
 # points where the stage value has to be known, and a `GhostSchedule` with
-# the transfers that fill what the stage reads. It runs nothing.
+# the transfers that fill what the stage reads. It runs nothing; `points.jl`
+# has what runs a stage.
 #
 # The sets are found backwards from the points a calculation's result is
 # kept at, through the schedule's own transfers: a stage's evaluations read
@@ -535,17 +536,20 @@ end
 A set of primaries as disjoint boxes in [`PointBatch`](@ref
 TreeAMR.PointBatch)es, one per shape. `whole` says that it holds every
 primary of the mesh, for which one launch over every block serves as well.
-`length` is its number of points.
+`length` is its number of points. The boxes name blocks by number, so the
+set belongs to its forest's leaves as they were.
 """
-struct PointSet{D,PB<:PointBatch{D}}
+struct PointSet{D,PB<:PointBatch{D},F<:Forest{D}}
     whole::Bool
     npoints::Int
     batches::Vector{PB}
+    forest::F
+    generation::Int
 end
 Base.length(p::PointSet) = p.npoints
 
-function PointSet(backend::Backend, set::BlockSets{D}, primaries::BlockSets{D},
-                  G::NTuple{D,Int}) where {D}
+function PointSet(backend::Backend, forest::Forest{D}, set::BlockSets{D},
+                  primaries::BlockSets{D}, G::NTuple{D,Int}) where {D}
     byshape = Dict{NTuple{D,Int},Tuple{Vector{Int32},Vector{NTuple{D,Int32}}}}()
     for b in eachindex(set), box in set[b]
         blocks, firsts = get!(() -> (Int32[], NTuple{D,Int32}[]), byshape,
@@ -559,7 +563,8 @@ function PointSet(backend::Backend, set::BlockSets{D}, primaries::BlockSets{D},
     batches = PB[PB(shape, todevice(backend, byshape[shape][1]),
                     todevice(backend, byshape[shape][2]))
                  for shape in sort!(collect(keys(byshape)))]
-    return PointSet{D,PB}(iswhole(set, primaries), npoints(set), batches)
+    return PointSet{D,PB,typeof(forest)}(iswhole(set, primaries), npoints(set), batches,
+                                         forest, generation(forest))
 end
 
 nboxes(p::PointSet) = sum(b -> length(b.blocks), p.batches; init=0)
@@ -853,9 +858,10 @@ function subcycle_plan(fs::FieldSet{T,D}, schedule::S, clocks::BlockClocks{D},
     first_ = steps(half)
     whole_step = steps(slow)
 
-    everywhere = PointSet(backend, primaries, primaries, G)
+    everywhere = PointSet(backend, fs.forest, primaries, primaries, G)
     P = typeof(everywhere)
-    pointset(set) = iswhole(set, primaries) ? everywhere : PointSet(backend, set, primaries, G)
+    pointset(set) = iswhole(set, primaries) ? everywhere :
+                    PointSet(backend, fs.forest, set, primaries, G)
     stages = StageWork{D,P,S}[]
     function add!(calculation, h, i, time, points, value, part)
         isnone(points) || push!(stages, StageWork{D,P,S}(calculation, h, i, time,

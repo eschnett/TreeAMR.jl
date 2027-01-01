@@ -1414,3 +1414,18 @@ end
     end
     @test maximum(abs, ud - uh) <= gputol(T) * maximum(abs, uh)
 end
+
+@testset "$bname: a stage on part of the mesh gives the whole mesh's values: $(D)D, T=$T" for
+        (bname, backend, types) in BACKENDS, T in types, D in 2:3
+    # M27. On a device a stage is one launch per box shape, each taking its
+    # points from lists in the device's memory, and the copies between the
+    # stages launch flat. Two subcycled steps, poisoned, against the same with
+    # both calculations on the whole mesh, on the same backend: mirrors below
+    # and a hook that depends on time above, a prescribed wall, and the
+    # relative hook, whose regions run between the prolongations.
+    N = D == 3 ? 4 : 8
+    for (kind, hook, rate) in ((:mixed, moving_hook, nothing), (:outer, wall_hook, WALL_RATE),
+                               (:outer, relative_hook, nothing))
+        check_partial_step(D, :levels, kind; hook=hook, rate=rate, N=N, T=T, backend=backend)
+    end
+end
