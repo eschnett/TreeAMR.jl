@@ -589,3 +589,121 @@ end
         @test_throws "Rebuild the schedule" combine_points!(du, fs, plan.fast, du)
     end
 end
+
+# --- Stability ------------------------------------------------------------------
+#
+# The step as a matrix, made by `partial_step!` itself column by column. What
+# it is compared with is global stepping at `H/2` on the same mesh and never
+# 1: with the second-order Laplacian the spatial operator has growing modes of
+# its own at refined corners. The study behind these few cases is
+# `bench/subcycle_range.jl`.
+
+# A test process is one core of the run's budget, its eigenvalues included.
+BLAS.set_num_threads(1)
+
+# The matrices of the subcycled step and of the global one, drift removed, for
+# `H` at the fraction `x` of the uniform limit. `clocks` are the blocks that
+# are fast, the mesh's own unless given.
+function step_pair(::Val{D}, name; N=4, roots=4, order, ε, x, clocks=nothing) where {D}
+    forest, fast = range_case(Val(D), name; N=N, roots=roots)
+    clocks === nothing && (clocks = [fast])
+    c, reach = Base.inferencebarrier(damped_clocks)(forest, fast.(forest.leaves); order=order,
+                                                    ε=ε)
+    fs, schedule = c.p.fs, c.p.schedule
+    spacings = minimum_spacing(BlockClocks(forest; fast=fast))
+    H = x * uniform_limit(D; order=order, ε=ε) * min(spacings.slow, 2spacings.fast)
+    matrices = map([clocks; _ -> true]) do f
+        p = PartialClocks(c, f; reach=reach)
+        step_matrix(w -> remove_drift!(partial_step!(w, p, 0.0, H), fs), fs, schedule)
+    end
+    return matrices[1:(end - 1)], matrices[end], H
+end
+
+# Growth per step beyond one, and the norm of 256 steps.
+spectral_growth(G) = maximum(abs, eigvals(G)) - 1
+long_product(G, doublings=8) = (foreach(_ -> G = G * G, 1:doublings); opnorm(G))
+
+@tier_each (order == 2 && ε == 0 ? :quick : :gate) @testset "At refined corners global stepping grows, and subcycling no faster: Laplacian of order $order, ε=$ε" for
+        (order, ε) in ((2, 0.0), (2, 0.1), (4, 0.0))
+    # Two failures. A coupling of the clocks that pumps energy in, which a
+    # smooth packet does not excite and a long run dies of. And the wrong
+    # measure of it: the rate at which the mesh's own modes grow, 0.1 per unit
+    # time for a box that light crosses in 1, would count against subcycling
+    # if the spectral radius were compared with one. A single refined root,
+    # all corners. Kreiss-Oliger dissipation removes the growth.
+    for x in (0.2, 0.9)
+        (sub,), whole, H = step_pair(Val(2), :root; order=order, ε=ε, x=x)
+        s, g = spectral_growth(sub), spectral_growth(whole)
+        ps, pg = long_product(sub), long_product(whole)
+        showerrors() && println("stability, order=$order ε=$ε H/limit=$x: growth rates ",
+                                "$(s / H) $(g / H), 256 steps $ps $pg")
+        @test s < 1.01 * max(g, 0) + 1e-9
+        @test ps < 1.3 * pg
+        x == 0.2 && @test (order == 2 && ε == 0 ? 0.1 < g / H < 0.13 : g / H < 0.02)
+    end
+end
+
+@tier :gate @testset "In 1D no clocks grow up to the uniform limit, and beyond it they do: $name" for
+        name in (:box, :root, :gap, :checker, :levels, :top, :apart, :uniform, :one)
+    # Every way two clocks can lie on a line, one block wide regions of either
+    # clock included. In 1D global stepping has no growing mode, so here the
+    # comparison is with one after all. The limit is the control: five
+    # percent beyond it the slow blocks' shortest wave grows.
+    for (order, ε) in ((2, 0.0), (2, 0.5), (4, 0.0), (4, 0.25)), x in (0.1, 0.5, 0.9, 1.05)
+        (sub,), whole, _ = step_pair(Val(1), name; N=6, order=order, ε=ε, x=x)
+        s, ps, pg = spectral_growth(sub), long_product(sub), long_product(whole)
+        showerrors() && println("stability, 1D $name order=$order ε=$ε H/limit=$x: $s, $ps $pg")
+        if x > 1
+            @test s > 0.1
+        else
+            @test s < 1e-9
+            @test ps < 1.5 * pg
+        end
+    end
+end
+
+@tier :gate @testset "Clocks that change from step to step do not grow" begin
+    # A regrid moves the change of clock, and each step is stable with the
+    # clocks it has; that says nothing about their product, whose factors do
+    # not commute. A cycle of four clocks about a refined root, every coarse
+    # block free to take either, against as many global steps.
+    some(n) = k -> level(k) > 0 || isodd(sum(k.coords) + Int(k.root) ÷ n)
+    forest, fast = range_case(Val(2), :root; N=4)
+    clocks = [fast, some(1), some(2), some(4)]
+    @test allunique([f.(forest.leaves) for f in clocks])
+    for (order, ε) in ((2, 0.0), (2, 0.25), (4, 0.0)), x in (0.2, 0.9)
+        steps, whole, _ = step_pair(Val(2), :root; order=order, ε=ε, x=x, clocks=clocks)
+        cycle = reduce((P, G) -> G * P, steps)
+        s, g = spectral_growth(cycle), spectral_growth(whole^length(clocks))
+        ps, pg = long_product(cycle, 6), long_product(whole)
+        showerrors() && println("stability, changing clocks, order=$order ε=$ε H/limit=$x: ",
+                                "$s $g, $ps $pg")
+        @test s < 1.01 * max(g, 0) + 1e-9
+        @test ps < 1.3 * pg
+    end
+end
+
+@tier :gate @testset "In 3D a long run grows as global stepping does" begin
+    # Too large for its matrix: the step itself, by Arnoldi's iteration after
+    # a run from noise. A single refined root, whose edges and corners make the
+    # second-order Laplacian grow, at the rate 0.125 by its own matrix. The run
+    # is too short to find all of it, but it is the same one for both.
+    forest, fast = range_case(Val(3), :root; N=4)
+    c, reach = Base.inferencebarrier(damped_clocks)(forest, fast.(forest.leaves); order=2)
+    fs, schedule = c.p.fs, c.p.schedule
+    H = 0.25 * uniform_limit(3; order=2) * spacing(forest, 0)
+    points, scales = primary_points(fs)
+    w = statevector(fs)
+    w[points] .= sin.(1.7 .* (1:length(points)) .^ 2) .* scales
+    unify!(w, fs, schedule)
+    sub, whole = map((fast, _ -> true)) do f
+        p = PartialClocks(c, f; reach=reach)
+        rate, residual, _ = growth(w -> partial_step!(w, p, 0.0, H), w, fs, schedule;
+                                   filter=1200, power=40, dim=20)
+        showerrors() && println("stability, 3D: growth rate $(log(rate) / H), residual ",
+                                "$residual")
+        log(rate) / H
+    end
+    @test 0.06 < whole < 0.135
+    @test sub < whole + 0.01
+end
