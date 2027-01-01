@@ -50,6 +50,8 @@ rk4 = (; A = [0 0 0 0; 1//2 0 0 0; 0 1//2 0 0; 0 0 1 0],
        b = [1//6, 1//3, 1//3, 1//6], c = [0, 1//2, 1//2, 1])
 plan = SubcyclePlan(fs, schedule, clocks; tableau = rk4, reach = 3)
 subcycle_work(plan)          # what a step costs, against global stepping
+h = minimum_spacing(clocks)
+H = cfl * min(h.slow, 2h.fast)
 ```
 
 ```@docs
@@ -64,7 +66,8 @@ TreeAMR.PointBatch
 An application's right-hand side takes one more argument, a stage of the
 plan or `nothing` for the whole mesh, and hands it on to
 [`scatter!`](@ref), [`fill_ghosts!`](@ref), [`map_points!`](@ref), which has
-an example, and [`unify!`](@ref). The integrator goes through `plan.stages` in order. For
+an example, and [`unify!`](@ref). The integrator takes its coefficients from
+`plan.tableau` and goes through `plan.stages` in order. For
 each it forms the stage's state at the points `stage.value`, calls the
 right-hand side at the time `t + stage.time * H`, and adds the derivative
 to the result of the calculation the stage belongs to: of the slow step at
@@ -76,6 +79,7 @@ state, and `unify!` gives the copies of shared points their values.
 ```@docs
 map_points!
 own_index
+own_row
 combine_points!
 poison!
 TreeAMR.BoxPoints

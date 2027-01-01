@@ -492,6 +492,24 @@ end
     @test all(r -> all(≈(4; atol=0.15), r), rates)
 end
 
+# The derivative at the points of a row, `W` of them from one launch index as
+# a right-hand side in SIMD lanes evaluates them: only the index that leads a
+# group works, the last group of a row overlaps the one before, and a row
+# shorter than a group goes point by point.
+@kernel function grouped_kernel!(at, du, @Const(work), ::Val{D}, ::Val{G},
+                                 ::Val{W}) where {D,G,W}
+    J = @index(Global, NTuple)
+    I, row = own_index(at, J), own_row(at, J, size(du, 1))
+    i, n = I[1] - first(row), length(row)
+    width = n < W ? 1 : i <= n - W && i % W == 0 || i == n - W ? W : 0
+    for l in 0:(width - 1)
+        p = Base.setindex(I, I[1] + l, 1)
+        c = ntuple(d -> p[d] + G[d], Val(D))
+        @inbounds du[ntuple(d -> p[d], Val(D))..., 1, p[D + 1]] =
+            2 * work[c..., 1, p[D + 1]]
+    end
+end
+
 @testset "The operations on a stage's points" begin
     forest, fast = clock_case(2, :box; N=8, clock_faces(2, :periodic)...)
     fs, s = clock_set(forest, 2, 4)
@@ -532,6 +550,31 @@ end
         @test isequal(gather!(similar(x), fs), ifelse.(members(w.value) .== 1, x, NaN))
         @test unify!(copy(x), fs, s, w) == x             # a stage unifies nothing
         @test unify!(copy(x), fs, s, nothing) == unify!(copy(x), fs, s)
+    end
+
+    # A right-hand side in lanes takes groups of points, and a box begins
+    # where no group of the block's row does: a point whose group had no
+    # leader in the box would keep what an earlier stage left.
+    @testset "Groups of points along a row cover a stage's points and no others" begin
+        scatter!(fs, x)
+        once = zeros(statelength(fs))
+        map_points!(grouped_kernel!, fs, nothing, statearray(once, fs), fs.work, Val(2),
+                    Val(fs.G), Val(4))
+        first_variable = vec(statearray(ones(statelength(fs)), fs) .* reshape([1, 0], 1, 1, 2, 1))
+        @test once == 2 .* x .* first_variable
+        starts = Set{Int}()
+        for v in plan.stages, points in (v.evaluate, v.value)
+            y = fill(-5.0, length(x))
+            map_points!(grouped_kernel!, fs, points, statearray(y, fs), fs.work, Val(2),
+                        Val(fs.G), Val(4))
+            on_ = (points.whole ? 1 : members(points)) .* first_variable .== 1
+            @test y == ifelse.(on_, 2 .* x, -5.0)
+            points.whole || union!(starts, p.first[1] for p in points.pieces)
+        end
+        # The case it is about: boxes that begin inside a group of the block's.
+        @test any(i -> (i - 1) % 4 != 0, starts)
+        at = TreeAMR.ListedPoints(Int32[12], TreeAMR.LinearShape((9, 9, 3)))
+        @test own_row(at, (1,), 9) == 3:3
     end
 
     # On a device a stage is one launch over a list of its points, and CI has

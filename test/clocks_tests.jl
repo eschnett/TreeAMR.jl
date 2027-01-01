@@ -304,7 +304,11 @@ const RELATIVE_HOOK = CellBoundary(Relative(AllVariables(x -> (1 + sum(x), 2 + s
         c = BlockClocks(f; fast=k -> level(k) >= 1)
         @test minimum_spacing(c) == (; slow=spacing(f, 0), fast=spacing(f, 2))
         @test minimum_spacing(Float32, c).fast isa Float32
-        @test minimum_spacing(BlockClocks(f; fast=_ -> true)).slow === nothing
+        # A clock without blocks limits nothing, so the rule `H` follows from
+        # needs no case for it.
+        one_clock = minimum_spacing(Float32, BlockClocks(f; fast=_ -> true))
+        @test one_clock.slow === Inf32
+        @test min(one_clock.slow, 2 * one_clock.fast) == 2 * spacing(f, 2)
         fs, s = clock_set(f, 1, 2)
         plan = SubcyclePlan(fs, s, c; tableau=CLOCK_RK4, reach=1)
         @test !isstale(c) && !isstale(plan)
@@ -433,6 +437,14 @@ plan_tier(D) = D == 2 ? :quick : :gate
             @test length(plan.stages) == n && plan.nstages == stages
             @test evaluated <= 1.02 * exact
         end
+        # The plan keeps its tableau for the integrator, in rationals of
+        # `Int` whatever it was given in: IMEXRungeKutta's are of `BigInt`.
+        big = (; A=Rational{BigInt}.(CLOCK_RK4.A), b=Rational{BigInt}.(CLOCK_RK4.b),
+               c=Rational{BigInt}.(CLOCK_RK4.c))
+        kept = SubcyclePlan(fs, s, BlockClocks(forest; fast=fast); tableau=big,
+                            reach=2).tableau
+        @test kept == (; A=CLOCK_RK4.A, b=CLOCK_RK4.b, c=CLOCK_RK4.c)
+        @test eltype(kept.A) === eltype(kept.b) === eltype(kept.c) === Rational{Int}
         # The first stages of the two calculations are one evaluation only at
         # one time.
         late_plan = SubcyclePlan(fs, s, BlockClocks(forest; fast=fast); tableau=late, reach=2)

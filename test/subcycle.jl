@@ -456,8 +456,7 @@ that is six vectors. SSPRK33 needs six too and the 3/8 rule seven
 struct PartialClocks{V}
     f!::Any
     p::Any
-    plan::SubcyclePlan
-    tab::ExplicitTableau
+    plan::SubcyclePlan                           # with the tableau
     poison::Bool
     y::V                                         # a stage's state
     slow::V                                      # the slow step's result
@@ -491,7 +490,7 @@ function PartialClocks(c::TwoClocks, fast; reach, poison=false)
         push!(register, something(r, length(holds)))
     end
     vector(needed) = needed ? statevector(fs) : similar(statevector(fs), 0)
-    return PartialClocks(c.f!, c.p, plan, tab, poison, vector(any(!isempty, reads)),
+    return PartialClocks(c.f!, c.p, plan, poison, vector(any(!isempty, reads)),
                          vector(any(w -> w.calculation !== :fast, stages)),
                          vector(any(w -> w.half == 2, stages)),
                          [vector(true) for _ in holds], register, reads)
@@ -509,7 +508,7 @@ The two calculations start from `u`, so it is kept until the second fast
 step, which reads the first one's result, gathers its own in it.
 """
 function partial_step!(u, c::PartialClocks, t, H)
-    fs, plan, (; b) = c.p.fs, c.plan, c.tab
+    fs, plan, (; b) = c.p.fs, c.plan, c.plan.tableau
     T = eltype(u)
     for (n, w) in enumerate(plan.stages)
         size = w.half == 0 ? 1//1 : 1//2
