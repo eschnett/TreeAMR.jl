@@ -6910,8 +6910,9 @@ one synchronized state that overlap at the change of clock. What exists is
 the plan of such a step (`src/clocks.jl`) and the operations that run a
 stage of it on its part of the mesh (`src/points.jl`). The loop over the
 stages is the application's, as every integrator's is; the one in
-`test/subcycle.jl` runs any explicit tableau. Whether it is faster is not
-measured **(open)**, and the names are experimental.
+`test/subcycle.jl` runs any explicit tableau. It is faster than global
+stepping where the slow levels hold much of the mesh ("Where it is faster",
+below). The names are experimental.
 
 **The clocks.** `BlockClocks(forest; fast)` asks a function of the key
 which blocks are fast. A block may not be slower than a coarser block it
@@ -6979,9 +6980,10 @@ not. A kept transfer fills its whole target box, and may read a value the
 stage did not compute, but then only for ghosts nothing reads. `unify!` of
 a state through a partial schedule still unifies all of it.
 
-**What it costs.** `subcycle_work` counts the points evaluated, the points
-filled and a device's launches. On the mesh of `bench/nested.jl`, with
-RK4, reach 3 and order 6, relative to stepping everything at `H/2`:
+**What it costs, in counts.** `subcycle_work` counts the points evaluated,
+the points filled and a device's launches. On the mesh of
+`bench/nested.jl`, with RK4, reach 3 and order 6, relative to stepping
+everything at `H/2`:
 
 | `N` | fast levels | without overlap | evaluated | filled |
 |---:|---|---:|---:|---:|
@@ -6990,9 +6992,73 @@ RK4, reach 3 and order 6, relative to stepping everything at `H/2`:
 | 16 | three finest | 0.880 | 0.938 | 1.006 |
 | 32 | finest | 0.638 | 0.665 | 0.734 |
 
-The launches do not go down with the points: 4799 a step against 4688, in
-up to 87 shapes a stage. Building the plan of that mesh took 4.5 ms on the
-laptop at one thread, against 15 ms for its schedule.
+The launches hardly go down with the points, 4538 a step against 4688: the
+fills make nearly all of them, one per transfer group whatever its length.
+Building the plan of that mesh took 4.5 ms on the laptop at one thread,
+against 15 ms for its schedule.
+
+On the CPU the busiest thread counts, and the report has that too, for the
+thread count Julia runs with or any other (`threads`): what the busiest
+thread evaluates and fills, added up over the stages and the phases of their
+fills, against the same for global stepping. Those ratios predict the time
+below. Two things in it a total does not show. A launch over the whole mesh
+computes every copy of a shared point, and one on a stage's points primaries
+only, so at one thread the evaluations are 0.62 of global stepping's and not
+0.70. And global stepping's own fill is uneven, since a prolongation writes
+the blocks of one level, which few threads own.
+
+**Where it is faster.** `bench/subcycle.jl` times a slow step against two
+RK4 steps of `H/2` on the whole mesh, each right-hand side there ending with
+its `unify!`. The Einstein stand-in has 20 variables, reach 3 and `G = 3`,
+and costs what TreeGeneralizedHarmonic's kernel does, 0.52 µs a point on one
+core and 1.1 to 1.4 ns on the device. The wave has two variables and reach 2
+and is mostly ghost fill and copies. "Nested" is the mesh above with the finest
+level fast, "box" a periodic `4³` brick with its central `2³` roots refined,
+120 blocks of which 64 are fast. The speedup of a step (two EPYC 7532,
+pinned, `Float64`; one H200), with the one the counts predict in
+parentheses:
+
+| mesh, kernel, `N` | 1 thread | 8 | 16 | 32 | 64 | H200 |
+|---|---|---|---|---|---|---|
+| nested, Einstein, 16 | 1.47 (1.46) | 1.55 (1.51) | 1.61 (1.57) | 1.47 (1.60) | 1.33 (1.52) | 1.32 (1.40) |
+| nested, Einstein, 32 | 1.56 (1.52) | 1.56 (1.53) | 1.56 (1.55) | 1.47 (1.57) | 1.27 (1.50) | 1.41 (1.50) |
+| nested, wave, 16 | 1.51 (1.45) | 1.43 (1.54) | 1.25 (1.60) | 1.31 (1.63) | 1.22 (1.50) | 1.19 (1.40) |
+| nested, wave, 32 | 1.46 (1.46) | 1.54 (1.54) | 1.52 (1.56) | 1.42 (1.57) | 1.46 (1.49) | 1.23 (1.41) |
+| box, Einstein, 16 | 0.92 (0.95) | 1.00 (1.00) | 1.02 (1.02) | 0.94 (0.99) | 0.95 (0.94) | 0.96 (0.92) |
+| box, Einstein, 32 | 1.06 (1.09) | 1.11 (1.12) | 1.10 (1.14) | 0.95 (1.09) | 0.88 (1.04) | 1.02 (1.05) |
+| box, wave, 16 | 0.87 (0.97) | 0.91 (1.07) | 0.95 (1.11) | 0.98 (1.06) | 1.02 (0.97) | 0.98 (0.95) |
+| box, wave, 32 | 0.92 (1.00) | 1.11 (1.16) | 1.12 (1.17) | 0.90 (1.10) | 0.93 (0.99) | 0.99 (0.97) |
+
+The nested mesh has its pages interleaved from 16 threads on, global
+stepping's too; everything else is by first touch. The prediction takes
+global stepping's time apart, its fill by the ratio of points filled and the
+rest by that of points evaluated. So:
+
+- *Run it on a hierarchy whose slow levels hold most of the work*, with an
+  expensive kernel or a cheap one. On a small refined box it gains nothing
+  at `N = 16`, and a tenth at best at `N = 32`. Ask `subcycle_work` first.
+- *At a whole node the gain shrinks*: this mesh has 64 fast blocks, one a
+  thread. Against global stepping on its better pages, first touch, the
+  Einstein stand-in gains 1.17 (`N = 16`) and 1.14 (`N = 32`) at 64 threads,
+  not the 1.33 and 1.27 of the table.
+- *On a device the fill is the limit*, 0.84 of global stepping's time at
+  `N = 16` and 0.80 at 32 for 0.75 and 0.73 of its points, because it makes
+  nearly as many launches. At `N = 16` they are most of it: fitting the two
+  block sizes, a fill costs 8.7 µs a launch and 0.6 ns a point, so 0.83 of
+  global stepping's fill is launches. Merging transfer groups would help both
+  **(open)**.
+- *At equal error divide by the ratio of the errors* at fourth order in 3D,
+  where work and error both go with the fourth power of the resolution. The
+  subcycled step's maximum error over global stepping's, for the wave
+  equation with one refined box, is 1.00 with the second-order Laplacian, and
+  with the fourth-order one 1.04 to 1.09 in 1D and 1.33 to 1.37 in 2D, where
+  the box has corners. It is not measured in 3D or on the nested mesh.
+- *The overlap* is 7 % of a subcycled step at `N = 32` and 13 % at `N = 16`,
+  for the Einstein stand-in on the nested mesh, on the CPU up to 8 threads
+  and on the device alike, more than half of it in the fill.
+
+A step allocates on the host about what global stepping's does, 2.2 MB at one
+thread and 18 MB at 64.
 
 **Running a stage.** An application's right-hand side takes one more
 argument, `on`: a stage of the plan, or `nothing` for the whole mesh.
@@ -7015,30 +7081,66 @@ compiles what it did. `combine_points!` is the integrator's part, `y = x +
 - *A stage on the whole mesh is one launch* over every own point,
   secondaries included, as an ordinary right-hand side.
 
-**The launches.** On a device a stage is one launch per box shape, the
-copies flat. On the CPU it is one `owner_foreach`, in which each thread
-launches its run of every batch, the boxes of the blocks it owns: inside
-that loop a launch runs on the launching task, as `run_phase!` relies on
-too (checked by recording the thread of every host-kernel call of a step at
-four threads: each launch made one, on its owner). The workgroup is **one
+**The launches.** On a device a stage's kernel is one launch over a list of
+its points, 4 bytes each, and so is each copy, over the list and the
+variables. A launch costs 3.3 µs to queue and 10 µs to wait for, and a launch
+per box shape, up to 87 a stage, cost more than it computed: on an H200 at
+`N = 16` the Einstein stand-in's kernel took 1.6 times as long as in global
+stepping, where over the list it takes 0.57 times.
+
+On the CPU a stage's boxes are cut into pieces along their last dimension,
+and a launch covers one piece (`BoxPoints`). Its block and first point are
+values in the kernel's argument: read from a list at every point, as a launch
+over many boxes has to, they kept PoCL from vectorizing the package's
+combinations, which then took four times as long. The workgroup is **one
 row of the box** along the first dimension, or a divisor of it
 (`launch_by_row!`): it tiles the box and is never two rows deep, as
 `launch_by_owner!`'s, but takes one row where that takes as many as fit.
 PoCL compiles a kernel again for every workgroup size, 0.16 s for a small
-one and minutes for a heavy one, and the 190 box shapes of the plan above
-at `N = 16` would take 54 sizes of slab, where they take 10 of row. Results do not
-depend on the thread count, since neither boxes nor workgroups do.
+one and minutes for a heavy one, and the 190 box shapes of the plan above at
+`N = 16` would take 54 sizes of slab, where they take 10 of row. Results do
+not depend on the thread count, since the pieces are whole rows.
 
-**By owner does not balance a stage** **(open)**. The blocks of one clock
-are consecutive on the curve, so a fast stage's points belong to few
-threads. On that plan at four to 64 threads the busiest thread has
-2.0 to 2.4 times an even share of a step's evaluations, and 1.37 times what
-it has in a step of global stepping: counted this way subcycling loses from
-four threads on, whatever it saves in all. The partial fills have the same
-split. A split of each stage's boxes by points would balance it and move
-blocks between cores, which is what ownership avoids; `owner_batches!` is
-the one place that decides, and since the boxes are fixed the results would
-not change.
+**Threads share a stage, and do not own it.** The blocks of one clock are
+consecutive on the curve, so by owner a fast stage's points belong to few
+threads: on that plan at four to 64 threads the busiest one has 1.2 to 1.3
+times the evaluations it has in global stepping, and subcycling loses
+whatever it saves in all. So the pieces of a stage, in the order of their
+blocks, are split evenly over the threads (`balanced_chunks`), each thread
+launches its share, and then takes over what is left of the others'
+(`share_pieces!`). A piece is at most a third of a thread's share. The
+phases of a stage's fill are split evenly too, by points written and in
+whole blocks (`GhostSchedule`'s `splits`, which only a partial schedule
+has). Everything over the whole mesh, global stepping with it, goes by owner
+as before. What decided it, the time of a step of global stepping over that
+of a subcycled one, for the Einstein stand-in below on the nested mesh (64
+pinned threads of two EPYC 7543, each ratio against global stepping on the
+same pages):
+
+| | `N = 16`, first touch | interleaved | `N = 32`, first touch | interleaved |
+|---|---:|---:|---:|---:|
+| by owner | 0.92 | 0.91 | 0.83 | 0.92 |
+| an even split, fixed | 0.93 | 1.15 | 0.77 | 1.11 |
+| an even split, then taking over | 0.99 | 1.23 | 1.01 | 1.37 |
+
+Taking over matters because threads are not equally fast: in a fixed split
+of whole boxes the mean thread was busy for 0.43 to 0.58 of a fast stage. An
+ownership within each clock, in which every thread owns a share of the slow
+blocks and one of the fast ones and the pages are placed by it, would keep
+first touch and balance the clocks. It was slower, 0.97 at `N = 16` and 1.24
+at `N = 32` where the even split with taking over gave 1.00 and 1.34 on the
+same pages, since the overlap's strips on slow blocks fall to few threads.
+
+**Interleave the pages from 16 threads on** (`numactl --interleave=all`). By
+first touch the fast blocks' pages lie on the NUMA domains of their owners,
+here two or three of eight, and all threads read them there. On the machine
+of the first table first touch gives the Einstein stand-in 1.44 and 1.32 at
+16 threads (`N = 16`, 32), 1.26 and 1.08 at 32, and 1.03 and 0.81 at 64. A
+cheap kernel at a node's full width is the exception to all of this: the
+wave equation's launches are so short that they contend for PoCL's lock
+("The CPU backend"), and by owner, with fewer threads busy, it ran faster
+still (1.9 against 1.3 at `N = 16` and 1.5 against 1.0 at `N = 32`, by first
+touch on the EPYC 7543s).
 
 **Poisoning.** `poison!(du, fs)` before a stage fills the working array and
 the derivative with `NaN`. The stage then writes what it needs, and
@@ -9392,7 +9494,7 @@ two package extensions in `ext/`; each layer uses only the ones before it:
 | conservation | `unify.jl` | `UnifySchedule`: stage 0 alone, `unify!` on a flux set as the flux fixup at coarse-fine faces, over the same `TransferGroup`/`run_phase!` machinery; `isunified` and `unified_deviation`, the read-only check that a state is unified (save the face planes, unify in place, compare, restore) |
 | ODE | `state.jl` | flat interior-only state vector, `scatter!`/`gather!`, `map_blocks!`, the reductions `block_mapreduce` (per block) and `mesh_mapreduce` (one number; its cross-rank step is the rank-order fold of gathered partials in `combine_blocks`), `volume_weighted_norm`; the folds over points `block_fold` and `mesh_fold` with `FoldPoint`, `Sum`/`Max`/`Min`, `combine` and `addto` |
 | clocks | `clocks.jl` | M27, experimental: `BlockClocks`, which blocks step fast and which slow; `SubcyclePlan`, the points and the partial `GhostSchedule` of every stage of a step with two clocks, found backwards through a schedule's transfers; `subcycle_work`, what that costs. Runs nothing ([Two clocks](#two-clocks)) |
-| points | `points.jl` | M27, experimental: a stage of such a step on its part of the mesh: `scatter!`, `fill_ghosts!`, `unify!` and `map_points!` with a stage or `nothing`, `own_index` for their kernels, `combine_points!` for the integrator, `poison!` ([Two clocks](#two-clocks)) |
+| points | `points.jl` | M27, experimental: a stage of such a step on its part of the mesh: `scatter!`, `fill_ghosts!`, `unify!` and `map_points!` with a stage or `nothing`, `own_index` for their kernels, `combine_points!` for the integrator, `poison!`; how the threads share a stage ([Two clocks](#two-clocks)) |
 | regrid | `regrid.jl` | flags → `buffered_flags` → `complete_marks` → rebuild → transfer; `adapt_to_initial_data!` |
 | interpolation | `interpolate.jl` | `locate_point` (one binary search) and `interpolate`: a batch of arbitrary points, tensor-product `Lagrange(n)` over one block's stored array, first and second derivatives, periodic wrap and reflecting fold, `exclude` region flags |
 | checkpoints | `checkpoint.jl`; `ext/TreeAMRHDF5Ext.jl` | M9a, back in M26: the five checkpoint functions declared with their docstrings and a fallback that says to load HDF5; the HDF5 extension (weak dependency HDF5.jl) implements them — the file format of [Checkpoint and restart](#checkpoint-and-restart), and over a distributed forest the I/O groups, part files and index of [Checkpoints over MPI](#checkpoints-over-mpi), every message through the communicator's verbs |
@@ -9670,6 +9772,8 @@ The ideas that span several files and are easy to violate:
   blocks through `threaded_chunks`. A bare `kernel(backend)(…)` or
   `Threads.@spawn` puts blocks on arbitrary cores and costs up to 2.4x
   on a many-core node (see "What one process loses").
+  The exception is a stage on part of the mesh, whose blocks belong to
+  few threads and are shared instead (["Two clocks"](#two-clocks)).
 
 - **Point interpolation reads one block** (M11, see "Point
   interpolation"). A query's *stencil* is `n^D` consecutive stored
