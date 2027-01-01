@@ -66,7 +66,8 @@ built.
    also one of its fastest.
 2. *The application chooses `H`.* TreeAMR reports the smallest spacing on
    each clock. `H` must satisfy the CFL condition on the slow blocks and
-   `H/2` on the fast ones.
+   `H/2` on the fast ones, so it is set by the smaller of the slow spacing
+   and twice the fast one.
 
 A uniform mesh may have two clocks. M27 asks for that test, since it
 separates the effect of the clock change from that of the spatial
@@ -374,26 +375,25 @@ the fast steps, drops to first order.
 
 ### Stability
 
-Spectral radii `ρ` of the complete step's matrix, in 1D (`N = 16`) and in
-2D with refined corners (`N = 4`, and `N = 6` at a few step sizes), for
-both Laplacians, at up to ten step sizes from `H/h = 0.1` to 1.2 in 1D and
-1.0 in 2D, which is at or beyond the uniform limit there.
+Measured in FD4 with `bench/subcycle_range.jl`, against global stepping at
+`H/2` on the same mesh. `CODE.md`, "Two clocks", has the tested range and
+its tables. In short, for the wave equation with RK4:
 
-- Subcycling added no growing mode at any sampled step. Where global
-  stepping was stable, so was the subcycled step.
-- **Global stepping itself is not always stable.** With the second-order
-  Laplacian in 2D, `ρ − 1` is up to 9e-4 a step at `N = 4` for `H/h ≤ 0.3`,
-  and up to 6e-4 at `N = 6`, with and without subcycling. That is a growth
-  rate of 0.07 to 0.08 per unit time at `H/h = 0.1`, for a box of side 1,
-  similar at both `N`. It does not vanish as `H → 0`, so it comes from the
-  spatial operator with refined corners, not from time stepping. At larger
-  steps RK4's own damping hides it. Hence the criterion in FD4: **compare
-  with global stepping on the same mesh, not with 1**.
-- Near the limit transient growth is larger. At `H/h = 0.8` with the
-  fourth-order Laplacian, 256 steps amplify by up to 332 against 246.
+- Up to the uniform limit subcycling makes no mesh unstable, with and
+  without dissipation, in 1D and 2D spectra and in long 3D runs. The one
+  exception is a growth of at most 5e-6 a light-crossing on 3 of 942 random
+  meshes, without dissipation.
+- Stay below about 0.8 of the limit. Nearer to it short waves are amplified
+  for a while, by up to 1.7 at the limit itself.
+- With the fourth-order Laplacian the error is 1.0 to 1.2 times global
+  stepping's at half the limit and 1.4 to 2.7 times at 0.9. It is the slow
+  blocks' own time error, that of a step of `H`.
+- **Global stepping itself grows at refined corners without dissipation**, at
+  both orders, in 2D and 3D, at a rate that does not fall with `N`.
+  Kreiss–Oliger dissipation of `ε = 0.01` removes it.
 
-Not tested: 3D spectra, dissipation, nonlinear equations, variable
-coefficients, thin refined regions, repeated changes of clock.
+Not tested: nonlinear equations, variable coefficients, other tableaus,
+faces that are not periodic, several levels in 3D.
 
 ## Alternatives
 
@@ -492,6 +492,9 @@ runs the plan. CPU, one process.
   compiled on the global path.
 
 ### FD4 — Accuracy and stability range
+
+*Done.* `bench/subcycle_range.jl`; `CODE.md`, "Two clocks". `BlockClocks`
+refuses nothing for stability. What it set out to do:
 
 The numerical part of M27's step 5, with both Laplacians and with
 Kreiss–Oliger dissipation on and off.
@@ -592,9 +595,3 @@ numbers.
 - **Whether to choose the clocks automatically**, by minimizing `work`
   over the possible levels with measured costs per evaluation and per
   filled ghost. Decide after FD5.
-- **Whether a fixed-width strip of slow blocks should run fast** next to
-  an interface. FD4's scan decides. `BlockClocks` already allows it.
-- **The growth of the global scheme at refined corners** seen
-  [above](#stability) is independent of subcycling, and dissipation
-  probably removes it. It was measured at `N = 4` and 6 only. FD4 should
-  say whether it matters at practical `N`.
