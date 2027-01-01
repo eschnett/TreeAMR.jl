@@ -1593,7 +1593,7 @@ function launch_interpolation!(values, excluded, fs::FieldSet{T,D}, u, xs, g, ba
     vs = todevice(backend, Int32[v for v in vars])
     blocks = allocate(backend, Int32, npts)
     region = convertregion(T, exclude)
-    M = maximum(m -> maximum(m), ms)
+    M = highest_derivative(ms)
     src, G, S = stencil_source(fs, u)
     # One launch over the points. They are not blocks, so this is not a
     # by-owner launch (see `pointkernel`).
@@ -1605,6 +1605,18 @@ function launch_interpolation!(values, excluded, fs::FieldSet{T,D}, u, xs, g, ba
             Val(G), Val(staggers(fs)), Val(S), boffset; ndrange=npts)
     synchronize(backend)
     return blocks
+end
+
+# The highest derivative along any dimension among the multi-indices `ms`. A
+# loop, not `maximum`, which Base computes for a tuple by a varargs method: a
+# compiler that works ahead of time left out the one for three dimensions
+# ("Rules that span several files" in `CODE.md`).
+function highest_derivative(ms)
+    M = 0
+    for m in ms, order in m
+        M = max(M, order)
+    end
+    return M
 end
 
 # The array a stencil reads, with its ghost width and stored size per
@@ -2147,7 +2159,7 @@ function launch_evaluation!(values, excluded, fs::FieldSet{T,D}, u, pts::Located
     vs = todevice(backend, Int32[v for v in vars])
     status = allocate(backend, Int8, npts)
     region = convertregion(T, exclude)
-    M = maximum(m -> maximum(m), ms)
+    M = highest_derivative(ms)
     src, G, S = stencil_source(fs, u)
     rotvars = seam_rotvars(fs)
     swapped = rotvars === nothing || !hasrotating(fs.forest) ? nothing :

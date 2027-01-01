@@ -10354,6 +10354,48 @@ scripts differ only in those lines, in code for chains of jobs, which
 these specs do not use, and in the `[after]` command that no longer
 deletes the last saves.
 
+**TreeAMR as a WebAssembly module** (2027-01-01,
+[#86](https://github.com/eschnett/TreeAMR.jl/issues/86), which asked
+whether TreeAMR can run in a browser without PoCL). Erik asked for the
+better approach, a pure-Julia backend or one for WebAssembly. Nothing has
+to be special to WebAssembly: the compilers that exist,
+[Whisk](https://github.com/SimonDanisch/Whisk.jl) and
+[WasmTarget](https://github.com/GroupTherapyOrg/WasmTarget.jl), compile
+ordinary Julia loops, and have one thread. Whisk was taken, because
+WasmTarget refuses a program with calls it cannot resolve, and TreeAMR
+has such calls on purpose. PoCL, GPUCompiler and LLVM stay among the
+dependencies and do no harm as long as nothing calls them. A browser demo
+with TreeWave came first, and lives there by Erik's choice; it replaced
+two functions of TreeAMR, and he asked for the fixes here, with a test in
+a CI job of its own.
+
+- *What had to change.* `launch_transfer!` passed on a plain `args...`.
+  `check_fold` asked `Base.promote_op` about a function it was not
+  specialized on; a type parameter alone did not help, since the check
+  was inlined into `_block_fold`, which is not specialized either, so it
+  is `@noinline`, which compiles one small method per callback where
+  specializing the fold would compile the fold. `fold_tags` had the same
+  fault and was changed with it. The test then found a third place:
+  interpolation in three dimensions ended the module in Base's fold of
+  a tuple (`afoldl`), for `maximum(m -> maximum(m), ms)` and for
+  `maximum(Iterators.flatten(ms))` alike, and became a loop
+  (`highest_derivative`).
+- *The launch path's compile time* is the same: `bench/firstcall.jl`
+  compiles 239 methods in 9.99–10.03 s against `main`'s 240 in
+  10.13–10.14 (Symmetry, one thread, three alternating runs each, job
+  662203; taken before `highest_derivative`, which it does not reach).
+- *Left as it is:* `flag_blocks` returns a vector whose element type
+  follows its values, which ended the demo on a mesh where every block was
+  marked; the demo fills a vector of one type itself **(open)**.
+- *The job's steps* ran on Symmetry's login node before they were put on
+  GitHub (Julia 1.13.5, four threads): 93 s to precompile, 2 min 8 s for
+  the test, a module of 10.2 MB.
+- *Without PoCL on threads.* Erik asked whether the same launcher would
+  run TreeAMR natively on threads, as a demonstration or its opposite. It
+  does, and is slower than PoCL up to 32 threads and faster at 64
+  (`jobs/julia-kernels.toml`, job 662213; [CODE.md](CODE.md#the-cpu-backend)
+  has the numbers).
+
 ## Releases
 
 TreeAMR was registered in General on 2026-09-21; 0.1.1 was the first

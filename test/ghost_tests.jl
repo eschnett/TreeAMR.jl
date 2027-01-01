@@ -735,3 +735,22 @@ end
     @test occursin("GhostSchedule{Float64,2}", sprint(show, schedule))
     @test occursin("copies", sprint(show, schedule))
 end
+
+@testset "A transfer's launch is compiled for the arguments it gets" begin
+    # Guards the CPU's launch path against a dynamic call at every launch,
+    # and a program compiled ahead of time against a call its compiler cannot
+    # resolve: Julia does not specialize a method on a plain `args...` that it
+    # only passes on, and then compiles the launch for `Any...` as well.
+    forest = Forest((2, 2); N=8)
+    refine!(forest, forest.leaves[1])
+    balance!(forest)
+    fs = FieldSet(forest, 1; G=2)
+    fill!(fs.work, 1.0)
+    fill_ghosts!(fs, GhostSchedule(fs, Operators(prolongation=4, restriction=4));
+                 boundary=boundary_by_coordinates((x, v) -> 1.0))
+    instances = [Base.unwrap_unionall(mi.specTypes).parameters
+                 for m in methods(TreeAMR.launch_transfer!)
+                 for mi in Base.specializations(m)]
+    @test !isempty(instances)
+    @test !any(types -> Base.isvarargtype(last(types)), instances)
+end

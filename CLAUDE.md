@@ -169,6 +169,14 @@ through `[sources]`:
 julia --project=test test/runtests.jl regrid_tests
 ```
 
+TreeAMR as a WebAssembly module, a job of CI.yml's schedule of its own
+(`CODE.md`, "Tests", *CI and coverage*), on x86-64 Linux with the Julia
+that job names:
+
+```bash
+julia +1.13.5 -t 4 --project=test/wasm test/wasm/runtests.jl
+```
+
 The MPI tests (M7) are part of `Pkg.test`: `test/mpi_tests.jl` launches
 `test/mpi_workload.jl` under `MPI.mpiexec()` — the launcher of the MPI
 binary MPIPreferences selects for the load path: MPICH_jll by default
@@ -275,6 +283,11 @@ also prints allocation and GC cost per call for the per-evaluation path:
 ```bash
 TREEAMR_BENCH_N=32 TREEAMR_BENCH_ROOTS=8 bench/scan.sh 1 2 4 8
 ```
+
+`TREEAMR_BENCH_KERNELS=julia` has `bench/threads.jl` run the kernels as
+plain Julia loops in place of PoCL (`bench/julia_kernels.jl`, a
+demonstration); `jobs/julia-kernels.toml` compares the two ("The CPU
+backend" in `CODE.md`).
 
 `bench/symmetry_numa.sh` is the SLURM job behind the NUMA measurement in
 `CODE.md` ("Where the 64-thread efficiency goes"): the same benchmark as
@@ -481,6 +494,10 @@ the one that says why.
   `launch_by_owner!`**, whose workgroup tiles the block: under PoCL the
   last bit of a `cos` depends on the workgroup, and a bare launch's
   follows the thread count ("The CPU backend").
+- **A method that passes on `args...` or a callback is specialized on
+  it** (`Vararg{Any,N}`, `f::F`, `@noinline` for a check that asks
+  `promote_op`): a program compiled ahead of time has no compiler
+  ("Rules that span several files").
 - **Phased ghost fill**: the boundary hook runs *between* the phases,
   not last; the relative hook's regions run after the stage that fills
   what they read ("Ghost filling"). Prolongation levels run as groups

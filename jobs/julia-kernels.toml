@@ -1,0 +1,38 @@
+# The kernels as plain Julia loops (`bench/julia_kernels.jl`) against PoCL, in
+# `bench/threads.jl`'s phases on one AMD node, pinned, run after run: the same
+# TreeAMR code under both. Two rounds, the two in the other order in the second.
+#
+#     simlaunch snapshot . --study <study>
+#     simlaunch prepare <study> --site symmetry --spec jobs/julia-kernels.toml
+#     simlaunch submit <study> jobs/julia-kernels.toml --site symmetry
+name = "julia-kernels"
+pin = true
+vars = { TREEAMR_BENCH_N = "16", TREEAMR_BENCH_ROOTS = "8" }
+
+[site.symmetry]
+julia = "1.13"
+time = "0:50:00"
+sbatch_args = ["--exclude=cn112"]
+resources = { nodes = 1 }
+
+[[run]]
+label = "pocl-1"
+cmd = "bench/threads.jl"
+threads = [1, 8, 32, 64]
+
+[[run]]
+label = "julia-1"
+cmd = "bench/threads.jl"
+threads = [1, 8, 32, 64]
+vars = { TREEAMR_BENCH_KERNELS = "julia" }
+
+[[run]]
+label = "julia-2"
+cmd = "bench/threads.jl"
+threads = [1, 8, 32, 64]
+vars = { TREEAMR_BENCH_KERNELS = "julia" }
+
+[[run]]
+label = "pocl-2"
+cmd = "bench/threads.jl"
+threads = [1, 8, 32, 64]
