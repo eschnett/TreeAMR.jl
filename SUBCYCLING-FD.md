@@ -187,9 +187,9 @@ nothing marked reads.
 ### Launching a kernel on part of the points
 
 The points of a stage are boxes of primaries. The plan, not the kernel,
-decides which points are evaluated, so a kernel never sees inputs that were not filled at this
-stage. An Einstein kernel taking the square root of a stale metric would
-otherwise fail.
+decides which points are evaluated, so a kernel never sees inputs that
+were not filled at this stage. An Einstein kernel taking the square root
+of a stale metric would otherwise fail.
 
 - **On the CPU the threads share a stage.** The blocks of one clock are
   consecutive on the curve, so by owner a fast stage belongs to few
@@ -388,7 +388,8 @@ its tables. In short, for the wave equation with RK4:
   both orders, in 2D and 3D, at a rate that does not fall with `N`.
   Kreiss–Oliger dissipation of `ε = 0.01` removes it.
 
-Not tested: nonlinear equations, variable coefficients, other tableaus,
+Not tested in this study: nonlinear equations (FD6 has the Einstein
+equations), variable coefficients, other tableaus,
 faces that are not periodic, several levels in 3D.
 
 ## Alternatives
@@ -540,6 +541,14 @@ stages](#alternatives) before going on.
 
 ### FD6 — A nonlinear application
 
+*Done*, on local branches `two-clocks` of TreeWave and
+TreeGeneralizedHarmonic, which need a TreeAMR release before they can be
+merged. The gauge wave keeps fourth order through an interface, a
+Kerr–Schild hole's constraints, error and mass are global stepping's, and a
+step is 1.2 to 1.5 times as fast; `HISTORY.md`, M27, has the numbers. The
+last item below is open: the names are not settled and nothing is released
+([Open questions](#open-questions)). What it set out to do:
+
 TreeWave first, through exported names only. Then
 TreeGeneralizedHarmonic, on a gauge wave and on a black hole on its nested
 mesh. Regridding and checkpoints happen at synchronized times: rebuild
@@ -586,13 +595,27 @@ numbers.
 
 ## Open questions
 
-- **Patches.** The downstream's orbits run on a 13-patch ball. A plan would
+- **Patches.** The downstream's orbits run on a 13-patch ball, and most of
+  its spinning holes across a rotating seam. A plan would
   have to follow turned and interpolated glues and stage A backwards.
   Undecided whether that comes before more clocks.
-- **Where the driver lives.** IMEXRungeKutta is the natural home: it owns
-  the tableaus, and lists multirate as out of scope until a use case
-  appears. The alternative is a small loop in each application. Decide
-  after FD6.
+- **Where the step lives. (proposed)** Put one step function into TreeAMR,
+  `two_clock_step!(u, stepper, f!, p, t, H; limiter)`, and no time loop.
+  Both ports recommend it. The same 70 lines serve both applications
+  unchanged, they interpret the plan and would change with it in FD7 and
+  FD8, and TreeAMR's tests hold a version already. It bends the rule that
+  integrators stay outside, so it is Erik's decision. IMEXRungeKutta knows
+  no mesh and would need all of it as callbacks.
+- **Names, before a release. (proposed)** `StageWork` becomes
+  `SubcycleStage`, `public` and not exported, since no application spells
+  it. `poison!` is not exported, since only the step calls it.
 - **Whether to choose the clocks automatically**, by minimizing `work`
   over the possible levels with measured costs per evaluation and per
-  filled ghost. Undecided. So far the finest level alone was best.
+  filled ghost. So far the finest level alone was best, and the
+  applications decide only whether two clocks pay: TreeWave asks for a tenth
+  less of both counts, TreeGeneralizedHarmonic for a tenth less of their
+  mean. The `busiest_*` counts must not decide, since they depend on the
+  thread count and a run's results would too.
+- **Compile time on the CPU.** TreeGeneralizedHarmonic's first step on two
+  clocks takes 80 to 98 s against 24 to 32 s, since PoCL compiles the
+  kernel once per row length.

@@ -9030,6 +9030,37 @@ The design as it stands is "Two clocks" in [CODE.md](CODE.md#two-clocks).
 - **FD5 — the cost.** Symmetry, final study `treeamr-fd5-subcycle`, jobs
   661402 (two EPYC 7532) and 661404 (H200).
 
+- **FD6 — the applications** (2027-01-01), through exported names only, on
+  branches `two-clocks` of clones of TreeWave (da26e32) and
+  TreeGeneralizedHarmonic (ae9aab6), not pushed.
+  - *TreeWave.* Global runs bit for bit as before. An adaptive pulse and a
+    blast wave with regrids have global stepping's worst error within 1e-4 of
+    it; a restart from a checkpoint is bit for bit. One thread of an EPYC
+    node, job 662130: 1.57 to 1.59 on two nested cubes in 3D, 0.95 to 1.03 on
+    one. It asked for `plan.tableau`, `Inf` as an empty clock's spacing, and
+    `own_row`, without which a kernel in SIMD lanes left points out silently.
+  - *TreeGeneralizedHarmonic, gauge wave*, `q = 4`, one refined block in 3D,
+    Trillium job 3283801: order 3.97 and 4.06 (without and with dissipation)
+    at `cfl` up to 3/4. Error over global stepping's at `N = 24`: 1.0005 at
+    `cfl = 1/4`, 1.008 at 1/2, 1.04 at 3/4, 1.12 at 1. At equal error the
+    speedup is divided by that. The 1.33 to 1.37 of FD1's 2D wave does not
+    appear, probably because the spatial error is far the larger here. The
+    stability limit on noise is global stepping's, between 1.1 and 1.15.
+  - *Kerr–Schild hole* on the nested octant, `cfl = 1/2`, Trillium jobs
+    3283526 and 3283671: constraints, error and `M_irr` equal to six digits
+    at rest (24 M) and moving at `v = 1/5` at `h = 1/16` (8 M). At `h = 1/24`
+    the moving run's L2 norms differ by up to 0.13 % and the largest `ℋ` by
+    2 %: a jump of the core's target falls on a stage's time, and rounding
+    decides. Started off the grid the runs agree to six digits again, to
+    3 M (job 3283874).
+  - *Speed*, two EPYC 7543, Symmetry job 662234, each stepping on its better
+    pages: 1.54 at 8 threads, 1.39 and 1.41 at 32, 1.24 and 1.22 at 64 (`N =
+    16`, 32). By first touch it loses at 64 threads and `N = 32` (0.92). On an
+    H100, Trillium job 1746595, 1.33 and 1.36. The H200 job 662277 had not
+    run.
+  - *Not covered*: the ball, rotating seams and MPI, which a plan refuses;
+    several holes; a mesh that regrids often.
+
 *Rejected: rebuilding the fast stages from the slow step's derivatives*,
 which saves the slow side of the overlap (0.66 of the evaluations for
 0.70). With the fourth-order Laplacian the maximum error of `v` converged

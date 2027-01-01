@@ -33,7 +33,7 @@ application changes is in the [migration
 note](docs/src/migration-checkpoints.md).
 M27, time subcycling, has its finite-difference part on two clocks
 ([Two clocks](#two-clocks)): experimental, unreleased, and not yet used by
-an application; its conservative part is not begun. Next is visualization
+an application's released version; its conservative part is not begun. Next is visualization
 export (M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
 decided what and when, the alternatives tried, measurements that later
 ones replaced, and the milestone records — is in
@@ -7150,6 +7150,14 @@ wave equation's launches are so short that they contend for PoCL's lock
 ("The CPU backend"), and by owner, with fewer threads busy, it ran faster
 still (1.9 against 1.3 at `N = 16` and 1.5 against 1.0 at `N = 32`, by first
 touch on the EPYC 7543s).
+
+**A limiter** has to act on each calculation apart: on a stage's state at
+`stage.value`, on the first fast step's result at `plan.half` before the
+second starts, and on the step's result, at that state's own time. That is
+sound if it changes a point by what the point holds and nothing else: each
+calculation is then the limited step of an integrator on one clock, bit for
+bit in TreeGeneralizedHarmonic's tests. One that reads a neighbor would have
+to be counted in the plan's reach.
 
 **Poisoning.** `poison!(du, fs)` before a stage fills the working array and
 the derivative with `NaN`. The stage then writes what it needs, and
