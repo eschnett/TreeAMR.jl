@@ -4,7 +4,7 @@
 # by `subcycle_tests.jl`, which asserts a few small cases, and the study
 # behind "The tested range" in CODE.md, `bench/subcycle_range.jl`.
 
-using LinearAlgebra: LinearAlgebra, eigen, eigvals, norm, dot
+using LinearAlgebra: BLAS, eigen, eigvals, norm, dot, opnorm
 
 # --- the wave equation with dissipation ---------------------------------------
 
@@ -128,7 +128,8 @@ the region's own are chosen along every dimension alike unless said.
   wide meet at corners alone;
 - `:levels`: refined twice, both levels fast; `:top` the finest alone;
 - `:apart`: a single root refined and the roots around it fast as well, so
-  that the clock changes a block away from the spacing;
+  that the clock changes a block away from the spacing; `:far` two blocks
+  away, with at least six roots a side;
 - `:uniform`: no refinement, the two central roots fast; `:one` a single
   one; `:even` every other one.
 """
@@ -144,7 +145,7 @@ function range_case(::Val{D}, name::Symbol; N, roots=4) where {D}
     central(r) = all(i -> m - 1 <= i <= m, r)
     region = name in (:box, :uniform, :levels, :top) ? central :
              name === :ell ? (r -> central(r) && !all(==(m), r)) :
-             name in (:root, :one, :apart) ? (r -> all(==(1), r)) :
+             name in (:root, :one, :apart, :far) ? (r -> all(==(1), r)) :
              name === :stripe ? (r -> r[1] == 1) :
              name === :gap ? (r -> r[1] in (1, 3) && all(==(1), Base.tail(r))) :
              name === :gaps ? (r -> r[1] in (1, 3)) :
@@ -160,9 +161,10 @@ function range_case(::Val{D}, name::Symbol; N, roots=4) where {D}
                 end)
         balance!(forest)
     end
-    near(r) = all(i -> min(mod(i - 1, roots), mod(1 - i, roots)) <= 1, r)
+    near(r, n) = all(i -> min(mod(i - 1, roots), mod(1 - i, roots)) <= n, r)
     fast(k) = name === :top ? level(k) > 1 :
-              name === :apart ? near(rootof(k)) : uniform ? region(rootof(k)) : level(k) > 0
+              name === :apart ? near(rootof(k), 1) : name === :far ? near(rootof(k), 2) :
+              uniform ? region(rootof(k)) : level(k) > 0
     return forest, fast
 end
 

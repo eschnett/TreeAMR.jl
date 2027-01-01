@@ -13,7 +13,8 @@
 #                from `H/h` near zero to beyond the uniform limit
 #     semi       the spatial operator alone: the growth that global stepping
 #                has as `H -> 0`, by mesh, `N`, order and dissipation
-#     random     spectra over random refined regions and random clocks
+#     random     spectra over random refined regions and random clocks;
+#                `inspect` scans `H` for single samples of it
 #     switching  clocks that change from step to step: products of
 #                different steps' matrices
 #     runs       the partial step itself, without its matrix, in 3D and at
@@ -42,6 +43,10 @@
 #                           start so many processes, each with one of so many shares
 #     TREEAMR_RANGE_BLAS    BLAS threads (1)
 #     TREEAMR_RANGE_SAMPLES random patterns or sequences (20)
+#     TREEAMR_RANGE_DENSE, _BAND, _WINDOWS  `semi`: the largest dense matrix, and
+#                           where to look for modes of a larger one
+#     TREEAMR_RANGE_TIME, _DIM   `runs`: how long, and Arnoldi's vectors
+#     TREEAMR_RANGE_ANGLES, _POINTS  `packets`: degrees, points a wavelength
 #
 # `jobs/subcycle-range.toml` runs the large scans on a Symmetry node.
 
@@ -168,7 +173,8 @@ fast_points(p::Semidiscrete, fast) =
     end
 
 """The matrices of the subcycled step and of two global steps of `H/2`."""
-function step_matrices(p::Semidiscrete, H, keeps=(fast_points(p, p.fast.(p.clocks.p.fs.forest.leaves)),))
+function step_matrices(p::Semidiscrete, H,
+                       keeps=(fast_points(p, p.fast.(p.clocks.p.fs.forest.leaves)),))
     half = amplification(p.A, H / 2)
     global_ = half * half
     slow = amplification(p.A, H)
@@ -331,7 +337,8 @@ end
 
 function spectra()
     Ds = list(Int, setting("D", "2"))
-    cases = list(Symbol, setting("CASES", "box,ell,root,stripe,gap,checker,levels,top,apart,uniform,one,even"))
+    cases = list(Symbol, setting("CASES", "box,ell,root,stripe,gap,checker,levels,top," *
+                                          "apart,uniform,one,even"))
     Ns = list(Int, setting("N", "6"))
     println("# spectra: rho-1 of the step, |G^n| in the energy norm for n = 2^8 and 2^12, ",
             "and the largest over n = 2^k")
@@ -448,17 +455,23 @@ two_clocks(forest, fast) = !allequal(fast.(forest.leaves))
 # A step's or product's spectral radius and largest norm of a power of two.
 measures(G, doublings=12) = (radius(G), maximum(product_norms(G, doublings)))
 
+# One of the random meshes: its order and dissipation, `H`, the mesh, the clocks.
+function random_sample(sample; D, N)
+    rng = MersenneTwister(1000 + sample)
+    order = rand(rng, ORDERS)
+    ε = rand(rng, filter(e -> N >= 2 * (order ÷ 2 + (e > 0)), EPSILONS))
+    x = rand(rng, filter(<(1), FRACTIONS))
+    forest, fast, _ = random_case(Val(D), rng; N=N)
+    return (; order, ε, x, forest, fast)
+end
+
 function random()
     D = parse(Int, setting("D", "2"))
     N = parse(Int, setting("N", "4"))
     println("# random: one step on a random mesh with random clocks")
     println("# sample\tN\torder\teps\tblocks\tfast\tlevels\tH/Hlim\tsub\tglobal\tsubmax\tglobmax")
     for sample in share(1:SAMPLES)
-        rng = MersenneTwister(1000 + sample)
-        order = rand(rng, ORDERS)
-        ε = rand(rng, filter(e -> N >= 2 * (order ÷ 2 + (e > 0)), EPSILONS))
-        x = rand(rng, filter(<(1), FRACTIONS))
-        forest, fast, l = random_case(Val(D), rng; N=N)
+        (; order, ε, x, forest, fast) = random_sample(sample; D=D, N=N)
         two_clocks(forest, fast) || continue
         p = semidiscrete(forest, fast; order=order, ε=ε)
         H = x * uniform_limit(D; order=order, ε=ε) * limiting_spacing(forest, fast)
@@ -466,6 +479,33 @@ function random()
         check_step(p, sub, H)
         report_pair(p, "R\t$sample\t$N\t$order\t$ε\t$(nleaves(forest))\t" *
                        "$(count(fast, forest.leaves))\t$(maxlevel(forest))\t$x", sub, glob, 1)
+    end
+end
+
+# Single samples of `random` by number (`TREEAMR_RANGE_CASES`), at every `H` and
+# every dissipation given: growth rates per unit time of the subcycled step, of
+# global stepping and of the semidiscrete equations, and where the mode is.
+function inspect()
+    D, N = parse(Int, setting("D", "2")), parse(Int, setting("N", "4"))
+    println("# inspect: growth per unit time, drift left out")
+    println("# sample\tN\tblocks\torder\teps\tH/Hlim\tsub\tglobal\tsemidiscrete\tomega*h")
+    for sample in list(Int, setting("CASES", "1")), ε in EPSILONS
+        (; order, forest, fast) = random_sample(sample; D=D, N=N)
+        N >= 2 * (order ÷ 2 + (ε > 0)) || continue
+        p = semidiscrete(forest, fast; order=order, ε=ε)
+        λ = sort(eigvals(in_energy(p, p.A)); by=abs)[3:end]
+        for x in FRACTIONS
+            H = x * uniform_limit(D; order=order, ε=ε) * limiting_spacing(forest, fast)
+            (sub,), glob = step_matrices(p, H)
+            Gs = in_energy(p, sub)
+            values = eigvals(Gs)
+            μ = values[argmax(abs.(values))]
+            m = describe(eigenmode(Gs, μ), p.clocks.p.fs, fast.(forest.leaves))
+            @printf("I\t%d\t%d\t%d\t%d\t%g\t%g\t%.2e\t%.2e\t%.2e\t%.2f\tclock=%.2f corner=%.2f peak=%s\n",
+                    sample, N, nleaves(forest), order, ε, x, log(abs(μ)) / H, log(radius(in_energy(p, glob))) / H,
+                    maximum(real, λ), abs(angle(μ)) / H / (ROOTS * N), m.clock, m.corner, m.peak)
+            flush(stdout)
+        end
     end
 end
 
@@ -482,15 +522,16 @@ function report_pair(p, label, sub, glob, m)
 end
 
 # Clocks that change between steps, on one mesh: products over a period of
-# `m` random clocks, and the choice at every step of the clocks that make the
-# present state's energy largest, which no regridding would do.
+# `m` random clocks, and the energy norm gained in 4096 steps by the choice at
+# every step of the clocks that make it largest, which no regridding would do,
+# beside global stepping's from the same noise.
 function switching()
     D = parse(Int, setting("D", "2"))
     N = parse(Int, setting("N", "4"))
     cases = list(Symbol, setting("CASES", "box,root,uniform"))
     nsteps = 4096
     println("# switching: the product of a period of m steps with different clocks")
-    println("# sample\tcase\tN\torder\teps\tm\tH/Hlim\tgreedy\tsub\tglobal\tsubmax\tglobmax")
+    println("# sample\tcase\tN\torder\teps\tm\tH/Hlim\tgreedy\tglobgreedy\tsub\tglobal\tsubmax\tglobmax")
     for sample in share(1:SAMPLES)
         rng = MersenneTwister(2000 + sample)
         name, order, x = rand(rng, cases), rand(rng, ORDERS), rand(rng, filter(<(1), FRACTIONS))
@@ -506,17 +547,20 @@ function switching()
         for G in Gs[2:end]
             sub, whole = G * sub, glob * whole
         end
-        # The greedy choice, in the energy norm, and its rate over the second half.
-        Ĝs = in_energy.(Ref(p), Gs)
-        y, middle, logs = normalize(randn(rng, size(sub, 1))), 0.0, 0.0
-        for n in 1:nsteps
-            z = argmax(norm, (Ĝ * y for Ĝ in Ĝs))
-            logs += log(norm(z))
-            y = z ./ norm(z)
-            n == nsteps ÷ 2 && (middle = logs)
+        # The greedy choice, in the energy norm, over `nsteps` steps, and global
+        # stepping from the same state.
+        function gain(Ĝs)
+            y, logs = normalize(randn(MersenneTwister(7), size(sub, 1))), 0.0
+            for _ in 1:nsteps
+                z = argmax(norm, (Ĝ * y for Ĝ in Ĝs))
+                logs += log(norm(z))
+                y = z ./ norm(z)
+            end
+            return exp(logs)
         end
-        report_pair(p, @sprintf("C\t%d\t%s\t%d\t%d\t%g\t%d\t%g\t%.2e", sample, name,
-                                N, order, ε, m, x, (logs - middle) / (nsteps ÷ 2)),
+        greedy, same = gain(in_energy.(Ref(p), Gs)), gain([in_energy(p, glob)])
+        report_pair(p, @sprintf("C\t%d\t%s\t%d\t%d\t%g\t%d\t%g\t%.3g\t%.3g", sample, name,
+                                N, order, ε, m, x, greedy, same),
                     sub, whole, m)
     end
 end
@@ -754,7 +798,7 @@ function main()
     processes = parse(Int, setting("PROCESSES", "0"))
     processes > 0 && return launch(processes)
     BLAS.set_num_threads(parse(Int, setting("BLAS", "1")))
-    studies = (; spectra, semi, random, switching, runs, packets)
+    studies = (; spectra, semi, random, inspect, switching, runs, packets)
     for s in ARGS
         t = @elapsed studies[Symbol(s)]()
         @printf("# %s took %.0f s\n", s, t)
