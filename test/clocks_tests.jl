@@ -613,6 +613,25 @@ function mask_counts(fs::FieldSet{T,D}, s, plan, r, box) where {T,D}
     return evaluated, filled, last(fill_back(prim))
 end
 
+# How a fast stage's blocks are shared over the threads. A split worse than
+# the best one only costs time, which no other test would notice.
+@testset "A balanced split has the smallest busiest range" begin
+    # The best over every way of cutting `w` into at most `p` ranges.
+    best(w, p) = p == 1 || length(w) <= 1 ? sum(w; init=0) :
+                 minimum(max(sum(w[1:i]), best(w[(i + 1):end], p - 1)) for i in 1:length(w))
+    for w in ([5, 5, 5, 5], [0, 0, 7, 1, 1, 9, 0, 2], [0, 0, 0], [3], [1, 9, 1, 1, 1, 1]),
+        p in (1, 2, 3, 5, 9)
+
+        chunks = TreeAMR.balanced_chunks(w, p)
+        @test length(chunks) <= p && reduce(vcat, chunks) == eachindex(w)
+        @test maximum(r -> sum(w[r]), chunks) == best(w, p)
+    end
+    @test isempty(TreeAMR.balanced_chunks(Int[], 3))
+    # Many small ones come out even to within one of them.
+    w = [mod(7i, 17) + 1 for i in 1:800]
+    @test maximum(r -> sum(w[r]), TreeAMR.balanced_chunks(w, 64)) <= cld(sum(w), 64) + 17
+end
+
 @testset "The work of a step" begin
     # What decides whether subcycling is worth running on a mesh.
     # The report's numbers are what a user decides by, so they are pinned: in
@@ -623,6 +642,17 @@ end
         w = subcycle_work(plan)
         @test w.evaluated == sum(w -> length(w.evaluate), plan.stages)
         @test w.ideal_evaluated == 4 * (length(plan.slow) + 2 * length(plan.fast))
+        # On one thread the busiest has it all, every own point of a launch
+        # over the whole mesh counted; on many it has at least an even share.
+        one, many = subcycle_work(plan; threads=1), subcycle_work(plan; threads=8)
+        own = statelength(fs) ÷ fs.nvars
+        @test one.busiest_evaluated == w.evaluated - length(plan.stages[1].evaluate) + own
+        @test one.global_busiest_evaluated == 8own
+        @test (one.busiest_filled, one.global_busiest_filled) == (w.filled, w.global_filled)
+        @test many.evaluated == one.evaluated
+        @test one.busiest_evaluated / 8 <= many.busiest_evaluated < one.busiest_evaluated / 4
+        @test one.busiest_filled / 8 <= many.busiest_filled < one.busiest_filled
+        @test_throws "at least 1" subcycle_work(plan; threads=0)
     end
     @tier :gate @testset "The nested mesh evaluates 0.70 of global stepping" begin
         forest = nested_forest(16)

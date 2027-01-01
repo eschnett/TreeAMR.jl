@@ -226,9 +226,15 @@ region a KernelAbstractions CPU launch runs on the launching task, so a
 kernel launched from `f` runs on the chunk's owner and nowhere else.
 Inside a caller's own threaded region, where `@threads` cannot nest, the
 chunks run one after another on the calling task.
+
+    owner_foreach(f, chunks::Vector{UnitRange{Int}})
+
+The same over other ranges, at most one per thread, which a part of the
+mesh is split into where ownership would leave threads idle
+([`balanced_chunks`](@ref)).
 """
-function owner_foreach(f, n::Integer)
-    chunks = threadchunks(n)
+owner_foreach(f, n::Integer) = owner_foreach(f, threadchunks(n))
+function owner_foreach(f, chunks::Vector{UnitRange{Int}})
     if length(chunks) <= 1 || ccall(:jl_in_threaded_region, Cint, ()) != 0
         for (c, range) in enumerate(chunks)
             f(c, range)
@@ -240,6 +246,43 @@ function owner_foreach(f, n::Integer)
     end
     return nothing
 end
+
+"""
+    balanced_chunks(weights, p) -> Vector{UnitRange{Int}}
+
+`eachindex(weights)` split into at most `p` contiguous ranges whose largest
+total weight is as small as contiguous ranges allow: one range per thread,
+for work that [`threadchunks`](@ref) would split unevenly because few
+blocks have any. A function of the weights and `p` alone. Every range but
+the last is as long as that bound lets it be.
+"""
+function balanced_chunks(weights::Vector{Int}, p::Integer)
+    isempty(weights) && return UnitRange{Int}[]
+    # Bisection for the least bound on a range's weight that `p` ranges keep.
+    lo, hi = max(maximum(weights), cld(sum(weights), p)), sum(weights)
+    while lo < hi
+        mid = (lo + hi) ÷ 2
+        length(bounded_chunks(weights, mid)) <= p ? (hi = mid) : (lo = mid + 1)
+    end
+    return bounded_chunks(weights, lo)
+end
+
+# `eachindex(weights)` in ranges as long as `bound` on their weight allows.
+function bounded_chunks(weights::Vector{Int}, bound::Int)
+    chunks = UnitRange{Int}[]
+    start, total = 1, 0
+    for (i, w) in enumerate(weights)
+        if total + w > bound
+            push!(chunks, start:(i - 1))
+            start, total = i, 0
+        end
+        total += w
+    end
+    return push!(chunks, start:length(weights))
+end
+
+# No split of its own: a pass goes by owner.
+const BY_OWNER = UnitRange{Int}[]
 
 # A CPU launch of the kernel object `k` over `ndrange` with the arguments
 # `args`, whose workgroup is a leading slab of `front(ndrange)` that fits the

@@ -534,40 +534,65 @@ end
         @test unify!(copy(x), fs, s, nothing) == unify!(copy(x), fs, s)
     end
 
-    # On a device the copies launch flat, and CI has none.
-    @tier :gate @testset "The device's form of the copies gives the same" begin
-        y, z = fill(-5.0, length(x)), fill(-5.0, length(x))
-        for points in (plan.slow, nothing)
+    # On a device a stage is one launch over a list of its points, and CI has
+    # none. An entry names its point by one number, which `own_index` has to
+    # take apart again.
+    @testset "The list a device launches over holds the points, each once" begin
+        for points in (plan.slow, w.evaluate)
+            list = TreeAMR.point_list(points.batches, points.extents, nblocks(fs))
+            at = TreeAMR.ListedPoints(list, TreeAMR.LinearShape((points.extents..., nblocks(fs))))
+            a = statearray(zeros(statelength(fs)), fs)
+            for n in eachindex(list)
+                i, j, b = own_index(at, (n,))
+                a[i, j, :, b] .+= 1
+            end
+            @test vec(a) == members(points) && length(list) == length(points)
+            # The copies in the device's form.
+            listed = typeof(points)(ntuple(fieldcount(typeof(points))) do i
+                name = fieldname(typeof(points), i)
+                name === :list ? list : getfield(points, name)
+            end...)
+            y, z = fill(-5.0, length(x)), fill(-5.0, length(x))
             combine_points!(y, fs, points, x, (0.5, k1))
-            TreeAMR.run_combination!(z, fs, points, CPU(), x, ((0.5, k1),); flat=true)
+            TreeAMR.run_combination!(z, fs, listed, CPU(), x, ((0.5, k1),); flat=true)
             @test y == z
         end
     end
 
-    # Ownership and the workgroup are invisible in a result. A run that
-    # skipped a box would leave `NaN`; one on another thread only costs time,
-    # and a workgroup that followed the thread count or left a partial one
-    # would change the last bit of a `cos` on some machines.
-    @testset "Each box is launched once, by its owner, in whole rows" begin
-        points = plan.stages[2].evaluate
+    # The split over the threads and the workgroup are invisible in a result.
+    # A run that skipped a piece would leave `NaN`, one launched twice costs
+    # time, and a workgroup that followed the thread count or left a partial
+    # one would change the last bit of a `cos` on some machines.
+    @testset "Each box is launched once, in whole rows, on $threads threads" for
+            threads in (1, 3, 64)
+        whole = plan.stages[2].evaluate
+        pieces, shares = TreeAMR.box_pieces(whole.batches, length(whole), threads)
+        points = typeof(whole)(ntuple(fieldcount(typeof(whole))) do i
+            name = fieldname(typeof(whole), i)
+            name === :pieces ? pieces : name === :shares ? shares : getfield(whole, name)
+        end...)
         calls, lock_ = [], ReentrantLock()
         record(at, a; ndrange, workgroupsize) =
-            @lock lock_ push!(calls, (Threads.threadid(), at, ndrange, workgroupsize))
-        nb = nblocks(fs)
-        TreeAMR.owner_batches!(record, points, nb, (), (), (0,))
-        chunks = TreeAMR.threadchunks(nb)
-        first_thread = length(chunks) == 1 ? Threads.threadid() :
-                       Threads.threadpoolsize(:interactive) + 1
-        seen = [zeros(Int, length(b.blocks)) for b in points.batches]
-        for (thread, at, ndrange, wg) in calls
-            i = findfirst(b -> b.blocks === at.blocks, points.batches)
-            run = at.offset .+ (1:last(ndrange))
-            seen[i][run] .+= 1
-            @test Base.front(ndrange) == points.batches[i].boxlen
-            @test all(b -> b in chunks[thread - first_thread + 1], at.blocks[run])
+            @lock lock_ push!(calls, (at, ndrange, workgroupsize))
+        TreeAMR.share_pieces!(record, points, (), (), (0,))
+        @test 1 <= length(shares) <= threads
+        @test reduce(vcat, shares) == eachindex(pieces)
+        a = statearray(zeros(statelength(fs)), fs)
+        for (at, ndrange, wg) in calls
+            @test ndrange == (at.len..., 1)
             @test all(iszero, ndrange .% wg) && all(isone, Base.tail(wg)) && first(wg) != 2
+            for I in CartesianIndices(at.len)
+                i, j, b = own_index(at, (Tuple(I)..., 1))
+                a[i, j, :, b] .+= 1
+            end
         end
-        @test all(all(==(1), n) for n in seen)
+        @test vec(a) == members(whole)
+        # A piece is small, so the shares come out even.
+        loads = [sum(i -> prod(pieces[i].len), r) for r in shares]
+        largest = maximum(at -> prod(at.len), pieces)
+        layer = maximum(at -> prod(Base.front(at.len)), pieces)
+        @test threads == 1 || largest <= max(layer, cld(length(whole), 3threads))
+        @test maximum(loads) <= cld(length(whole), threads) + largest
     end
 
     # The points are block numbers and unchecked indices: used on another

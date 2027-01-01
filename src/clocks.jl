@@ -499,6 +499,8 @@ function partial_schedule(s::S, unify, phase1, phase2, selfimage,
         end
         lo <= length(stages) && push!(stagegroups, lo:length(stages))
     end
+    splits = phase_splits(backend, [reduce(vcat, [stages[i].locals for i in r])
+                                    for r in stagegroups], nleaves(s.forest))
     # Of one slot in the full schedule's order, which is all a batch keeps.
     regions = reduce(vcat, after)
     bp = s.boundaryplan
@@ -508,7 +510,29 @@ function partial_schedule(s::S, unify, phase1, phase2, selfimage,
              unified, first_phase, kept2[keep], s.levels[keep], regions, bplan, stages,
              stagegroups, s.stateunify, s.glueplan,
              part_groups(backend, s.selfimage, selfimage), s.stateselfimage, s.parities,
-             s.axis, s.means, s.chart)
+             s.axis, s.means, s.chart, splits)
+end
+
+# How the threads share each phase of a partial fill on the CPU: as evenly in
+# points written as whole blocks allow, where a split by owner would give a
+# fast stage's blocks, consecutive on the curve, to few of them ("Two clocks"
+# in CODE.md). On a device, and on one thread, there is nothing to share.
+function phase_splits(backend::Backend, phases, nb::Int)
+    backend isa CPU && Threads.nthreads() > 1 || return Vector{UnitRange{Int}}[]
+    return [balanced_chunks(filled_weights(groups, nb), Threads.nthreads())
+            for groups in phases]
+end
+
+# The points that each block's transfers in `groups` write.
+function filled_weights(groups, nb::Int)
+    weights = zeros(Int, nb)
+    for g in groups
+        n = prod(boxsize(g))
+        for b in tohost(g.targetblocks)
+            weights[b] += n
+        end
+    end
+    return weights
 end
 
 # --- The plan --------------------------------------------------------------------
@@ -518,16 +542,70 @@ end
 
 The boxes of one shape in a [`PointSet`](@ref TreeAMR.PointSet): box `n`
 is the `boxlen` points of local block `blocks[n]` from its own point
-`firsts[n]` on, as [`map_blocks!`](@ref) numbers a block's own points. One
-kernel launch covers a batch, as it does a [`BoundaryBatch`](@ref
-TreeAMR.BoundaryBatch). `blocks` is non-decreasing, so that the boxes of
-one thread's blocks are one run of it. The arrays are on the field set's
-backend.
+`firsts[n]` on, as [`map_blocks!`](@ref) numbers a block's own points.
+`blocks` is non-decreasing. The lists are on the host: what a launch reads
+is made from them.
 """
-struct PointBatch{D,VB<:AbstractVector{Int32},VF<:AbstractVector{NTuple{D,Int32}}}
+struct PointBatch{D}
     boxlen::NTuple{D,Int}
-    blocks::VB
-    firsts::VF
+    blocks::Vector{Int32}
+    firsts::Vector{NTuple{D,Int32}}
+end
+
+"""
+    BoxPoints{D}
+
+A box of a [`PointSet`](@ref TreeAMR.PointSet), or some layers of one along
+its last dimension, which one launch on the CPU covers: the `len` points of
+block `block` from its own point `first` on. [`own_index`](@ref) takes the
+block and the first point from it. They are values, not entries of a list
+that the kernel reads at every point, which keeps PoCL from vectorizing a
+light kernel and made the integrator's combinations four times as slow.
+"""
+struct BoxPoints{D}
+    block::Int
+    first::NTuple{D,Int}
+    len::NTuple{D,Int}
+end
+
+# The boxes of `batches` in pieces for `threads` threads, and the even split
+# of the pieces over the threads. A piece is at most a third of a thread's
+# share, or one layer of its box: so the shares come out even where a thread
+# has few blocks, and a thread that is done can take over a piece of another's.
+# Smaller ones helped an expensive kernel little and slowed a cheap one, whose
+# launches contend for a lock ("The CPU backend" in CODE.md). The pieces are
+# in the order of their blocks, as what a fill writes is split.
+function box_pieces(batches::Vector{PointBatch{D}}, npoints::Int, threads::Int) where {D}
+    most = cld(npoints, 3threads)
+    pieces = BoxPoints{D}[]
+    for batch in batches, (b, f) in zip(batch.blocks, batch.firsts)
+        len, first_ = batch.boxlen, map(Int, f)
+        layers = threads == 1 ? len[D] : max(1, most ÷ prod(Base.front(len)))
+        for o in 0:layers:(len[D] - 1)
+            push!(pieces, BoxPoints{D}(Int(b), Base.setindex(first_, first_[D] + o, D),
+                                       Base.setindex(len, min(layers, len[D] - o), D)))
+        end
+    end
+    sort!(pieces; by=p -> (p.block, p.first))
+    return pieces, balanced_chunks([prod(p.len) for p in pieces], threads)
+end
+
+# The points of `batches` as linear indices into `(extents..., nb)`, block by
+# block and each box along its first dimension first: what a device launches
+# over.
+function point_list(batches::Vector{PointBatch{D}}, extents::NTuple{D,Int}, nb::Int) where {D}
+    prod(Int, extents) * nb <= typemax(Int32) || throw(ArgumentError(
+        "a stage's points are listed for the device by 32-bit indices, which cannot " *
+        "number the points of $nb blocks of $extents. Use larger blocks or a smaller " *
+        "mesh per device."))
+    boxes = [(b, f, batch.boxlen) for batch in batches for (b, f) in zip(batch.blocks,
+                                                                         batch.firsts)]
+    index = LinearIndices((extents..., nb))
+    list = Int32[]
+    for (b, f, len) in sort!(boxes), I in CartesianIndices(len)
+        push!(list, index[ntuple(d -> f[d] + I[d] - 1, Val(D))..., b])
+    end
+    return list
 end
 
 """
@@ -538,11 +616,21 @@ TreeAMR.PointBatch)es, one per shape. `whole` says that it holds every
 primary of the mesh, for which one launch over every block serves as well.
 `length` is its number of points. The boxes name blocks by number, so the
 set belongs to its forest's leaves as they were.
+
+What runs on a part of the mesh comes with it. On the CPU that is the boxes
+cut into `pieces` ([`BoxPoints`](@ref TreeAMR.BoxPoints)), and the `shares`
+of them that the threads begin with, which depend on the thread count, as
+the boxes do not. On a device it is `list`, the points one by one as linear
+indices of the `extents` and the block.
 """
-struct PointSet{D,PB<:PointBatch{D},F<:Forest{D}}
+struct PointSet{D,F<:Forest{D},VL<:AbstractVector{Int32}}
     whole::Bool
     npoints::Int
-    batches::Vector{PB}
+    batches::Vector{PointBatch{D}}
+    pieces::Vector{BoxPoints{D}}
+    shares::Vector{UnitRange{Int}}
+    list::VL
+    extents::NTuple{D,Int}
     forest::F
     generation::Int
 end
@@ -557,18 +645,20 @@ function PointSet(backend::Backend, forest::Forest{D}, set::BlockSets{D},
         push!(blocks, b)
         push!(firsts, ntuple(d -> Int32(first(box[d]) - G[d]), Val(D)))
     end
-    PB = PointBatch{D,typeof(todevice(backend, Int32[0])),
-                    typeof(todevice(backend, [ntuple(_ -> Int32(0), Val(D))]))}
     # Sorted by shape, so that the order is not the dictionary's.
-    batches = PB[PB(shape, todevice(backend, byshape[shape][1]),
-                    todevice(backend, byshape[shape][2]))
-                 for shape in sort!(collect(keys(byshape)))]
-    return PointSet{D,PB,typeof(forest)}(iswhole(set, primaries), npoints(set), batches,
-                                         forest, generation(forest))
+    batches = [PointBatch{D}(shape, byshape[shape]...) for shape in sort!(collect(keys(byshape)))]
+    whole, n = iswhole(set, primaries), npoints(set)
+    extents = ntuple(_ -> forest.N + 1, Val(D))
+    none = BoxPoints{D}[], UnitRange{Int}[]
+    pieces, shares = backend isa CPU && !whole ? box_pieces(batches, n, Threads.nthreads()) :
+                     none
+    list = todevice(backend, backend isa CPU || whole ? Int32[] :
+                             point_list(batches, extents, length(set)))
+    return PointSet{D,typeof(forest),typeof(list)}(whole, n, batches, pieces, shares, list,
+                                                   extents, forest, generation(forest))
 end
 
 nboxes(p::PointSet) = sum(b -> length(b.blocks), p.batches; init=0)
-launches(p::PointSet) = p.whole ? 1 : length(p.batches)
 
 """
     StageWork{D}
@@ -922,10 +1012,15 @@ struct SubcycleWork
     global_filled::Int
     global_launches::Int
     ideal_evaluated::Int
+    threads::Int
+    busiest_evaluated::Int
+    busiest_filled::Int
+    global_busiest_evaluated::Int
+    global_busiest_filled::Int
 end
 
 """
-    subcycle_work(plan::SubcyclePlan) -> SubcycleWork
+    subcycle_work(plan::SubcyclePlan; threads) -> SubcycleWork
 
 **Experimental.** What one subcycled step of `plan` costs, in counts: the
 points the right-hand side is evaluated at (`evaluated`), the ghosts and
@@ -940,14 +1035,26 @@ and `ideal_evaluated` that of two clocks without an overlap, each point
 at its own step only: what no plan of these clocks can beat. The printed
 form is a table of all of them.
 
+On the CPU the threads wait for the busiest one at the end of every stage
+and of every phase of a fill. `busiest_evaluated` and `busiest_filled` are
+what it computes and fills, added up over the step for `threads` threads,
+and `global_busiest_evaluated` and `global_busiest_filled` the same for
+global stepping. Their ratios are what to expect of the time on that many
+threads. A launch over the whole mesh counts every copy of a shared point
+there, since it computes them all. `threads` is the number Julia runs with
+unless given, so a laptop can ask for a node's; for a plan on a device,
+which has no such split, it is 1.
+
 These are counts and not times. An expensive right-hand side goes with
 `evaluated`, a cheap one with `filled`, and `launches` matters on a device
 where blocks are few.
 """
-function subcycle_work(p::SubcyclePlan)
+function subcycle_work(p::SubcyclePlan;
+                       threads::Integer=p.schedule.backend isa CPU ? Threads.nthreads() : 1)
+    threads >= 1 || throw(ArgumentError("threads must be at least 1, got $threads"))
     stages = [(; w.calculation, w.half, w.stage, w.time, evaluated=length(w.evaluate),
                filled=filled_points(w.schedule),
-               launches=launches(w.evaluate) + fill_launches(w.schedule),
+               launches=1 + fill_launches(w.schedule),
                boxes=nboxes(w.evaluate)) for w in p.stages]
     steps = length(p.fast) == 0 ? 1 : 2
     n = steps * p.nstages
@@ -955,8 +1062,33 @@ function subcycle_work(p::SubcyclePlan)
                         sum(w -> w.filled, stages; init=0),
                         sum(w -> w.launches, stages; init=0), n * p.nprimaries,
                         n * filled_points(p.schedule), n * (1 + fill_launches(p.schedule)),
-                        p.nstages * (2 * length(p.fast) + length(p.slow)))
+                        p.nstages * (2 * length(p.fast) + length(p.slow)), threads,
+                        sum(w -> busiest(w.evaluate, threads), p.stages; init=0),
+                        sum(w -> busiest(w.schedule, threads, w.schedule !== p.schedule),
+                            p.stages; init=0),
+                        n * busiest(p.clocks.forest, threads),
+                        n * busiest(p.schedule, threads, false))
 end
+
+# The most points one of `threads` threads has: in a launch over the whole mesh,
+# in the even split of a set's pieces, and added up over a fill's phases, `split`
+# evenly or by owner.
+busiest(forest::Forest{D}, threads::Integer) where {D} =
+    (forest.N + 1)^D * cld(nleaves(forest), threads)
+function busiest(p::PointSet, threads::Integer)
+    p.whole && return busiest(p.forest, threads)
+    pieces, shares = box_pieces(p.batches, length(p), Int(threads))
+    return heaviest([prod(at.len) for at in pieces], shares)
+end
+function busiest(s::GhostSchedule, threads::Integer, split::Bool)
+    nb = nleaves(s.forest)
+    return sum(s.grouplocals; init=0) do groups
+        weights = filled_weights(groups, nb)
+        heaviest(weights, split ? balanced_chunks(weights, threads) :
+                          [equalsplit(nb, Int(threads), i) for i in 1:threads])
+    end
+end
+heaviest(weights, chunks) = maximum(r -> sum(view(weights, r); init=0), chunks; init=0)
 
 function Base.show(io::IO, ::MIME"text/plain", w::SubcycleWork)
     line(xs...) = println(io, rpad(xs[1], 22), rpad(xs[2], 9),
@@ -973,6 +1105,11 @@ function Base.show(io::IO, ::MIME"text/plain", w::SubcycleWork)
          percent(w.filled, w.global_filled), percent(w.launches, w.global_launches), "")
     print(io, "without overlap, ", percent(w.ideal_evaluated, w.global_evaluated),
           " of the evaluations")
+    w.threads > 1 && print(io, "\non ", w.threads, " threads the busiest has ",
+                           percent(w.busiest_evaluated, w.global_busiest_evaluated),
+                           " of what it evaluates in global stepping, and ",
+                           percent(w.busiest_filled, w.global_busiest_filled),
+                           " of what it fills")
 end
 Base.show(io::IO, w::SubcycleWork) =
     print(io, "SubcycleWork(evaluated ", percent(w.evaluated, w.global_evaluated),

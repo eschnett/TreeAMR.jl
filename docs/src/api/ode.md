@@ -78,5 +78,6 @@ map_points!
 own_index
 combine_points!
 poison!
-TreeAMR.BatchPoints
+TreeAMR.BoxPoints
+TreeAMR.ListedPoints
 ```
