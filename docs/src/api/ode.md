@@ -79,6 +79,7 @@ state, and `unify!` gives the copies of shared points their values.
 ```@docs
 map_points!
 own_index
+own_row
 combine_points!
 poison!
 TreeAMR.BoxPoints

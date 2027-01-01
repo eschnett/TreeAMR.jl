@@ -91,7 +91,7 @@ public Communicator, SerialCommunicator, commrank, commsize, allgather, allgathe
 
 # Two clocks (M27), experimental
 export BlockClocks, SubcyclePlan, StageWork, subcycle_work
-export map_points!, own_index, combine_points!, poison!
+export map_points!, own_index, own_row, combine_points!, poison!
 
 # Folds over points (M15)
 export mesh_fold, block_fold, Sum, Max, Min, addto

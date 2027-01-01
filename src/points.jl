@@ -44,6 +44,38 @@ and `I` is that already.
 @inline own_index(at::ListedPoints, I::Tuple{Integer}) =
     linear_position(at.shape, @inbounds at.list[I[1]])
 
+"""
+    own_row(at, I, n) -> UnitRange
+
+**Experimental.** The own indices along the first dimension that the launch
+covers in the row of the point a [`map_points!`](@ref) kernel is at: `1:n` on
+the whole mesh, `n` being the points of a block's whole row, and the box's
+part of it on a stage's. `at` and `I` are as for [`own_index`](@ref).
+
+It is for a kernel that evaluates several neighboring points at once, in
+SIMD lanes. Such a kernel works at the first point of each group only, so
+the groups have to be counted from the start of this row, and a row can be
+shorter than a group:
+
+```julia
+J = @index(Global, NTuple)
+I, row = own_index(at, J), own_row(at, J, size(du, 1))
+i = I[1] - first(row)                       # 0 at the row's first point
+```
+
+Counted from the block's first point, a group whose leader lies outside the
+box would be left out, and `du` there would keep an earlier stage's value
+without an error. On a device a launch is a list of points, in which no
+neighbor follows a point for sure: a row is the point itself.
+"""
+@inline own_row(::Nothing, I::Tuple, n::Integer) = 1:Int(n)
+@inline own_row(at::BoxPoints, I::Tuple, n::Integer) =
+    at.first[1]:(at.first[1] + at.len[1] - 1)
+@inline function own_row(at::ListedPoints, I::Tuple, n::Integer)
+    i = Int(own_index(at, I)[1])
+    return i:i
+end
+
 # --- Checks -------------------------------------------------------------------
 
 # The points a right-hand side is evaluated at, which is what a stage stands
@@ -273,6 +305,9 @@ function f!(du, u, p, t, on=nothing)
     unify!(du, p.fs, p.schedule, on)
 end
 ```
+
+A kernel that takes several points of a row at once also needs
+[`own_row`](@ref).
 
 A stage of the whole mesh is the launch `map_blocks!` makes, and
 `workgroupsize` is for it alone. Any other is one launch over a list of the

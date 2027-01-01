@@ -7072,8 +7072,12 @@ argument, `on`: a stage of the plan, or `nothing` for the whole mesh.
 `at` as its first argument, which `own_index` turns into the point. On
 `nothing` each is the ordinary function, so the global path runs and
 compiles what it did. `combine_points!` is the integrator's part, `y = x +
-Σ a k` on a set of points. Four rules:
+Σ a k` on a set of points. Five rules:
 
+- *A kernel in SIMD lanes counts its groups from `own_row`.* It works at the
+  first point of each group of `W` along a row, and on a stage a row begins
+  wherever a box does. Counted from the block's first point, groups whose
+  first point is not in the box are left out, silently.
 - *The box list decides which points are computed*, not the kernel, so a
   kernel never sees an input that its stage did not fill. Every other point
   of the working array is stale.
