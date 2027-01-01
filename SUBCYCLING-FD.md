@@ -565,6 +565,7 @@ the schedule, the clocks and the plan, then continue.
 
 ### FD7 — More than two clocks
 
+Design for eight or more step sizes from the start, not for three.
 The same rule applied recursively, as in
 [SUBCYCLING.md](SUBCYCLING.md#one-coarse-step-on-the-leaves): each half of
 a fast step is itself a slow step of the next clock, and must also supply
@@ -599,13 +600,15 @@ numbers.
   its spinning holes across a rotating seam. A plan would
   have to follow turned and interpolated glues and stage A backwards.
   Undecided whether that comes before more clocks.
-- **Where the step lives. (proposed)** Put one step function into TreeAMR,
-  `two_clock_step!(u, stepper, f!, p, t, H; limiter)`, and no time loop.
-  Both ports recommend it. The same 70 lines serve both applications
-  unchanged, they interpret the plan and would change with it in FD7 and
-  FD8, and TreeAMR's tests hold a version already. It bends the rule that
-  integrators stay outside, so it is Erik's decision. IMEXRungeKutta knows
-  no mesh and would need all of it as callbacks.
+- **Where the step lives.** Outside TreeAMR for now (Erik's decision).
+  `two_clock_step!` is written for two step sizes, and deep hierarchies may
+  end up with eight or more. Each application keeps its copy until FD7 has
+  settled what a step on many clocks looks like.
+- **What a plan for many clocks looks like.** The same holds for what
+  TreeAMR exports already: `BlockClocks`' `fast`, which is true or false,
+  `plan.slow`, `plan.half` and `plan.fast`, and a stage's `calculation` and
+  `half` all say "two". They stay experimental, and FD7 should settle them
+  before a release that applications build on.
 - **Names, before a release. (proposed)** `StageWork` becomes
   `SubcycleStage`, `public` and not exported, since no application spells
   it. `poison!` is not exported, since only the step calls it.

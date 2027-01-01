@@ -9060,6 +9060,10 @@ The design as it stands is "Two clocks" in [CODE.md](CODE.md#two-clocks).
     run.
   - *Not covered*: the ball, rotating seams and MPI, which a plan refuses;
     several holes; a mesh that regrids often.
+  - *Where the step function lives.* Both ports, and Claude, recommended
+    moving it into TreeAMR. Erik decided against it for now (2027-01-01): it
+    is a temporary function, since in the end there may be deep hierarchies
+    with eight or more step sizes.
 
 *Rejected: rebuilding the fast stages from the slow step's derivatives*,
 which saves the slow side of the overlap (0.66 of the evaluations for
