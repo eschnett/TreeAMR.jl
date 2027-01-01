@@ -192,7 +192,9 @@ forest, each with its own schedule.
     for a second-order-in-space application — which is what a default of
     2 used to hide.
 
-**Bounded operators.** `bounded = true` makes the inter-grid operators
+**Bounded operators.** They compare values, so they are for real element
+types only: a schedule for a complex or vector-valued set refuses them.
+`bounded = true` makes the inter-grid operators
 create no new extrema. With the conservative family, allowed at
 `prolongation = 3` or `1`, a ghost filled across a coarse-fine face, or a
 child made by [`regrid!`](@ref), lies between the smallest and the

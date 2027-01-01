@@ -37,6 +37,7 @@ milestones were planned in, and the list below is in execution order.
   - [M25 — Chart components across sets and glues](#m25--chart-components-across-sets-and-glues)
   - [M26 — Checkpoints back in TreeAMR](#m26--checkpoints-back-in-treeamr)
   - [M27 — Time subcycling for finite differences and hydro](#m27--time-subcycling-for-finite-differences-and-hydro)
+  - [M28 — Complex and vector-valued fields](#m28--complex-and-vector-valued-fields)
 
 ## Milestones
 
@@ -732,3 +733,9 @@ test cases.
 *Done when* steps 1–5 pass and the existing global-step tests still
 pass. More clocks, regridding and [OLDG coupling](OLDG-SUBCYCLING.md)
 are follow-up work.
+
+### M28 — Complex and vector-valued fields
+
+Done (2027-01-01), not yet released. The design is *Complex and
+vector-valued sets* under "Precision" in [CODE.md](CODE.md#precision); the
+record is in [HISTORY.md](HISTORY.md#m28--complex-and-vector-valued-fields).

@@ -554,6 +554,9 @@ the one that says why.
 - **No subcycling**, and **a regrid moves a block by at most one
   level**; after `regrid!` callers rebuild the schedule and `reinit!`
   ("Regridding").
+- **Only stored values are in a set's element type `T`** (M28): weights,
+  factors, positions and points are in `floattype(T)`, buffers and
+  accumulators in `T` ("Precision").
 - **KernelAbstractions from the start.** Don't write plain nested loops
   for cell work in `src/`; host-side driver logic stays ordinary Julia,
   threaded via `threading.jl`.
