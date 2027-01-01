@@ -14,6 +14,12 @@
 # norm: an L2 norm would dilute an error confined to the change of clock,
 # and `v` is the one that a wrong neighbor's value reaches first.
 # `TREEAMR_SHOW_ERRORS=1` prints the measured errors and rates.
+#
+# The second half holds the step that computes each stage on part of the
+# mesh only, against this reference. One file, so that the two share what
+# they compile, which is nearly all of the time they take; for the same
+# reason the quick tier runs the 2D cases, whose code the package image has
+# a part of, and the gate tier those in 1D and 3D.
 
 # Global stepping as a step function for `evolve`: the fast calculation
 # everywhere, which is two steps of `H/2`.
@@ -22,10 +28,10 @@ global_step(c, u, t, H) = fast_candidate(c.f!, u, c.p, t, H, c.tab)
 # The negative control for accuracy: a fast calculation that holds the
 # slow points at their values of the start of the slow step, as if the
 # slow side had not moved, instead of evolving them alongside.
-struct FrozenSlow{F,P,A}
-    f!::F
-    p::P
-    keepfast::A
+struct FrozenSlow
+    f!::Any
+    p::Any
+    keepfast::Any
 end
 
 function frozen_rhs!(du, u, q, t)
@@ -40,14 +46,6 @@ frozen_step(c, u, t, H) =
                        fast_candidate(frozen_rhs!, u, FrozenSlow(f!, p, c.keepfast),
                                       t, H, tab),
                    c, u, t, H)
-
-# The primaries of a set as an array indexed as `retained_fast` returns.
-function primaries(fs::FieldSet{T,D}) where {T,D}
-    mask = primary_mask(fs)
-    return [isprimary(mask, Tuple(I)..., b)
-            for I in CartesianIndices(ntuple(_ -> fs.forest.N + 1, D)), _ in 1:1,
-                b in 1:nblocks(fs)]
-end
 
 # A clock per own point: that of the block it is stored on.
 own_clock(fs::FieldSet{T,D}, fast) where {T,D} =
@@ -81,14 +79,14 @@ end
     # Its kernel is `@inbounds` and reads two points either side: with
     # `G = 1` it would read another variable's values and stay in bounds
     # of the array.
-    forest, _ = clock_forest(Val(1), 8; refined=false, region=central_box)
-    fs = FieldSet(forest, 2; G=1, centering=vertexcentered(1))
+    forest, _ = clock_forest(Val(2), 8; refined=false, region=central_box)
+    fs = FieldSet(forest, 2; G=1, centering=vertexcentered(2))
     p = WaveProblem(fs, GhostSchedule(fs, Operators(prolongation=4, restriction=4)))
     u = zeros(statelength(fs))
-    @test_throws "G >= 2" wave_rhs4!(similar(u), u, p, 0.0)
+    @test_throws "G >= 2" clocked_wave4!(similar(u), u, p, 0.0)
 end
 
-@testset "A point keeps the fast calculation where any block holding it is fast, in 1D by hand" begin
+@tier :gate @testset "A point keeps the fast calculation where any block holding it is fast, in 1D by hand" begin
     # Guards the reference's own selection, against masks written out: the
     # blocks beside the fast ones keep `F` on the shared plane and nowhere
     # else, through the periodic wrap too, and not across an outer face.
@@ -109,7 +107,7 @@ end
     @test retained_fast(vertex_set(outer), clocks) == expect(fast, low, slow, slow)
 end
 
-@tier_each (D == 3 ? :gate : :quick) @testset "Copies agree on their clock, and a primary on a slow block keeps the fast one: D=$D" for D in 1:3
+@tier_each (D == 2 ? :quick : :gate) @testset "Copies agree on their clock, and a primary on a slow block keeps the fast one: D=$D" for D in 1:3
     # The failure mode is asking the block that holds the primary, which
     # is right wherever levels decide and wrong on a uniform mesh, where
     # the primary of a shared point is chosen by position and can be the
@@ -136,7 +134,9 @@ end
     end
 end
 
-@tier_each (D == 3 ? :gate : :quick) @testset "The plan keeps the fast calculation where the reference does: D=$D" for D in 1:3
+@tier :gate @testset "The plan keeps the fast calculation where the reference does: D=$D" for D in 1:3
+    # (In the quick tier the partial step's comparison with the reference
+    # needs the two to agree.)
     # Two independent answers to one question: the plan reads who holds a
     # copy off stage 0's transfers, the reference off the points' integer
     # places. A plan that keeps the wrong calculation at a few points is
@@ -164,7 +164,7 @@ end
     end
 end
 
-@tier_each (D == 3 ? :gate : :quick) @testset "The step keeps F or C whole, also where the primary's block is slow: D=$D" for D in 1:3
+@tier_each (D == 2 ? :quick : :gate) @testset "The step keeps F or C whole, also where the primary's block is slow: D=$D" for D in 1:3
     # A step that mixes the two (`u` of one calculation and `v` of the
     # other), or that reads the choice off the wrong copy, is still of the
     # right order, so no convergence test sees it. Every copy is compared
@@ -201,12 +201,12 @@ end
     # The abscissae of the fast calculation are the half steps', not the
     # slow step's. A wrong one is invisible in an autonomous equation.
     # Dyadic `t` and `H`, so that the times are exact.
-    forest, fast = clock_forest(Val(1), 8; refined=true, region=central_box)
+    forest, fast = clock_forest(Val(2), 8; refined=true, region=central_box)
     w = wave_clocks(forest, fast; order=2)
     times = Float64[]
     recorded!(du, u, p, t) = (push!(times, t); w.f!(du, u, p, t))
     c = TwoClocks(recorded!, w.p, fast)
-    u = unified_state(packet_exact((1,), 1.0, 0.0, 0.0), w.p.fs, w.p.schedule)
+    u = unified_state(packet_exact((1, 1), 1.0, 0.0, 0.0), w.p.fs, w.p.schedule)
     reference_step(c, u, 3.0, 2.0^-6)
     @test (times .- 3.0) .* 2^6 == [0, 1//2, 1//2, 1,                # C
                                     0, 1//4, 1//4, 1//2,             # F, first half
@@ -216,7 +216,7 @@ end
     @test (times .- 3.0) .* 2^6 == [0, 1, 1//2, 0, 1//2, 1//4, 1//2, 1, 3//4]
 end
 
-@testset "One clock is global stepping: D=$D, refined=$refined" for D in (1, 2),
+@tier_each (D == 2 ? :quick : :gate) @testset "One clock is global stepping: D=$D, refined=$refined" for D in (1, 2),
                                                                     refined in (false, true)
     # With every block fast the slow step must be two global RK4 steps,
     # with every block slow one. Against the same stage arithmetic that is
@@ -248,10 +248,6 @@ end
         @test all(>(1e-3), variable_maxima(w .- u, fs))
     end
 end
-
-# The rates of a study: `errs` holds a tuple of errors per resolution,
-# and the result a vector of rates per error.
-column_rates(errs) = [halving_rates(getindex.(errs, i)) for i in eachindex(first(errs))]
 
 # The errors in time of `step` on one mesh after `t1`, for each number of
 # steps in `counts`: the maxima of `u` and `v` over the points that keep
@@ -293,7 +289,7 @@ end
 # range (rates 3.77, 3.90, 3.95, 3.98 from there on).
 const TIME_COUNTS = (32, 64, 128)
 
-@tier_each (order == 2 ? :gate : :quick) @testset "Fourth order in time on a fixed mesh: D=$D, Laplacian of order $order, refined=$refined" for
+@tier_each (D == 2 && order == 4 ? :quick : :gate) @testset "Fourth order in time on a fixed mesh: D=$D, Laplacian of order $order, refined=$refined" for
         D in (1, 2), order in (2, 4), refined in (true, false)
     # The claim that matters most, freed of the spatial error: as `H → 0`
     # on one mesh the step converges to the solution of the same
@@ -314,18 +310,20 @@ const TIME_COUNTS = (32, 64, 128)
     @test all(frozen[end] .> 1e4 .* errs[end])
 end
 
-@testset "The order in time is the tableau's: $name" for (name, tab, order) in
+@tier_each (order == 3 ? :quick : :gate) @testset "The order in time is the tableau's: $name" for (name, tab, order) in
         (("Kutta's 3/8 rule", RK38_TABLEAU, 4), ("SSPRK33", SSPRK33_TABLEAU, 3))
     # Guards a step that is right for the classical method only, whose
     # stages each read one earlier derivative: these read several.
-    c, u0, reference, t1 = time_study(Val(1); order=4, refined=true, tab=tab)
+    c, u0, reference, t1 = time_study(Val(2); order=4, refined=true, tab=tab)
     rates = column_rates(time_errors(reference_step, c, u0, reference, t1, TIME_COUNTS))
     showerrors() && println("$name: rates $rates")
     @test all(r -> all(≈(order; atol=0.15), r), rates)
 end
 
-@tier_each (D == 2 && order == 2 ? :gate : :quick) @testset "Joint refinement keeps the Laplacian's order: D=$D, order $order, refined=$refined" for
+@tier :gate @testset "Joint refinement keeps the Laplacian's order: D=$D, order $order, refined=$refined" for
         D in (1, 2), order in (2, 4), refined in (true, false)
+    # (The quick tier runs it with the step on parts of the mesh, whose
+    # errors are the same, below.)
     # `h` and `H` halve together, so an order lost at the change of clock
     # is the study's order. Both ways across it: in 1D a packet that
     # starts on the slow side and ends on the fast one, then the reverse;
@@ -354,20 +352,237 @@ end
     end
 end
 
-@testset "A slow side held still loses convergence under joint refinement" begin
+@tier :gate @testset "A slow side held still loses convergence under joint refinement: D=$D" for D in 1:2
     # The control of the testset above: its numbers can fail. With the
     # slow points frozen during the fast steps the error does not shrink
     # at all, on the refined mesh and on the uniform one: a neighbor late
     # by `O(H)` puts an error `O(H/h²)` into the Laplacian beside the
     # change of clock, in as many steps as there are.
     for refined in (true, false)
-        rs = [packet_errors(Val(1), N; order=4, refined=refined, n=(1,), s0=0.0, κ=2.0,
-                            t_end=0.5, step=frozen_step) for N in (16, 32, 64)]
+        rs = [packet_errors(Val(D), N; order=4, refined=refined, n=ntuple(_ -> 1, D),
+                            s0=(D == 1 ? 0.0 : 0.1), κ=(D == 1 ? 2.0 : 1.0),
+                            t_end=(D == 1 ? 0.5 : 0.55), step=frozen_step)
+              for N in (D == 1 ? (16, 32, 64) : (8, 16, 32))]
         errs = [(r.u, r.v) for r in rs]
         rates = column_rates(errs)
         showerrors() && println("jointly, frozen, refined=$refined: errors $errs ",
                                 "rates $rates")
         @test all(r -> all(<(0.5), r), rates)
         @test all(>(0.01), last(errs))
+    end
+end
+
+# --- The step on parts of the mesh -------------------------------------------
+#
+# `partial_step`, which computes each stage only where its plan says, through
+# the functions of `src/points.jl`. What it must give is `reference_step`,
+# which shares with it the right-hand side's kernel and the order of the
+# additions. The two agree bit for bit on the laptop; the tests ask for
+# roundoff, since a box and a whole block have different workgroups ("The CPU
+# backend" in CODE.md). They run with poisoning on: whatever the plan says is
+# not read is `NaN`, so a point left out cannot pass as a plausible number.
+
+# The face kinds with the hook each is run with.
+const PARTIAL_FACES = ((:periodic, nothing, nothing), (:reflecting, nothing, nothing),
+                       (:outflow, nothing, nothing), (:outer, moving_hook, nothing),
+                       (:outer, wall_hook, WALL_RATE), (:outer, relative_hook, nothing),
+                       (:mixed, moving_hook, nothing))
+
+@testset "A step on part of the mesh is the reference's" begin
+    # A stage that misses a point, takes a ghost of an earlier stage, or is
+    # handed the wrong time gives a number that is only slightly off. Each
+    # face kind fills its ghosts by another path (transfers through the wrap,
+    # mirrored ones, one-sided ones, the hook after phase 1, before stage 0 at
+    # a prescribed wall, after a prolongation in the relative form), and each
+    # is cut down on its own. The four meshes: one refined region, three
+    # levels, the change of clock a block away from the change of spacing, and
+    # none of spacing at all.
+    @tier_each (D == 2 && order == 4 ? :quick : :gate) @testset "every kind of face: D=$D, Laplacian of order $order" for
+            D in 1:3, order in (2, 4)
+        for (kind, hook, rate) in PARTIAL_FACES, name in (:box, :levels, :apart, :uniform)
+            check_partial_step(D, name, kind; hook=hook, rate=rate, order=order,
+                               N=D == 3 ? 4 : 8)
+        end
+    end
+end
+
+@testset "The step holds six state vectors with RK4, for any tableau what it needs" begin
+    # A tableau whose stages read several derivatives needs them kept, and
+    # one kept too short a time is overwritten by a finite number that
+    # poisoning does not see. Six for RK4 is the design's claim.
+    for (tab, vectors) in ((RK4_TABLEAU, 6), (SSPRK33_TABLEAU, 6), (RK38_TABLEAU, 7)),
+        name in (:levels, :apart, :uniform)
+        @test statevectors(check_partial_step(2, name, :mixed; tab=tab,
+                                              hook=moving_hook)) == vectors
+    end
+end
+
+# A right-hand side given the wrong time, the start of the slow step's.
+struct LateRHS{F}
+    f!::F
+    t::Float64
+end
+(f::LateRHS)(du, u, p, t, on=nothing) = f.f!(du, u, p, f.t, on)
+
+@testset "Poisoning finds a reach declared too small, and times matter" begin
+    # The controls of the comparisons above. With the reach one too small a
+    # stage reads points no transfer filled; without poisoning the result is
+    # finite and wrong, which is what makes the option worth having. And a
+    # stage given another time than its own is seen.
+    forest, fast = clock_case(2, :box; N=8, clock_faces(2, :outer)...)
+    c = forced_clocks(forest, fast.(forest.leaves); order=4, hook=moving_hook)
+    fs, schedule = c.p.fs, c.p.schedule
+    u = unified_state((x, v) -> v + sinpi(2 * x[1] + 0.3), fs, schedule)
+    t, H = 0.3, 0.4 * spacing(forest, 0)
+    w = reference_step(c, u, t, H)
+    step(c; kw...) = partial_step(PartialClocks(c, fast; kw...), u, t, H)
+    n = count(isnan, statearray(step(c; reach=1, poison=true), fs) .* primaries(fs))
+    showerrors() && println("reach one too small: $n of $(length(u)) values NaN")
+    @test n > 0
+    off = step(c; reach=1)
+    @test !any(isnan, off) && maximum(abs, off .- w) > 1e-6
+    @test step(c; reach=2) == step(c; reach=2, poison=true)
+    late = step(TwoClocks(LateRHS(c.f!, t), c.p, c.keepfast, c.tab); reach=2)
+    @test maximum(abs, late .- w) > 1e-6
+end
+
+@testset "One clock is global stepping on parts of the mesh too" begin
+    # Every stage is then the whole mesh, launched as an ordinary right-hand
+    # side: two steps of `H/2` where every block is fast, one of `H` where
+    # none is, against the stage arithmetic of the reference alone.
+    forest, _ = clock_case(2, :box; N=8, clock_faces(2, :mixed)...)
+    parity = [EvenParity, (OddParity, EvenParity)]
+    # Without a second calculation to share the first derivative, and without
+    # its result, four vectors do.
+    for (isfast, nsteps) in ((true, 2), (false, 1))
+        c = forced_clocks(forest, fill(isfast, nleaves(forest)); order=4, hook=moving_hook,
+                          parity=parity)
+        p = PartialClocks(c, _ -> isfast; reach=2, poison=true)
+        fs, schedule = c.p.fs, c.p.schedule
+        u = unified_state((x, v) -> v + sinpi(2 * x[1] + 0.3), fs, schedule)
+        t, H = 0.25, 2.0^-7
+        w = partial_step(p, u, t, H)
+        for i in 0:(nsteps - 1)
+            u = rk_step(c.f!, u, c.p, t + i * H / nsteps, H / nsteps, c.tab)
+        end
+        @test w == unify!(u, fs, schedule)
+        @test statevectors(p) == 4
+    end
+end
+
+@tier_each (D == 2 && refined ? :quick : :gate) @testset "Many steps on parts of the mesh keep the rates: D=$D, refined=$refined" for
+        D in 1:2, refined in (true, false)
+    # An error at the change of clock too small for the comparison of two
+    # steps would add up over a run. The fourth-order Laplacian, whose
+    # spatial error hides least, at the reference's resolutions.
+    Ns = D == 1 ? (16, 32, 64) : (8, 16, 32)
+    region = D == 1 ? central_box : central_ell
+    study = Base.inferencebarrier(packet_errors)
+    rs = [study(Val(D), N; order=4, refined=refined, n=ntuple(_ -> 1, D), s0=0.1,
+                κ=(D == 1 ? 2.0 : 1.0), t_end=(D == 1 ? 0.5 : 0.55), region=region,
+                step=partial_step,
+                prepare=(c, fast, reach) -> PartialClocks(c, fast; reach=reach)) for N in Ns]
+    @test all(r.unified for r in rs)
+    rates = column_rates([(r.u, r.v) for r in rs])
+    showerrors() && println("partial, many steps, D=$D refined=$refined: ",
+                            "$([(r.u, r.v) for r in rs]) rates $rates")
+    @test all(r -> all(≈(4; atol=0.15), r), rates)
+end
+
+@testset "The operations on a stage's points" begin
+    forest, fast = clock_case(2, :box; N=8, clock_faces(2, :periodic)...)
+    fs, s = clock_set(forest, 2, 4)
+    clocks = BlockClocks(forest; fast=fast)
+    plan = SubcyclePlan(fs, s, clocks; tableau=RK4_TABLEAU, reach=2)
+    w = plan.stages[end]
+    # Which own points a set holds, as a state.
+    function members(points)
+        a = statearray(zeros(statelength(fs)), fs)
+        for batch in points.batches, (b, o) in zip(batch.blocks, batch.firsts)
+            a[ntuple(d -> o[d] .+ (0:(batch.boxlen[d] - 1)), ndims(a) - 2)..., :, b] .= 1
+        end
+        return vec(a)
+    end
+    x, k1, k2 = (sin.(q .* (1:statelength(fs))) for q in (1.3, 0.7, 2.1))
+
+    # A combination that wrote outside its points would overwrite the other
+    # calculation's result, in the vector they share.
+    @testset "A combination writes its points and no others" begin
+        for (on, points) in ((plan.slow, plan.slow), (w, w.evaluate), (w.value, w.value))
+            y, on_ = fill(-5.0, length(x)), members(points) .== 1
+            @test 0 < count(on_) < length(x)
+            combine_points!(y, fs, on, x, (0.5, k1), (-2, k2))
+            @test y == ifelse.(on_, (x .+ 0.5 .* k1) .+ -2.0 .* k2, -5.0)
+            combine_points!(y, fs, on, y, (3, k1))       # in place
+            @test y == ifelse.(on_, ((x .+ 0.5 .* k1) .+ -2.0 .* k2) .+ 3.0 .* k1, -5.0)
+            combine_points!(y, fs, on, k2)               # a copy
+            @test y == ifelse.(on_, k2, -5.0)
+        end
+        @test combine_points!(similar(x), fs, nothing, x, (0.5, k1)) == x .+ 0.5 .* k1
+    end
+
+    # Values outside `value` are stale or `NaN` in a stage's state, and must
+    # not reach the working array.
+    @testset "A stage's scatter copies the values it needs" begin
+        fill!(fs.work, NaN)
+        scatter!(fs, x, w)
+        @test isequal(gather!(similar(x), fs), ifelse.(members(w.value) .== 1, x, NaN))
+        @test unify!(copy(x), fs, s, w) == x             # a stage unifies nothing
+        @test unify!(copy(x), fs, s, nothing) == unify!(copy(x), fs, s)
+    end
+
+    # On a device the copies launch flat, and CI has none.
+    @tier :gate @testset "The device's form of the copies gives the same" begin
+        y, z = fill(-5.0, length(x)), fill(-5.0, length(x))
+        for points in (plan.slow, nothing)
+            combine_points!(y, fs, points, x, (0.5, k1))
+            TreeAMR.run_combination!(z, fs, points, CPU(), x, ((0.5, k1),); flat=true)
+            @test y == z
+        end
+    end
+
+    # Ownership and the workgroup are invisible in a result. A run that
+    # skipped a box would leave `NaN`; one on another thread only costs time,
+    # and a workgroup that followed the thread count or left a partial one
+    # would change the last bit of a `cos` on some machines.
+    @testset "Each box is launched once, by its owner, in whole rows" begin
+        points = plan.stages[2].evaluate
+        calls, lock_ = [], ReentrantLock()
+        record(at, a; ndrange, workgroupsize) =
+            @lock lock_ push!(calls, (Threads.threadid(), at, ndrange, workgroupsize))
+        nb = nblocks(fs)
+        TreeAMR.owner_batches!(record, points, nb, (), (), (0,))
+        chunks = TreeAMR.threadchunks(nb)
+        first_thread = length(chunks) == 1 ? Threads.threadid() :
+                       Threads.threadpoolsize(:interactive) + 1
+        seen = [zeros(Int, length(b.blocks)) for b in points.batches]
+        for (thread, at, ndrange, wg) in calls
+            i = findfirst(b -> b.blocks === at.blocks, points.batches)
+            run = at.offset .+ (1:last(ndrange))
+            seen[i][run] .+= 1
+            @test Base.front(ndrange) == points.batches[i].boxlen
+            @test all(b -> b in chunks[thread - first_thread + 1], at.blocks[run])
+            @test all(iszero, ndrange .% wg) && all(isone, Base.tail(wg)) && first(wg) != 2
+        end
+        @test all(all(==(1), n) for n in seen)
+    end
+
+    # The points are block numbers and unchecked indices: used on another
+    # mesh they are in bounds or not, and wrong either way.
+    @testset "Points of another mesh, set or schedule are refused" begin
+        du = zeros(statelength(fs))
+        @test_throws "planned from another schedule" fill_ghosts!(
+            fs, GhostSchedule(fs, s.operators), w)
+        other, _ = clock_case(2, :box; N=8, clock_faces(2, :periodic)...)
+        fsother, _ = clock_set(other, 2, 4)
+        @test_throws "a different forest" scatter!(fsother, x, w)
+        cells = FieldSet{Float64}(forest, 2; G=2)
+        @test_throws "vertex-centered in every" map_points!(clocked_wave_kernel!, cells, w)
+        line = FieldSet{Float64}(Forest((4,); N=8), 2; G=2, centering=vertexcentered(1))
+        @test_throws "points in 2 dimensions" combine_points!(du, line, w, du)
+        @test_throws DimensionMismatch combine_points!(du[1:4], fs, w, du)
+        refine!(forest, forest.leaves[1])
+        @test_throws "the forest changed since these points were planned" scatter!(fs, x, w)
+        @test_throws "Rebuild the schedule" combine_points!(du, fs, plan.fast, du)
     end
 end

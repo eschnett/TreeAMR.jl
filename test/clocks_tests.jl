@@ -12,8 +12,10 @@ using TreeAMR: PointSet, write_box, stencilorder, BOUNDED_POINTVALUE, batch_regi
 
 using Random: Xoshiro, shuffle
 
-const CLOCK_RK4 = (; A=[0 0 0 0; 1//2 0 0 0; 0 1//2 0 0; 0 0 1 0],
-                   b=[1//6, 1//3, 1//3, 1//6], c=[0, 1//2, 1//2, 1])
+# Of one type whatever the numbers, so that one oracle is compiled.
+clock_tableau(A, b, c) = (; A=Rational{Int}.(A), b=Rational{Int}.(b), c=Rational{Int}.(c))
+const CLOCK_RK4 = clock_tableau([0 0 0 0; 1//2 0 0 0; 0 1//2 0 0; 0 0 1 0],
+                                [1//6, 1//3, 1//3, 1//6], [0, 1//2, 1//2, 1])
 
 # --- The oracle ---------------------------------------------------------------
 
@@ -151,10 +153,16 @@ end
 Check every stage of the plan of `fs` with `clocks` against the oracle, and
 return the plan, the points it evaluates and those the oracle does.
 """
-function check_plan(fs::FieldSet, schedule, fast, tableau, reach; hook=nothing)
-    plan = SubcyclePlan(fs, schedule, BlockClocks(fs.forest; fast=fast); tableau=tableau,
-                        reach=reach)
-    C, F = kept_fast(fs, fast)
+check_plan(fs::FieldSet, schedule, fast, tableau, reach; hook=nothing) =
+    check_plan(fs, schedule, SubcyclePlan(fs, schedule, BlockClocks(fs.forest; fast=fast);
+                                          tableau=tableau, reach=reach),
+               kept_fast(fs, fast)..., tableau, hook)
+
+# Apart from the above, so that it is compiled once, whatever function says
+# which blocks are fast and whichever hook runs.
+function check_plan(fs::FieldSet, schedule, plan::SubcyclePlan, C, F, @nospecialize(tableau),
+                    @nospecialize(hook))
+    reach = plan.reach
     check_kept(fs, plan, C, F)
 
     # Whichever hook runs, the plan has what it reads, and it has little more
@@ -196,20 +204,24 @@ end
 
 function check_points(fs::FieldSet, w::StageWork, prim, K, V)
     n, v = cover(w.evaluate, fs), cover(w.value, fs)
-    @test all(<=(1), n) && all(<=(1), v)                # disjoint boxes
-    @test all(n .<= prim) && all(v .<= prim)            # of primaries
-    @test length(w.evaluate) == sum(n) && length(w.value) == sum(v)
-    @test w.evaluate.whole == (n == prim) && w.value.whole == (v == prim)
     batches = w.evaluate.batches
-    @test all(b -> issorted(b.blocks), batches) && allunique(map(b -> b.boxlen, batches))
-    @test all(K .<= n)
-    @test all(V .<= v)
+    # Evaluated outside `@test`, as in `check_fills`.
+    checks = (; disjoint=all(<=(1), n) && all(<=(1), v), primaries=all(n .<= prim) && all(v .<= prim),
+              counted=length(w.evaluate) == sum(n) && length(w.value) == sum(v),
+              whole=w.evaluate.whole == (n == prim) && w.value.whole == (v == prim),
+              sorted=all(b -> issorted(b.blocks), batches) &&
+                     allunique(map(b -> b.boxlen, batches)),
+              evaluated=all(K .<= n), value=all(V .<= v))
+    failed = [name for (name, ok) in pairs(checks) if !ok]
+    @test failed == Symbol[]
     return sum(n)
 end
 
 # Each stage's schedule is an ordinary one, and fills everything the stage
 # reads from the values the plan says it needs: with every other one `NaN`,
-# the ghosts come out as the full fill's, bit for bit.
+# the ghosts come out as the full fill's, bit for bit. The conditions are
+# evaluated outside `@test`, which is compiled anew for the types in it: a
+# schedule's cost five seconds.
 function check_fills(fs::FieldSet, schedule, plan::SubcyclePlan, @nospecialize(hook))
     u = statevector(fs)
     u .= sin.(1.3 .* eachindex(u))              # no value like another
@@ -218,12 +230,15 @@ function check_fills(fs::FieldSet, schedule, plan::SubcyclePlan, @nospecialize(h
     full = copy(fs.work)
     for w in plan.stages
         part = w.schedule
-        @test typeof(part) === typeof(schedule)
+        sametype = typeof(part) === typeof(schedule)
+        @test sametype
         groups = copy(part.unify)
         append!(groups, part.phase1)
         foreach(g -> append!(groups, g), part.phase2)
-        @test all(g -> !isempty(g.targetblocks) && issorted(g.targetblocks), groups)
-        @test reduce(vcat, map(collect, part.stagegroups)) == eachindex(part.stages)
+        sortedgroups = all(g -> !isempty(g.targetblocks) && issorted(g.targetblocks), groups)
+        everystage = reduce(vcat, map(collect, part.stagegroups)) == eachindex(part.stages)
+        @test sortedgroups
+        @test everystage
         known = fill(NaN, length(u))
         U, A = statearray(u, fs), statearray(known, fs)
         v, G = cover(w.value, fs), fs.G
@@ -232,15 +247,19 @@ function check_fills(fs::FieldSet, schedule, plan::SubcyclePlan, @nospecialize(h
             v[p...] == 1 && (A[I] = U[I])
         end
         refill!(fs, known, part, hook)
-        @test unread_or_equal(fs.work, full, read_from(cover(w.evaluate, fs), plan.reach))
+        filled = unread_or_equal(fs.work, full, read_from(cover(w.evaluate, fs), plan.reach))
+        @test filled
     end
     return nothing
 end
 
+# The fill is hidden from inference: for a hook of unknown type it would be
+# compiled for every form a hook has, nine seconds of a run.
 function refill!(fs::FieldSet, u, schedule, @nospecialize(hook))
     fill!(fs.work, NaN)
     scatter!(fs, u)
-    hook === nothing ? fill_ghosts!(fs, schedule) : fill_ghosts!(fs, schedule; boundary=hook)
+    refill = Base.inferencebarrier(fill_ghosts!)
+    hook === nothing ? refill(fs, schedule) : refill(fs, schedule; boundary=hook)
     return fs
 end
 
@@ -250,69 +269,26 @@ unread_or_equal(a::Array{T,M}, b::Array{T,M}, near) where {T,M} =
         !near[ntuple(d -> I[d], Val(M - 2))..., I[M]] || isequal(a[I], b[I])
     end
 
-# --- Meshes ------------------------------------------------------------------------
-
-# `roots^D` roots with the ones at the centre refined `levels` times about
-# it, each level's region a block smaller than the one before.
-function clock_forest(D; N, roots=4, levels=1, center=0.5, faces...)
-    forest = Forest(ntuple(_ -> roots, D); N=N, extents=ntuple(_ -> (0.0, 1.0), D), faces...)
-    for l in 1:levels
-        half = 1 / roots / 2^(l - 1)
-        refine!(forest, filter(forest.leaves) do k
-                    level(k) == l - 1 &&
-                        all(e -> abs(sum(e) / 2 - center) < half, block_extent(forest, k))
-                end)
-        balance!(forest)
-    end
-    return forest
-end
-
-all_sides(D, x) = ntuple(_ -> (x, x), D)
-clock_faces(D, kind) = kind === :periodic ? (; periodic=ntuple(_ -> true, D)) :
-                       kind === :reflecting ? (; reflecting=all_sides(D, true)) :
-                       kind === :outflow ? (; outflow=all_sides(D, true)) :
-                       kind === :outer ? (;) :
-                       # The downstream's: mirrors below, outer faces above.
-                       (; reflecting=ntuple(_ -> (true, false), D))
-
-function clock_set(forest::Forest{D}, G, p; bounded=false) where {D}
-    parity = any(!=((false, false)), forest.reflecting) ?
-             [EvenParity, ntuple(d -> d == 1 ? OddParity : EvenParity, D)] : nothing
-    fs = FieldSet{Float64}(forest, 2; G=G, centering=vertexcentered(D), parity=parity)
-    return fs, GhostSchedule(fs, Operators(; prolongation=p, restriction=p, bounded=bounded))
-end
-
-# The four kinds of mesh, each with its clocks: one refined region, fast;
-# three levels, the refined two fast; a refined region with the roots around
-# it fast as well, so that the clock changes a block away from the change of
-# spacing; and a uniform mesh, its central roots fast.
-function clock_case(D, name; N, faces...)
-    levels, center, rim = name === :box ? (1, 0.5, 0.0) : name === :levels ? (2, 0.5, 0.0) :
-                          name === :apart ? (1, 0.375, 0.3) : (0, 0.5, 0.2)
-    forest = clock_forest(D; N=N, levels=levels, center=center, faces...)
-    fast(k) = level(k) > 0 ||
-              all(e -> abs(sum(e) / 2 - center) < rim, block_extent(forest, k))
-    return forest, fast
-end
-
 const RELATIVE_HOOK = CellBoundary(Relative(AllVariables(x -> (1 + sum(x), 2 + sum(x)))))
 
 @testset "Clocks" begin
     # A slow block beside a coarser fast one would leave the shared point to
     # the slow calculation on the block with the smaller spacing, and the
     # mask of kept points assumes it never happens.
-    @testset "A block slower than a coarser block it touches is refused" begin
-        f = clock_forest(1; N=4)
+    # In 2D in the quick tier, here and below, since the package image holds
+    # the 2D schedule's code and not the 1D one's.
+    @tier_each (D == 2 ? :quick : :gate) @testset "A block slower than a coarser block it touches is refused: D=$D" for D in 1:2
+        f = clock_forest(D; N=4)
         @test_throws "is slow but touches the coarser fast block" BlockClocks(
             f; fast=k -> level(k) == 0)
         # Across a corner only, and across a periodic wrap only.
-        f = Forest((3, 3); N=4, extents=((0.0, 1.0), (0.0, 1.0)))
+        f = Forest(ntuple(_ -> 3, D); N=4, extents=ntuple(_ -> (0.0, 1.0), D))
         refine!(f, [f.leaves[1]])
-        at(k, x) = all(d -> block_extent(f, k)[d][1] ≈ x[d] / 3, 1:2)
-        corner = only(k for k in f.leaves if level(k) == 0 && at(k, (1, 1)))
+        middle(k) = all(e -> e[1] ≈ 1 / 3, block_extent(f, k))
+        corner = only(k for k in f.leaves if level(k) == 0 && middle(k))
         @test_throws "smaller step" BlockClocks(f; fast=isequal(corner))
         for (periodic, refused) in ((true, true), (false, false))
-            f = Forest((4,); N=4, periodic=(periodic,))
+            f = Forest(ntuple(_ -> 4, D); N=4, periodic=ntuple(_ -> periodic, D))
             refine!(f, [f.leaves[1]])
             last_root = f.leaves[end]
             if refused
@@ -375,12 +351,13 @@ const RELATIVE_HOOK = CellBoundary(Relative(AllVariables(x -> (1 + sum(x), 2 + s
         @test_throws "rotating seam" SubcyclePlan(
             rs, GhostSchedule(rs, ops), BlockClocks(seam; fast=k -> true);
             tableau=CLOCK_RK4, reach=1)
-        apart = Forest((4,); N=4, comm=PartitionCommunicator(0, 2))
+        apart = Forest((4, 4); N=4, comm=PartitionCommunicator(0, 2))
         @test_throws "distributed between ranks" BlockClocks(apart; fast=k -> true)
     end
 end
 
-# One dimension's kernels are what the time goes to.
+# One dimension's kernels are what the time goes to: the package image has
+# the 2D schedule's.
 plan_tier(D) = D == 2 ? :quick : :gate
 
 @testset "The points of each stage" begin
@@ -444,12 +421,12 @@ plan_tier(D) = D == 2 ? :quick : :gate
     @testset "Every explicit tableau has its own stages" begin
         forest, fast = clock_case(2, :box; N=8, clock_faces(2, :periodic)...)
         fs, s = clock_set(forest, 2, 4)
-        midpoint = (; A=[0 0; 1//2 0], b=[0, 1], c=[0, 1//2])
-        dense = (; A=[0 0 0 0; 1//3 0 0 0; -1//3 1 0 0; 1 -1 1 0],
-                 b=[1//8, 3//8, 3//8, 1//8], c=[0, 1//3, 2//3, 1])
-        embedded = (; A=[0 0 0 0; 1//2 0 0 0; 0 3//4 0 0; 2//9 1//3 4//9 0],
-                    b=[2//9, 1//3, 4//9, 0], c=[0, 1//2, 3//4, 1])
-        late = (; A=fill(0, 1, 1), b=[1], c=[1//2])
+        midpoint = clock_tableau([0 0; 1//2 0], [0, 1], [0, 1//2])
+        dense = clock_tableau([0 0 0 0; 1//3 0 0 0; -1//3 1 0 0; 1 -1 1 0],
+                              [1//8, 3//8, 3//8, 1//8], [0, 1//3, 2//3, 1])
+        embedded = clock_tableau([0 0 0 0; 1//2 0 0 0; 0 3//4 0 0; 2//9 1//3 4//9 0],
+                                 [2//9, 1//3, 4//9, 0], [0, 1//2, 3//4, 1])
+        late = clock_tableau(fill(0, 1, 1), [1], [1//2])
         for (tableau, n, stages) in ((midpoint, 5, 2), (dense, 11, 4), (embedded, 8, 3),
                                      (late, 3, 1))
             plan, evaluated, exact = check_plan(fs, s, fast, tableau, (2, 2))
@@ -489,17 +466,24 @@ plan_tier(D) = D == 2 ? :quick : :gate
     # position, so asking its block for the clock would keep the slow result
     # of a point the fast block holds, and the fast block would read a value
     # that is not its own calculation's.
-    @testset "A shared point whose primary is on the slow block keeps the fast result" begin
+    @tier_each (D == 2 ? :quick : :gate) @testset "A shared point whose primary is on the slow block keeps the fast result: D=$D" for D in 1:2
         N = 4
-        forest = Forest((4,); N=N, periodic=(true,))
+        forest = Forest(ntuple(_ -> 4, D); N=N, periodic=ntuple(_ -> true, D),
+                        extents=ntuple(_ -> (0.0, 1.0), D))
         fs, s = clock_set(forest, 1, 2)
-        plan = SubcyclePlan(fs, s, BlockClocks(forest; fast=in(forest.leaves[2:3]));
-                            tableau=CLOCK_RK4, reach=1)
-        @test isprimary(primary_mask(fs), N + 1, 1) && isprimary(plan.retained, N + 1, 1)
-        @test cover(plan.fast, fs)[N + 2, 1] == 1 && cover(plan.slow, fs)[N + 2, 1] == 0
+        # The two middle roots along dimension 1, whatever the others.
+        middle(k) = 0.25 < sum(first(block_extent(forest, k))) / 2 < 0.75
+        plan = SubcyclePlan(fs, s, BlockClocks(forest; fast=middle); tableau=CLOCK_RK4,
+                            reach=1)
+        own(i) = (i, ntuple(_ -> 2, D - 1)..., 1)               # of the first root
+        stored(i) = (i + 1, ntuple(_ -> 3, D - 1)..., 1)
+        fast, slow = cover(plan.fast, fs), cover(plan.slow, fs)
+        @test isprimary(primary_mask(fs), own(N + 1)...) && isprimary(plan.retained, own(N + 1)...)
+        @test fast[stored(N + 1)...] == 1 && slow[stored(N + 1)...] == 0
         # And the one below it on the slow block keeps the slow result.
-        @test !isprimary(plan.retained, N, 1) && cover(plan.slow, fs)[N + 1, 1] == 1
-        @test length(plan.fast) == 2N + 1 && length(plan.slow) == 2N - 1
+        @test !isprimary(plan.retained, own(N)...) && slow[stored(N)...] == 1
+        @test length(plan.fast) == (2N + 1) * (4N)^(D - 1)
+        @test length(plan.slow) == (2N - 1) * (4N)^(D - 1)
     end
 
     @testset "The plan of one clock is ordinary steps of the whole mesh" begin
@@ -522,9 +506,9 @@ plan_tier(D) = D == 2 ? :quick : :gate
     # The order of a schedule's groups is a dictionary's, and the order marks
     # are found in depends on the thread count: neither may show in the
     # boxes, or a run would launch different ones each time.
-    @testset "The boxes are a function of the set they cover" begin
+    @tier_each (D == 2 ? :quick : :gate) @testset "The boxes are a function of the set they cover: D=$D" for D in 1:3
         rng = Xoshiro(1)
-        for D in 1:3, _ in 1:20
+        for _ in 1:20
             boxes = Box{D}[ntuple(D) do _
                                a = rand(rng, 1:8)
                                a:min(9, a + rand(rng, 0:5))
@@ -536,6 +520,8 @@ plan_tier(D) = D == 2 ? :quick : :gate
             singles = shuffle(rng, [map(i -> i:i, Tuple(I)) for I in points])
             @test disjoint_boxes(singles) == out
         end
+    end
+    @testset "A plan does not depend on the order of its schedule's groups" begin
         forest, fast = clock_case(2, :levels; N=8, clock_faces(2, :mixed)...)
         clocks = BlockClocks(forest; fast=fast)
         plans = map((false, true)) do reversed
@@ -552,10 +538,10 @@ end
 # --- The work table ---------------------------------------------------------------
 
 # The mesh of `bench/nested.jl`: a reflecting octant, each level an eighth
-# of the one below it, about the origin.
-function nested_forest(N)
-    forest = Forest((4, 4, 4); N=N, reflecting=ntuple(_ -> (true, false), 3),
-                    extents=ntuple(_ -> (0.0, 32.0), 3))
+# of the one below it, about the origin. In 2D the quadrant of the same.
+function nested_forest(N; D=3)
+    forest = Forest(ntuple(_ -> 4, D); N=N, reflecting=ntuple(_ -> (true, false), D),
+                    extents=ntuple(_ -> (0.0, 32.0), D))
     for l in 1:3
         refine!(forest, filter(k -> level(k) == l - 1 &&
                                     all(e -> e[2] <= 32 / 2^l, block_extent(forest, k)),
@@ -629,7 +615,16 @@ end
 
 @testset "The work of a step" begin
     # What decides whether subcycling is worth running on a mesh.
-    @testset "The nested mesh evaluates 0.70 of global stepping" begin
+    # The report's numbers are what a user decides by, so they are pinned: in
+    # 2D, and in the gate tier on the mesh the design was judged on.
+    @testset "The nested mesh in 2D evaluates less than global stepping" begin
+        fs, s, plan, r = ratios(nested_forest(16; D=2), 2, 4, 3)
+        @test r == (0.655, 0.6961, 0.7442)
+        w = subcycle_work(plan)
+        @test w.evaluated == sum(w -> length(w.evaluate), plan.stages)
+        @test w.ideal_evaluated == 4 * (length(plan.slow) + 2 * length(plan.fast))
+    end
+    @tier :gate @testset "The nested mesh evaluates 0.70 of global stepping" begin
         forest = nested_forest(16)
         fs, s, plan, r = ratios(forest, 3, 6, 3)
         @test nblocks(fs) == 232

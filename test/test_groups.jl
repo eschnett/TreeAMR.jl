@@ -17,7 +17,7 @@ const TEST_HELPERS = ["oracles.jl", "ghost_oracles.jl", "wave.jl", "subcycle.jl"
                       "helpers/regrid_exchange.jl", "helpers/state.jl",
                       "helpers/walls.jl", "helpers/patch.jl", "helpers/glue.jl",
                       "helpers/ball.jl", "helpers/seam.jl", "helpers/pending.jl",
-                      "helpers/tables.jl", "helpers/checkpoint.jl"]
+                      "helpers/tables.jl", "helpers/clocks.jl", "helpers/checkpoint.jl"]
 
 # Every test file in the order a single process runs them, each a
 # `testfile`: its seconds at one thread, the first tier that runs it,
@@ -34,7 +34,9 @@ const TEST_HELPERS = ["oracles.jl", "ghost_oracles.jl", "wave.jl", "subcycle.jl"
 # checkpoint files (M26), `group_tests` and `seam_stencil_tests` are
 # from the same run of the gate on 2026-12-19 (eschnett/TreeAMR.jl#98,
 # 4aaaa1c), where the last two, weighted 20 and 228, took 245 and 365 s
-# and made the longest groups.
+# and made the longest groups. `clocks_tests` and `subcycle_tests` are
+# scaled from the laptop's times after they lost testsets to the gate tier
+# and gained the step on parts of the mesh (2026-12-31).
 seconds(quick, gate) = tier_runs(:gate) ? gate : quick
 
 const TEST_FILES = [testfile("tree_tests", seconds(25, 18)),
@@ -73,10 +75,10 @@ const TEST_FILES = [testfile("tree_tests", seconds(25, 18)),
                     testfile("bounded_tests", 153, :gate),
                     testfile("staggered_conservative_tests", seconds(31, 45)),
                     testfile("relative_tests", seconds(9, 28)),
-                    testfile("clocks_tests", seconds(45, 100)),
+                    testfile("clocks_tests", seconds(20, 100)),
                     testfile("wave_tests", seconds(44, 40)),
                     testfile("wave_cell_tests", seconds(5, 40)),
-                    testfile("subcycle_tests", seconds(46, 59)),
+                    testfile("subcycle_tests", seconds(40, 136)),
                     testfile("unified_tests", seconds(54, 61)),
                     testfile("burgers_tests", seconds(39, 56)),
                     testfile("imex_tests", 25, :gate),
