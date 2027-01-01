@@ -59,6 +59,10 @@ const RK4_TABLEAU = ExplicitTableau([0 0 0 0; 1//2 0 0 0; 0 1//2 0 0; 0 0 1 0],
 # is nonzero, where the classical method has only the subdiagonal.
 const RK38_TABLEAU = ExplicitTableau([0 0 0 0; 1//3 0 0 0; -1//3 1 0 0; 1 -1 1 0],
                                      [1//8, 3//8, 3//8, 1//8], [0, 1//3, 2//3, 1])
+# The explicit midpoint rule, whose first weight is zero, and Euler's
+# method, which has one stage.
+const MIDPOINT_TABLEAU = ExplicitTableau([0 0; 1//2 0], [0, 1], [0, 1//2])
+const EULER_TABLEAU = ExplicitTableau(zeros(Int, 1, 1), [1], [0])
 # Shu and Osher's third-order method.
 const SSPRK33_TABLEAU = ExplicitTableau([0 0 0; 1 0 0; 1//4 1//4 0],
                                         [1//6, 1//6, 2//3], [0, 1, 1//2])
@@ -489,7 +493,7 @@ function PartialClocks(c::TwoClocks, fast; reach, poison=false)
     vector(needed) = needed ? statevector(fs) : similar(statevector(fs), 0)
     return PartialClocks(c.f!, c.p, plan, tab, poison, vector(any(!isempty, reads)),
                          vector(any(w -> w.calculation !== :fast, stages)),
-                         vector(any(w -> w.half == 1, stages)),
+                         vector(any(w -> w.half == 2, stages)),
                          [vector(true) for _ in holds], register, reads)
 end
 

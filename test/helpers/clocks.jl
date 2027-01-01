@@ -97,7 +97,8 @@ function compare_steps(c::TwoClocks, p::PartialClocks, what)
     @test all(<(450 * eps(T)), d)                # false for a NaN too
     @test unified
     # On a mesh this small the earlier stages may cover it: in 3D at `N = 4`
-    # four of eleven are on a part.
-    @test count(w -> !w.evaluate.whole, p.plan.stages) >= 4
+    # four of RK4's eleven are on a part.
+    stages = p.plan.stages
+    @test count(w -> !w.evaluate.whole, stages) >= (length(stages) == 11 ? 4 : 1)
     return nothing
 end

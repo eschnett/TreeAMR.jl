@@ -10050,8 +10050,8 @@ variable's maximum at every copy (on the laptop they are the same bits), in
 with a hook that depends on time, one that prescribes the walls and the
 relative one, on one refined region, three levels, a change of clock a
 block away from the change of spacing and a uniform mesh, with both
-Laplacians; RK4, the 3/8 rule and SSPRK33, with the state vectors each
-takes; a reach one too small, which gives `NaN` with poisoning and a wrong
+Laplacians; RK4, the 3/8 rule, SSPRK33, the midpoint rule and Euler's
+method, with the state vectors each takes; a reach one too small, which gives `NaN` with poisoning and a wrong
 finite number without; a right-hand side given the wrong time, which is
 seen; one clock bit for bit global stepping; the rates over many steps;
 each operation writing its points and no others, each box launched once, by

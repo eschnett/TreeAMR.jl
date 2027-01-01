@@ -409,8 +409,11 @@ end
 @testset "The step holds six state vectors with RK4, for any tableau what it needs" begin
     # A tableau whose stages read several derivatives needs them kept, and
     # one kept too short a time is overwritten by a finite number that
-    # poisoning does not see. Six for RK4 is the design's claim.
-    for (tab, vectors) in ((RK4_TABLEAU, 6), (SSPRK33_TABLEAU, 6), (RK38_TABLEAU, 7)),
+    # poisoning does not see. Six for RK4 is the design's claim. The last
+    # two begin their result at the second stage, and have no stage of the
+    # first fast step but the shared one.
+    for (tab, vectors) in ((RK4_TABLEAU, 6), (SSPRK33_TABLEAU, 6), (RK38_TABLEAU, 7),
+                           (MIDPOINT_TABLEAU, 6), (EULER_TABLEAU, 4)),
         name in (:levels, :apart, :uniform)
         @test statevectors(check_partial_step(2, name, :mixed; tab=tab,
                                               hook=moving_hook)) == vectors
