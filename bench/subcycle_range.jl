@@ -322,7 +322,12 @@ configurations(Ds, cases, Ns) =
     [(D, name, N, order, ε) for D in Ds for name in cases for N in Ns for order in ORDERS
      for ε in EPSILONS if N >= 2 * (order ÷ 2 + (ε > 0))]
 
-slow_spacing(forest, fast) = minimum_spacing(BlockClocks(forest; fast=fast)).slow
+# The spacing that limits `H`: the finest slow block's, or twice the finest
+# fast one's where two levels share the fast clock.
+function limiting_spacing(forest, fast)
+    h = minimum_spacing(BlockClocks(forest; fast=fast))
+    return min(h.slow, 2 * h.fast)
+end
 
 function spectra()
     Ds = list(Int, setting("D", "2"))
@@ -335,7 +340,7 @@ function spectra()
     for (D, name, N, order, ε) in share(configurations(Ds, cases, Ns))
         forest, fast = range_case(Val(D), name; N=N, roots=ROOTS)
         p = semidiscrete(forest, fast; order=order, ε=ε)
-        h, limit = slow_spacing(forest, fast), uniform_limit(D; order=order, ε=ε)
+        h, limit = limiting_spacing(forest, fast), uniform_limit(D; order=order, ε=ε)
         # Without the drift, which the projection leaves as two zeros.
         λ = sort(eigvals(in_energy(p, p.A)); by=abs)[3:end]
         for x in FRACTIONS
@@ -456,7 +461,7 @@ function random()
         forest, fast, l = random_case(Val(D), rng; N=N)
         two_clocks(forest, fast) || continue
         p = semidiscrete(forest, fast; order=order, ε=ε)
-        H = x * uniform_limit(D; order=order, ε=ε) * slow_spacing(forest, fast)
+        H = x * uniform_limit(D; order=order, ε=ε) * limiting_spacing(forest, fast)
         (sub,), glob = step_matrices(p, H)
         check_step(p, sub, H)
         report_pair(p, "R\t$sample\t$N\t$order\t$ε\t$(nleaves(forest))\t" *
@@ -535,7 +540,7 @@ function runs()
         c, reach = damped_clocks(forest, fast.(forest.leaves); order=order, ε=ε)
         fs, schedule = c.p.fs, c.p.schedule
         limit = uniform_limit(D; order=order, ε=ε)
-        H = x * limit * slow_spacing(forest, fast)
+        H = x * limit * limiting_spacing(forest, fast)
         points, scales = primary_points(fs)
         w = statevector(fs)
         w[points] .= randn(MersenneTwister(6), length(points)) .* scales
