@@ -1,0 +1,85 @@
+# Where a slow step on two clocks is stable and accurate (M27, FD4): the
+# large scans of `bench/subcycle_range.jl` on one of Symmetry's AMD nodes.
+# Every run starts single-threaded processes of its own, each with a share of
+# the configurations (`TREEAMR_RANGE_PROCESSES`, `_SHARDS`), so its `threads`
+# are only the cores it may fill. The results are in CODE.md ("Two clocks").
+#
+#     simlaunch snapshot . --study <study>
+#     simlaunch prepare <study> --site symmetry --spec jobs/subcycle-range.toml
+#     simlaunch submit <study> jobs/subcycle-range.toml --site symmetry --run matrices
+#     simlaunch submit <study> jobs/subcycle-range.toml --site symmetry --run …
+#
+# The runs are for two jobs: the matrices alone, and everything else.
+name = "subcycle-range"
+env = "test"
+mode = "parallel"
+
+[site.symmetry]                     # 64 cores, 256 GByte
+julia = "1.13"                      # the project's floor
+time = "2:00:00"
+resources = { nodes = 1 }
+
+# The complete step's matrix in 2D, every mesh, at the smallest `N` that the
+# fourth-order Laplacian with dissipation allows.
+[[run]]
+label = "matrices"
+cmd = "bench/subcycle_range.jl spectra"
+threads = 36
+vars = { TREEAMR_RANGE_PROCESSES = "36", TREEAMR_RANGE_SHARDS = "96", TREEAMR_RANGE_N = "6", TREEAMR_RANGE_STEPS = "0.05,0.1,0.2,0.35,0.5,0.65,0.8,0.9,1" }
+
+[[run]]
+label = "random"
+cmd = "bench/subcycle_range.jl random"
+threads = 10
+vars = { TREEAMR_RANGE_PROCESSES = "10", TREEAMR_RANGE_SHARDS = "40", TREEAMR_RANGE_SAMPLES = "1000", TREEAMR_RANGE_N = "4" }
+
+[[run]]
+label = "random-n6"
+cmd = "bench/subcycle_range.jl random"
+threads = 10
+vars = { TREEAMR_RANGE_PROCESSES = "10", TREEAMR_RANGE_SHARDS = "40", TREEAMR_RANGE_SAMPLES = "160", TREEAMR_RANGE_N = "6" }
+
+[[run]]
+label = "switching"
+cmd = "bench/subcycle_range.jl switching"
+threads = 8
+vars = { TREEAMR_RANGE_PROCESSES = "8", TREEAMR_RANGE_SHARDS = "32", TREEAMR_RANGE_SAMPLES = "320" }
+
+# The step itself, in 3D.
+[[run]]
+label = "runs-3d"
+cmd = "bench/subcycle_range.jl runs"
+threads = 24
+vars = { TREEAMR_RANGE_PROCESSES = "24", TREEAMR_RANGE_SHARDS = "48", TREEAMR_RANGE_CASES = "box,root,apart,uniform", TREEAMR_RANGE_EPS = "0,0.25", TREEAMR_RANGE_STEPS = "0.2,0.5,0.9", TREEAMR_RANGE_TIME = "20" }
+
+# And in 2D at the block sizes applications use.
+[[run]]
+label = "runs-2d"
+cmd = "bench/subcycle_range.jl runs"
+threads = 12
+vars = { TREEAMR_RANGE_PROCESSES = "12", TREEAMR_RANGE_SHARDS = "96", TREEAMR_RANGE_D = "2", TREEAMR_RANGE_N = "8,16", TREEAMR_RANGE_CASES = "box,checker", TREEAMR_RANGE_EPS = "0,0.1,0.5", TREEAMR_RANGE_STEPS = "0.1,0.3,0.6,0.9", TREEAMR_RANGE_TIME = "60" }
+
+# The spatial operator alone: every mesh, and `N = 16` and 3D whole.
+[[run]]
+label = "operator"
+cmd = "bench/subcycle_range.jl semi"
+threads = 8
+vars = { TREEAMR_RANGE_PROCESSES = "8", TREEAMR_RANGE_SHARDS = "40", TREEAMR_RANGE_N = "4,6,8", TREEAMR_RANGE_CASES = "box,ell,root,stripe,checker,levels", TREEAMR_RANGE_EPS = "0,0.01,0.02,0.05,0.1", TREEAMR_RANGE_DENSE = "6000" }
+
+[[run]]
+label = "operator-n16"
+cmd = "bench/subcycle_range.jl semi"
+threads = 2
+vars = { TREEAMR_RANGE_PROCESSES = "2", TREEAMR_RANGE_SHARDS = "2", TREEAMR_RANGE_N = "16", TREEAMR_RANGE_EPS = "0", TREEAMR_RANGE_DENSE = "9000" }
+
+[[run]]
+label = "operator-3d"
+cmd = "bench/subcycle_range.jl semi"
+threads = 4
+vars = { TREEAMR_RANGE_PROCESSES = "4", TREEAMR_RANGE_SHARDS = "4", TREEAMR_RANGE_D = "3", TREEAMR_RANGE_N = "4", TREEAMR_RANGE_CASES = "box,root", TREEAMR_RANGE_EPS = "0", TREEAMR_RANGE_DENSE = "9000" }
+
+[[run]]
+label = "packets"
+cmd = "bench/subcycle_range.jl packets"
+threads = 12
+vars = { TREEAMR_RANGE_PROCESSES = "12", TREEAMR_RANGE_SHARDS = "54", TREEAMR_RANGE_EPS = "0,0.25", TREEAMR_RANGE_STEPS = "0.25,0.5,0.9" }

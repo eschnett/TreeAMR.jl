@@ -17,7 +17,8 @@ const TEST_HELPERS = ["oracles.jl", "ghost_oracles.jl", "wave.jl", "subcycle.jl"
                       "helpers/regrid_exchange.jl", "helpers/state.jl",
                       "helpers/walls.jl", "helpers/patch.jl", "helpers/glue.jl",
                       "helpers/ball.jl", "helpers/seam.jl", "helpers/pending.jl",
-                      "helpers/tables.jl", "helpers/clocks.jl", "helpers/checkpoint.jl"]
+                      "helpers/tables.jl", "helpers/clocks.jl", "helpers/range.jl",
+                      "helpers/checkpoint.jl"]
 
 # Every test file in the order a single process runs them, each a
 # `testfile`: its seconds at one thread, the first tier that runs it,
@@ -78,7 +79,7 @@ const TEST_FILES = [testfile("tree_tests", seconds(25, 18)),
                     testfile("clocks_tests", seconds(20, 100)),
                     testfile("wave_tests", seconds(44, 40)),
                     testfile("wave_cell_tests", seconds(5, 40)),
-                    testfile("subcycle_tests", seconds(40, 136)),
+                    testfile("subcycle_tests", seconds(48, 230)),
                     testfile("unified_tests", seconds(54, 61)),
                     testfile("burgers_tests", seconds(39, 56)),
                     testfile("imex_tests", 25, :gate),

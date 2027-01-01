@@ -7054,6 +7054,76 @@ result in `u`. Another tableau takes one more for every further derivative
 it has to keep at once: SSPRK33 six, the 3/8 rule seven. With one clock RK4
 takes four.
 
+**The tested range.** `bench/subcycle_range.jl` compares the slow step with
+global stepping at `H/2` on the same mesh, for the wave equation with the
+second- and fourth-order Laplacian (prolongation orders 4 and 6) and RK4.
+Not with a spectral radius of one: global stepping itself grows at refined
+corners (below). `H` is given as a fraction of the uniform limit, which is
+`H/h` = 1.41, 1.00 and 0.82 in 1D, 2D and 3D at second order and 1.22, 0.87
+and 0.71 at fourth, with `h` the slow spacing, or twice the finest one where
+two levels share the fast clock. With that, **subcycling makes no mesh
+unstable up to the limit**, but for a growth too weak to matter that is
+described below, and `BlockClocks` refuses nothing for stability:
+
+| What | Where | Found |
+|---|---|---|
+| spectra of the whole step, twelve kinds of mesh, with and without dissipation, `H` from 0.05 to 1 | 2D, `N = 6` | no mode grows where global stepping has none; where both grow, by up to 2e-3 a step, subcycling is at most 2e-6 faster |
+| the same, `H` from 0.02 to 1 | 1D, `N = 8` | no mode grows under either |
+| random meshes of up to two levels of refinement, random clocks | 2D, 942 at `N = 4`, 151 at `N = 6` | with dissipation no mode grows; without, global stepping grows on 6 of 10, subcycling alone on 3, by 5e-6 a crossing or less (below) |
+| clocks that change every step, 320 random cycles of 2 to 16 | 2D, `N = 4` | as in the first row; with the clocks that raise the energy most picked at each of 4096 steps (64 cycles), at most 4% more than global stepping |
+| the step itself, from noise, for the time light takes to cross the box 20 times in 3D and 60 in 2D | 3D, `N = 6`; 2D, `N = 8, 16` | the same growth where global stepping grows; elsewhere the noise decays, and ends at most 1.3 times global's |
+
+The meshes include one refined root, slow regions one block wide between fast
+ones, refined roots that touch at corners, two levels on one clock, and a
+change of clock one or two blocks away from the change of spacing. Three
+qualifications:
+
+- *At 0.9 of the limit and above, short waves are amplified for a while*
+  where the clock changes on the coarse-fine face: 256 steps by up to 1.3
+  in the energy norm at 0.9 and 1.7 at the limit, against 1.0 to 1.1. At 0.8
+  the excess is 8%, at 0.65 2%. One block of slow spacing on the fast clock
+  between the two removes it. It is bounded, and does not accumulate.
+- *The time step's own error is that of `H` on the slow blocks*, as it
+  would be for a uniform mesh stepped by `H`. A packet of ten points a
+  wavelength, fourth-order Laplacian, through a refined stripe or box and out,
+  has the global run's error within 1% at a quarter of the limit, 1.2 times at
+  half and 1.4 to 2.7 times at 0.9, near the interface as in the whole. With
+  the second-order one the spatial error hides it (3%). What the change of
+  clock reflects falls as `H⁴`: 6e-6, 9e-5 and 9e-4 of the amplitude at 45° on
+  a uniform mesh, 5e-4 and 5e-3 at 75° for the larger two, where the
+  coarse-fine face reflects 6e-4 and 7e-3 under either stepping.
+- *Without dissipation the longest wave of a box can gain* up to 5e-6 of its
+  amplitude a crossing where global stepping at the same `H` loses 1e-6: on 3
+  of the random meshes at `N = 4`, with the fourth-order Laplacian, at 0.5 to
+  0.8 of the limit. On others both gain. The two of the three that were tried
+  at `N = 6` lose there. At smaller steps the modes below grow 1e4 times
+  faster on the same meshes, under either stepping.
+
+Untested are nonlinear equations, variable coefficients, other tableaus than
+RK4, boxes that are not periodic, several levels in 3D, and blocks of more
+than 6 points in 3D and 16 in 2D.
+
+**Refined corners grow without dissipation, whatever the clocks.** The
+semidiscrete wave equation has modes that grow there, near the shortest wave
+along a grid line (at second order `ω` is just above `2/h` of the fine mesh),
+and none at flat interfaces. Small steps do not damp them: RK4 hides them from
+a third to two thirds of the limit on. Their rate does not go away with
+resolution. Per crossing of the box, for the middle half refined (`0`: none
+grows):
+
+| Laplacian | 2D, `N` = 4 | 6 | 8 | 12 | 16 | 24 | 32 | 3D, `N` = 4 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| second order | 0.072 | 0.081 | 0.100 | 0.112 | 0.124 | 0.138 | 0.145 | 0.123 |
+| fourth order | 0.004 | 0 | 0 | | 0.019 | | | 0.043 |
+
+Other shapes have more: 0.22 for an inner corner (fourth order, `N = 8`),
+0.22 and 0.17 at `N = 16` for refined roots that touch at corners, 0.42 on a
+random mesh. **Kreiss–Oliger dissipation removes them**, in both variables and of order
+`q + 2` for a Laplacian of order `q`: `ε = 0.01`, the least tried on six
+shapes at `N = 4` to 8, leaves no growing mode, and 0.002 stops the fastest
+ones at `N = 16`. It damps short waves at a rate `ε/h`, which grows with
+resolution where the growth hardly does. Applications use 0.1 to 0.5.
+
 **Refused so far**, each with its reason: a set that is not vertex-centered
 in every dimension, element sets, rotating seams, forests of patches, pairs
 and groups of sets, and a distributed forest.
@@ -10057,7 +10127,13 @@ seen; one clock bit for bit global stepping; the rates over many steps;
 each operation writing its points and no others, each box launched once, by
 its owner, in whole rows; and the refusals. `gpu_tests.jl` makes the
 comparison on every backend, and `thread_workload.jl` prints a few steps'
-digest. The quick tier runs the 2D cases with the fourth-order Laplacian,
+digest. Of the step's stability, by its matrix made column by column from
+`partial_step!`, against global stepping's: no faster growth, and no larger
+product of 256 steps, at a refined root's corners with both Laplacians and
+with dissipation, in 1D for nine ways two clocks can lie, and over a cycle of
+four clocks; and in 3D the growth rate a long run finds
+([the tested range](#two-clocks) is a study's, not the suite's).
+The quick tier runs the 2D cases with the fourth-order Laplacian,
 one dimension each claim being enough and 2D the cheapest, since the
 package image holds part of its code; the others run in the gate tier.
 
@@ -10311,6 +10387,12 @@ These files are not tests:
   over a `SubcyclePlan`'s stages, for any explicit tableau. The right-hand
   side, `clocked_wave!`, serves both, with the second-order Laplacian and
   with the fourth-order one (`G = 2`, prolongation order 6).
+- `helpers/range.jl` — what the step's stability is measured with, for
+  `subcycle_tests.jl` and `bench/subcycle_range.jl`: the wave equation with
+  Kreiss–Oliger dissipation (`damped_clocks`), the meshes (`range_case`), RK4's
+  limit on a uniform mesh, the wave's energy, a step's matrix on the
+  primaries (`step_matrix`) and the fastest-growing mode without one
+  (`growth`).
 - `burgers.jl` — Burgers' equation as a **conservative** application
   (`BurgersProblem`, `burgers_rhs!`, `burgers_errors`, `track_shock`,
   `uniform_shock`), the M8b counterpart of `wave.jl`: the three-step
