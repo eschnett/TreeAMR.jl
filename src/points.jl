@@ -7,27 +7,27 @@
 # method for `nothing` that is the ordinary function, so one right-hand
 # side serves both, and nothing on the ordinary path knows of this file.
 #
-# A stage's points are boxes batched by shape (`PointSet`), and a launch
-# covers a batch, or on the CPU one thread's run of it. The box list decides
-# which points are computed and not the kernel, so a kernel never sees an
-# input that this stage did not fill.
+# A stage's points are boxes (`PointSet`). A launch covers a box or some
+# layers of one on the CPU, and all of them on a device, as a list of points.
+# The set decides which points are computed and not the kernel, so a kernel
+# never sees an input that this stage did not fill.
 
 """
-    BatchPoints
+    ListedPoints
 
-What a kernel launched over a batch of boxes takes its points from: the
-block and first own point of each box, on the kernel's backend, and how
-many boxes precede this launch's, since the CPU gives each thread a run of
-the batch. [`own_index`](@ref) reads it.
+The points of a [`PointSet`](@ref TreeAMR.PointSet) one by one, which a
+device covers in one launch: the launch index is a place in `list`, whose
+entry is the point's linear index, and `shape` turns that into the point
+without a division. [`own_index`](@ref) reads it.
 """
-struct BatchPoints{VB,VF}
-    blocks::VB
-    firsts::VF
-    offset::Int
+struct ListedPoints{V,S<:LinearShape}
+    list::V
+    shape::S
 end
-
-Adapt.adapt_structure(to, at::BatchPoints) =
-    BatchPoints(Adapt.adapt(to, at.blocks), Adapt.adapt(to, at.firsts), at.offset)
+ListedPoints(points::PointSet) =
+    ListedPoints(points.list, LinearShape((points.extents..., nleaves(points.forest))))
+Adapt.adapt_structure(to, at::ListedPoints) =
+    ListedPoints(Adapt.adapt(to, at.list), at.shape)
 
 """
     own_index(at, I) -> (i1, …, iD, b)
@@ -39,11 +39,10 @@ result is what [`map_blocks!`](@ref) gives a kernel as its index, the point
 and `I` is that already.
 """
 @inline own_index(::Nothing, I::Tuple) = I
-@inline function own_index(at::BatchPoints, I::NTuple{M,Integer}) where {M}
-    n = I[M] + at.offset
-    @inbounds first_, b = at.firsts[n], at.blocks[n]
-    return (ntuple(d -> Int(first_[d]) + Int(I[d]) - 1, Val(M - 1))..., Int(b))
-end
+@inline own_index(at::BoxPoints{D}, I::Tuple) where {D} =
+    (ntuple(d -> at.first[d] + Int(I[d]) - 1, Val(D))..., at.block)
+@inline own_index(at::ListedPoints, I::Tuple{Integer}) =
+    linear_position(at.shape, @inbounds at.list[I[1]])
 
 # --- Checks -------------------------------------------------------------------
 
@@ -68,8 +67,7 @@ function check_points(fs::FieldSet{T,D}, points::PointSet{D}) where {T,D}
         "these points are those of a set that is vertex-centered in every dimension, " *
         "and this one has centering $(fs.centering): its blocks own other points."))
     backend = get_backend(fs.work)
-    isempty(points.batches) ||
-        samebackend(backend, get_backend(first(points.batches).blocks)) ||
+    samebackend(backend, get_backend(points.list)) ||
         throw(ArgumentError(
             "the field set lives on $(nameof(typeof(backend))) but these points were " *
             "planned for another backend, whose memory their lists are in. Plan with a " *
@@ -89,42 +87,43 @@ check_planned(on::StageWork, schedule::GhostSchedule) =
 
 # --- Launches -----------------------------------------------------------------
 
-# One launch per batch of `points`, over `(boxlen..., mid..., nboxes)`, of a
-# kernel whose arguments are `lead`, the batch's `BatchPoints` and `args`.
+# `kernel` over `points`, its arguments `lead`, where the launch is, and
+# `args`. `mid` are axes of the launch that the points do not have: the
+# variables, for a copy.
 #
-# On the CPU it is one loop over the threads, and each launches its run of
-# every batch: the boxes of the blocks it owns, contiguous since a batch's
-# blocks are sorted. Inside the loop's threaded region a launch runs on the
-# launching task ("The CPU backend" in CODE.md), so a block's points are
-# computed by its owner, as in every other pass, and the small batches do
-# not end up serial (`run_phase!`).
-launch_batches!(kernel, fs::FieldSet, points::PointSet, backend::CPU, mid::Tuple,
-                lead::Tuple, args::Tuple, workgroupsize) =
-    owner_batches!(kernel(backend), points, nblocks(fs), mid, lead, args)
+# On the CPU every thread launches its share of the pieces, one after the
+# other, and then what is left of the others' shares. Inside the loop's
+# threaded region a launch runs on the launching task ("The CPU backend" in
+# CODE.md). Which thread computes a piece therefore depends on the run, and
+# no result on that: the pieces are made of whole rows and a row is a
+# workgroup. Ownership, which every other pass keeps to, would leave most
+# threads idle in a fast stage, and a share fixed beforehand leaves them
+# waiting for the slowest one ("Two clocks" in CODE.md).
+launch_points!(kernel, points::PointSet, backend::CPU, mid::Tuple, lead::Tuple,
+               args::Tuple) = share_pieces!(kernel(backend), points, mid, lead, args)
 
-function owner_batches!(k::K, points::PointSet, nb::Int, mid::M, lead::L,
-                        args::A) where {K,M<:Tuple,L<:Tuple,A<:Tuple}
-    owner_foreach(nb) do _, owned
-        for batch in points.batches
-            lo = searchsortedfirst(batch.blocks, first(owned))
-            hi = searchsortedlast(batch.blocks, last(owned))
-            lo <= hi || continue
-            at = BatchPoints(batch.blocks, batch.firsts, lo - 1)
-            launch_by_row!(k, (batch.boxlen..., mid..., hi - lo + 1), (lead..., at, args...))
+function share_pieces!(k::K, points::PointSet, mid::M, lead::L,
+                       args::A) where {K,M<:Tuple,L<:Tuple,A<:Tuple}
+    pieces, shares = points.pieces, points.shares
+    n = length(shares)
+    next = [Threads.Atomic{Int}(first(r)) for r in shares]
+    owner_foreach(n) do c, _
+        for o in 0:(n - 1)
+            s = mod1(c + o, n)
+            while (i = Threads.atomic_add!(next[s], 1)) <= last(shares[s])
+                at = pieces[i]
+                launch_by_row!(k, (at.len..., mid..., 1), (lead..., at, args...))
+            end
         end
     end
     return nothing
 end
 
-function launch_batches!(kernel, fs::FieldSet, points::PointSet, backend::Backend,
-                         mid::Tuple, lead::Tuple, args::Tuple, workgroupsize)
-    k = kernel(backend)
-    for batch in points.batches
-        at = BatchPoints(batch.blocks, batch.firsts, 0)
-        ndrange = (batch.boxlen..., mid..., length(batch.blocks))
-        workgroupsize === nothing ? k(lead..., at, args...; ndrange=ndrange) :
-        k(lead..., at, args...; ndrange=ndrange, workgroupsize=workgroupsize)
-    end
+# On a device one launch over the list of the points.
+function launch_points!(kernel, points::PointSet, backend::Backend, mid::Tuple, lead::Tuple,
+                        args::Tuple)
+    length(points) == 0 && return nothing
+    kernel(backend)(lead..., ListedPoints(points), args...; ndrange=(length(points), mid...))
     return nothing
 end
 
@@ -137,9 +136,8 @@ end
 # anew for every workgroup size, and a plan has boxes of many shapes: on
 # `bench/nested.jl`'s mesh at `N = 16` slabs would come in 54 sizes and rows
 # come in 10. For an application's kernel that takes minutes to compile
-# ("The CPU backend") that decides it. Rows also let a stage go through its
-# batches, sorted by the first extent first, with few changes of size, each
-# of which takes a lock all threads share.
+# ("The CPU backend") that decides it. Rows also change size seldom from one
+# piece to the next, each change taking a lock all threads share.
 function launch_by_row!(k::K, ndrange::R, args::A) where {K,R<:Tuple,A<:Tuple}
     row = owner_workgroup((first(ndrange),), kernel_cap(k), true)
     wg = (row..., map(_ -> 1, Base.tail(ndrange))...)
@@ -158,30 +156,35 @@ end
 # through `kernel_position`: flat on a device and shaped on the CPU, as every
 # copy kernel ("The copy kernels on a device" in CODE.md), and in one launch
 # where the points are the whole mesh. The arguments are the shape, `at` and
-# `args`; the variables are an axis of the launch.
+# `args`; the variables are an axis of the launch. `flat` takes the points from
+# their list, which a set on the CPU has only if a test gave it one.
 function copy_points!(kernel, fs::FieldSet, points::Union{Nothing,PointSet}, backend,
                       args...; flat::Bool=flatlaunch(backend))
     if points === nothing || points.whole
         launch_positional!(kernel, backend, nothing, args...; flat=flat,
                            extents=(ownextents(fs)..., fs.nvars, nblocks(fs)))
     elseif flat
-        for batch in points.batches
-            launch_positional!(kernel, backend, BatchPoints(batch.blocks, batch.firsts, 0),
-                               args...; flat=true,
-                               extents=(batch.boxlen..., fs.nvars, length(batch.blocks)))
-        end
+        launch_positional!(kernel, backend, ListedPoints(points), args...; flat=true,
+                           extents=(length(points), fs.nvars))
     else
-        launch_batches!(kernel, fs, points, backend, (fs.nvars,), (nothing,), args, nothing)
+        launch_points!(kernel, points, backend, (fs.nvars,), (nothing,), args)
     end
     synchronize(backend)
     return nothing
 end
 
-# Where a copy kernel's launch index `(i1..iD, var, box)` is in a state array:
-# `(i1..iD, var, block)`.
-@inline function state_position(at, I::NTuple{M,Integer}, ::Val{D}) where {M,D}
-    p = own_index(at, (ntuple(d -> I[d], Val(D))..., I[M]))
+# Where a copy kernel's launch index is in a state array, `(i1..iD, var,
+# block)`: that index itself, `(i1..iD, var, 1)` in a box, or `(n, var)` in a
+# list.
+@inline state_position(::Nothing, I::Tuple, ::Val) = I
+@inline function state_position(at::BoxPoints, I::Tuple, ::Val{D}) where {D}
+    p = own_index(at, I)
     return (ntuple(d -> p[d], Val(D))..., I[D + 1], p[D + 1])
+end
+@inline function state_position(at::ListedPoints, (n, v)::NTuple{2,Integer},
+                                ::Val{D}) where {D}
+    p = own_index(at, (n,))
+    return (ntuple(d -> p[d], Val(D))..., v, p[D + 1])
 end
 
 @kernel function scatter_points_kernel!(shape, at, work, @Const(state), ::Val{D},
@@ -271,10 +274,11 @@ function f!(du, u, p, t, on=nothing)
 end
 ```
 
-A stage of the whole mesh is one launch. Any other is one launch per box
-shape on a device, which `workgroupsize` is handed to; on the CPU, which
-ignores it, each thread launches the boxes of the blocks it owns, in
-workgroups of one row, so the result does not depend on the thread count.
+A stage of the whole mesh is the launch `map_blocks!` makes, and
+`workgroupsize` is for it alone. Any other is one launch over a list of the
+points on a device. On the CPU the points are boxes, in pieces that the
+threads share, each launched in workgroups of one row, so the result does
+not depend on the thread count or on which thread ran a piece.
 A box and a whole block differ in their workgroups, so a `cos` in the kernel
 may differ in its last bit between a stage on part of the mesh and one on
 all of it ("The CPU backend" in `CODE.md`).
@@ -287,7 +291,7 @@ function map_points!(kernel!, fs::FieldSet, on::Union{StageWork,PointSet},
     backend = check_points(fs, points)
     points.whole &&
         return map_points!(kernel!, fs, nothing, args...; workgroupsize=workgroupsize)
-    launch_batches!(kernel!, fs, points, backend, (), (), args, workgroupsize)
+    launch_points!(kernel!, points, backend, (), (), args)
     synchronize(backend)
     return nothing
 end

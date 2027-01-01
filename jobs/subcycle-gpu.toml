@@ -1,0 +1,81 @@
+# `jobs/subcycle.toml` on one H200: what subcycling with two clocks costs and
+# gains on a device (`bench/subcycle.jl`), Float64, and what a launch costs
+# there. The first run is the test that a stage on part of the mesh gives the
+# whole mesh's values on the device, with the rest of `gpu_tests.jl`, and
+# `subcycle_tests.jl`.
+#
+#     simlaunch snapshot . --study <study>
+#     simlaunch prepare <study> --site symmetry --spec jobs/subcycle-gpu.toml
+#     simlaunch submit <study> jobs/subcycle-gpu.toml --site symmetry
+name = "subcycle-gpu"
+env = "test+cuda"                   # the suite's dependencies, and CUDA
+threads = 1
+vars = { TREEAMR_BENCH_BACKEND = "cuda", TREEAMR_BENCH_SECONDS = "15" }
+
+[site.symmetry]                     # one H200
+julia = "1.13"                      # the project's floor, on Symmetry only: an Alliance
+                                    # site's MPI recipe names its own patched Julia,
+                                    # which cannot be combined with `julia`
+time = "1:00:00"
+resources = { gpus = 1 }
+
+[site.trillium-gpu]                 # one H100
+time = "1:00:00"
+resources = { gpus = 1 }
+
+[site.fir]                          # one H100
+time = "1:00:00"
+resources = { gpus = 1 }
+
+[site.rorqual]                      # one H100
+time = "1:00:00"
+resources = { gpus = 1 }
+
+[after]
+cmd = "grep -h '^P' $SIMLAUNCH_JOBDIRS --include=output.log -r | cut -f2-"
+
+[[run]]
+label = "tests"
+cmd = "test/runtests.jl gpu_tests subcycle_tests"
+threads = 8
+vars = { TREEAMR_TEST_TIER = "gate", TREE_TEST_CORES = "8", TREEAMR_TEST_BACKEND = "cuda" }
+
+[[run]]
+label = "nested-einstein-n16"
+vars = { TREEAMR_BENCH_MESH = "nested", TREEAMR_BENCH_KERNEL = "einstein", TREEAMR_BENCH_N = "16" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "nested-einstein-n32"
+vars = { TREEAMR_BENCH_MESH = "nested", TREEAMR_BENCH_KERNEL = "einstein", TREEAMR_BENCH_N = "32" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "nested-wave-n16"
+vars = { TREEAMR_BENCH_MESH = "nested", TREEAMR_BENCH_KERNEL = "wave", TREEAMR_BENCH_N = "16" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "nested-wave-n32"
+vars = { TREEAMR_BENCH_MESH = "nested", TREEAMR_BENCH_KERNEL = "wave", TREEAMR_BENCH_N = "32" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "box-einstein-n16"
+vars = { TREEAMR_BENCH_MESH = "box", TREEAMR_BENCH_KERNEL = "einstein", TREEAMR_BENCH_N = "16" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "box-einstein-n32"
+vars = { TREEAMR_BENCH_MESH = "box", TREEAMR_BENCH_KERNEL = "einstein", TREEAMR_BENCH_N = "32" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "box-wave-n16"
+vars = { TREEAMR_BENCH_MESH = "box", TREEAMR_BENCH_KERNEL = "wave", TREEAMR_BENCH_N = "16" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "box-wave-n32"
+vars = { TREEAMR_BENCH_MESH = "box", TREEAMR_BENCH_KERNEL = "wave", TREEAMR_BENCH_N = "32" }
+cmd = "bench/subcycle.jl"

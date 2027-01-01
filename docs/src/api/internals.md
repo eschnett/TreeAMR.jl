@@ -35,6 +35,7 @@ TreeAMR.threaded_chunks
 TreeAMR.threaded_collect
 TreeAMR.launch_by_owner!
 TreeAMR.owner_foreach
+TreeAMR.balanced_chunks
 ```
 
 The device-residency helpers behind the `backend` keyword:
