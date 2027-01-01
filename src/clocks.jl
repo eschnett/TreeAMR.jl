@@ -46,9 +46,10 @@ fast one's; and the finer block is the one whose spacing asks for the
 smaller step.
 
 `H` is the application's choice. [`minimum_spacing`](@ref)`(clocks)` gives
-the smallest spacing on each clock, as `(; slow, fast)`, `nothing` for a
-clock without blocks: `H` has to satisfy the time step condition on the
-slow blocks and `H/2` on the fast ones.
+the smallest spacing on each clock, as `(; slow, fast)`. `H` has to satisfy
+the time step condition on the slow blocks and `H/2` on the fast ones, so
+it goes with `min(slow, 2fast)`. A clock without blocks limits nothing: its
+spacing is `Inf`.
 
 The clocks belong to the forest's leaves as they were, like a
 [`GhostSchedule`](@ref): after a regrid [`isstale`](@ref) is true and they
@@ -89,7 +90,7 @@ function minimum_spacing(::Type{T}, c::BlockClocks) where {T}
         "$(c.generation) -> $(generation(c.forest))); build them again"))
     finest(isfast) = maximum((level(k) for (k, f) in zip(c.forest.leaves, c.fast)
                               if f == isfast); init=-1)
-    h(lvl) = lvl < 0 ? nothing : spacing(T, c.forest, lvl)
+    h(lvl) = lvl < 0 ? T(Inf) : spacing(T, c.forest, lvl)
     return (; slow=h(finest(false)), fast=h(finest(true)))
 end
 minimum_spacing(c::BlockClocks{D,R}) where {D,R} = minimum_spacing(R, c)
@@ -703,6 +704,10 @@ showtime(θ::Rational) = iszero(θ) ? "t" : isone(θ) ? "t+H" :
                         isone(denominator(θ)) ? "t+$(numerator(θ))H" :
                         "t+$(isone(numerator(θ)) ? "" : numerator(θ))H/$(denominator(θ))"
 
+# A tableau as a plan keeps it.
+const ExactTableau = @NamedTuple{A::Matrix{Rational{Int}}, b::Vector{Rational{Int}},
+                                 c::Vector{Rational{Int}}}
+
 """
     SubcyclePlan(fs::FieldSet, schedule::GhostSchedule, clocks::BlockClocks;
                  tableau, reach)
@@ -729,6 +734,10 @@ second fast one; and `plan.half`, those where the first fast step's result
 is read. `plan.retained` is a [`PrimaryMask`](@ref) of `plan.fast`:
 `isprimary(plan.retained, i1, …, iD, b)` says whether an own point is a
 primary that keeps the fast result.
+
+An integrator needs nothing beside the plan: `plan.tableau` is the tableau
+it was made for, as `(; A, b, c)` in rationals, `plan.schedule` the schedule,
+with which the step's result is unified, and `plan.clocks` the clocks.
 
 Neither keyword has a default:
 
@@ -761,6 +770,7 @@ struct SubcyclePlan{D,W<:StageWork{D},P<:PointSet{D},C<:BlockClocks{D},M<:Primar
     retained::M
     clocks::C
     schedule::S
+    tableau::ExactTableau
     reach::NTuple{D,Int}
     nstages::Int                       # the evaluations of one ordinary step
     nprimaries::Int
@@ -775,8 +785,8 @@ function SubcyclePlan(fs::FieldSet{T,D}, schedule::GhostSchedule{S,D}, clocks::B
     isstale(clocks) && throw(ArgumentError(
         "the forest changed since these clocks were built (generation " *
         "$(clocks.generation) -> $(generation(clocks.forest))); build them again"))
-    A, b, c = explicit_tableau(tableau)
-    return subcycle_plan(fs, schedule, clocks, A, b, c, check_reach(reach, fs.G), backend)
+    return subcycle_plan(fs, schedule, clocks, explicit_tableau(tableau),
+                         check_reach(reach, fs.G), backend)
 end
 
 # Anything else that has a schedule: a pair, a group, a tuple of sets.
@@ -851,8 +861,8 @@ function explicit_tableau(tableau)
         "needs are found from the stages after it, and an implicit stage needs itself."))
     isone(sum(b)) || throw(ArgumentError(
         "the weights b must sum to 1, got $(sum(b)): the step would not advance by H"))
-    return [!iszero(A[i, j]) for i in 1:s, j in 1:s], [!iszero(x) for x in b],
-           [Rational{Int}(x) for x in c]
+    return ExactTableau((Matrix{Rational{Int}}(A), Vector{Rational{Int}}(b),
+                         Vector{Rational{Int}}(c)))
 end
 
 # Which pieces of each block's primaries keep the fast result, as bits: all
@@ -924,8 +934,9 @@ function count_stages(A::Matrix{Bool}, b::Vector{Bool})
 end
 
 function subcycle_plan(fs::FieldSet{T,D}, schedule::S, clocks::BlockClocks{D},
-                       A::Matrix{Bool}, b::Vector{Bool}, c::Vector{Rational{Int}},
-                       reach::NTuple{D,Int}, backend::Backend) where {T,D,S<:GhostSchedule}
+                       tableau::ExactTableau, reach::NTuple{D,Int},
+                       backend::Backend) where {T,D,S<:GhostSchedule}
+    A, b, c = Matrix(.!iszero.(tableau.A)), Vector(.!iszero.(tableau.b)), tableau.c
     N, G, cs = fs.forest.N, fs.G, staggers(fs)
     stored = ntuple(d -> size(fs.work, d), Val(D))
     pull = PullSchedule(schedule)
@@ -981,7 +992,7 @@ function subcycle_plan(fs::FieldSet{T,D}, schedule::S, clocks::BlockClocks{D},
     retained = typeof(mask)(todevice(backend, fbits), mask.N, mask.c)
     return SubcyclePlan{D,eltype(stages),P,typeof(clocks),typeof(mask),S}(
         stages, pointset(slow), pointset(half), pointset(fast), retained, clocks, schedule,
-        reach, count_stages(A, b), npoints(primaries))
+        tableau, reach, count_stages(A, b), npoints(primaries))
 end
 
 isstale(p::SubcyclePlan) = isstale(p.clocks)
