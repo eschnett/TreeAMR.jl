@@ -115,7 +115,8 @@ discarded.
 RK4 needs six state vectors: `u`, the shared derivative, the current
 derivative, the stage value, and the accumulated results of `C` and of
 the first half of `F`. The second half accumulates into `u`, which
-nothing reads by then. IMEXRungeKutta's `RK4` holds six today. Keeping
+nothing reads by then. SSPRK33 needs six too and the 3/8 rule seven.
+IMEXRungeKutta's `RK4` holds six today. Keeping
 `u` for a rollback, which M27's step 4 needs for hydro, makes it seven.
 
 Other explicit tableaus work the same way. The plan reads only which
@@ -191,31 +192,34 @@ evaluated, so a kernel never sees inputs that were not filled at this
 stage. An Einstein kernel taking the square root of a stale metric would
 otherwise fail.
 
-- **On the CPU the launches go by owner.** In `bench/rhs.jl`, one launch
-  per shape on no particular thread took 82.5 ns a point on the nested
-  mesh at eight threads, against 67.6 for one masked launch by owner
-  ([M22](HISTORY.md#m22--closed-blocks)). Lost ownership is the likely
-  reason. So a stage is one `owner_foreach`, each thread launching its run
-  of every batch, as `run_phase!` does.
+- **On the CPU the launches go by owner**, one `owner_foreach` whose
+  threads launch their own run of every batch, as `run_phase!` does.
+  **(open)** That undoes the gain from four threads on. The blocks of one
+  clock are consecutive on the curve, so a fast stage belongs to few
+  threads: on the nested mesh, at 4 to 64 threads, the busiest one has 2.0
+  to 2.4 times an even share, which is 1.37 times its share under global
+  stepping. FD5 compares this with an even split of each stage, which
+  gives up first touch.
 - **On a device several shapes cost more than one.** The same benchmark on
   an H200, without `unify!`, took 0.72 ns a point over boxes against 0.56
   in one launch at `N = 16`, and the same as one launch at `N = 32`. So the
   first stage, on the whole mesh, stays one launch, and FD5 decides how far
   to merge shapes in the others.
-- **The workgroup tiles the box**, as `launch_by_owner!` requires for a
-  kernel that calls an application's function. A box and a whole block
-  have different workgroups, so a `cos` may differ in its last bit
-  between a partial and a global right-hand side. Partial results are
-  therefore compared to roundoff. They stay bit-identical across thread
-  counts, since the boxes do not depend on them.
+- **The workgroup is a row of the box**, or a divisor of it. It tiles the
+  box, as a kernel that calls an application's function needs, and is
+  never two rows deep. PoCL compiles a kernel again for every workgroup
+  size, and the nested mesh's 190 box shapes need 10 sizes by rows against
+  54 by slabs. A box and a whole block have different workgroups, so a
+  `cos` may differ in its last bit between a partial and a global
+  right-hand side. Results stay bit-identical across thread counts.
 - **Rounding boxes up to whole blocks is not good enough.** It gives 0.76
   instead of 0.70 on the nested mesh and 1.24 instead of 1.04 on the
   small box.
 
 ### Poisoning
 
-With `poison = true` every stage first sets the working array and the
-derivative to `NaN` wherever the plan says nothing is read. A retained
+`poison!(du, fs)` sets the working array and the derivative to `NaN`
+before a stage, which then writes what it needs. The integrator calls it. A retained
 point then becomes `NaN` if a set is too small or the declared reach is
 wrong. Tests run with it on. An application turns it on for one step
 after changing its stencil.
@@ -259,8 +263,8 @@ first points on a partial one. `map_points!` is separate from
 
 The integrator stays outside the package, as [the interface
 decided](CODE.md#application-interface-sketch). The mesh supplies the one
-operation that needs its boxes, `combine_points!(y, on, x, (a, k), …)`,
-for `y = x + Σ a k` on a stage's points. The loop over the stages begins
+operation that needs its boxes, `combine_points!(y, fs, on, x, (a, k), …)`,
+for `y = x + Σ a k` on a set of the plan's points. The loop over the stages begins
 as a test application, `test/subcycle.jl`, beside `test/wave.jl`. Where it
 should live later is [open](#open-questions).
 
@@ -468,6 +472,10 @@ downstream's meshes ([Work](#work)) say to go on. What it set out to do:
 If evaluations are not clearly below global stepping there, stop.
 
 ### FD3 — Partial stages
+
+*Done.* `src/points.jl` and `partial_step!` in `test/subcycle.jl`;
+`CODE.md`, "Two clocks". The partial step equals the reference bit for bit
+on every mesh tested, on the CPU and on Metal. What it set out to do:
 
 `src/points.jl`, the partial schedules and `poison`. `test/subcycle.jl`
 runs the plan. CPU, one process.
