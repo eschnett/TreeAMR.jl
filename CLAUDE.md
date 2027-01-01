@@ -450,6 +450,8 @@ Einstein right-hand side's cost (`TREEAMR_BENCH_{MESH,KERNEL,N}`). It checks
 the result against the reference step first. `jobs/subcycle.toml` runs it on
 an AMD node at 1 to 64 threads, `jobs/subcycle-gpu.toml` on an H200 after
 the device tests; "Two clocks" in `CODE.md` has the numbers.
+`bench/subcycle_range.jl` is the study of such a step's stability and
+accuracy against global stepping, and `jobs/subcycle-range.toml` its job.
 
 There is no formatter or linter configured.
 
@@ -543,8 +545,10 @@ the one that says why.
 - **`Operators` has no default order.** Do not add one ("Operators").
 - **Interiors-only state vector**, and deliberately no
   `semidiscretize`-style wrapper ("Time integration").
-- **No subcycling**, and **a regrid moves a block by at most one
-  level**; after `regrid!` callers rebuild the schedule and `reinit!`
+- **No subcycling by default**: two clocks are an experimental option for
+  vertex-centered sets, run by methods that take a stage `on`, and the
+  global path must not learn of them ("Two clocks"). **A regrid moves a
+  block by at most one level**; after `regrid!` callers rebuild the schedule and `reinit!`
   ("Regridding").
 - **KernelAbstractions from the start.** Don't write plain nested loops
   for cell work in `src/`; host-side driver logic stays ordinary Julia,

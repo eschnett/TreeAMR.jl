@@ -691,6 +691,8 @@ function clocks_workload(::Val{D}; roots, N, steps) where {D}
     return nothing
 end
 
+# In 1D a box is one row, which the split over the threads must not cut.
+clocks_workload(Val(1); roots=4, N=64, steps=3)
 clocks_workload(Val(2); roots=4, N=8, steps=3)
 clocks_workload(Val(3); roots=3, N=4, steps=2)
 

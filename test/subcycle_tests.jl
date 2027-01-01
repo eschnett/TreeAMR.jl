@@ -563,6 +563,13 @@ end
     # A run that skipped a piece would leave `NaN`, one launched twice costs
     # time, and a workgroup that followed the thread count or left a partial
     # one would change the last bit of a `cos` on some machines.
+    # In 1D the last dimension, along which boxes are cut, is the row itself.
+    @testset "A box of one dimension is never cut" begin
+        row = [TreeAMR.PointBatch{1}((64,), Int32[1, 2], [(Int32(1),), (Int32(2),)])]
+        pieces, _ = TreeAMR.box_pieces(row, 128, 16)
+        @test [p.len for p in pieces] == [(64,), (64,)]
+    end
+
     @testset "Each box is launched once, in whole rows, on $threads threads" for
             threads in (1, 3, 64)
         whole = plan.stages[2].evaluate

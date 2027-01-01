@@ -354,6 +354,6 @@ end
         @test count(l -> occursin(r" unified true$", l), lines) >= 12
         @test !any(l -> occursin(r" unified false$", l), lines)
         @test count(contains(" clocks state "), lines) ==
-              count(contains(r" clocks state .* finite true "), lines) == 2
+              count(contains(r" clocks state .* finite true "), lines) == 3
     end
 end

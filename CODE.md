@@ -31,8 +31,10 @@ TreeIOHDF5, which held them from 0.2.0 to 0.4.1, as TreeAMR's HDF5
 extension ([Checkpoint and restart](#checkpoint-and-restart)); what an
 application changes is in the [migration
 note](docs/src/migration-checkpoints.md).
-Next is visualization export
-(M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
+M27, time subcycling, has its finite-difference part on two clocks
+([Two clocks](#two-clocks)): experimental, unreleased, and not yet used by
+an application; its conservative part is not begun. Next is visualization
+export (M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
 decided what and when, the alternatives tried, measurements that later
 ones replaced, and the milestone records — is in
 [HISTORY.md](HISTORY.md); a step number such as "M7 step 6b" or "step 8"
@@ -98,12 +100,14 @@ equation, simple hydro), the Einstein equations, relativistic GRMHD.
 - **No physics.** The package provides the AMR mesh and its operations.
   Applications supply the equations, fluxes, and any physics-specific
   interpolation operators (see [Operators](#operators)).
-- **No subcycling.** All cells advance with the same global
+- **No subcycling by default.** All cells advance with the same global
   timestep, set by the finest level. This removes time interpolation from ghost
   filling, makes the entire hierarchy a single state vector for standard
   ODE integrators, and reduces conservation at coarse-fine faces to a
-  purely spatial condition. The cost is wasted coarse-level work, which we
-  accept.
+  purely spatial condition. The cost is wasted coarse-level work. For
+  vertex-centered finite differences an application may use [two
+  clocks](#two-clocks) instead, which is experimental. Conservative schemes
+  cannot.
 - **Every centering.** The package does all `2^D` centerings
   at once — in 3D: cell, vertex, three faces, three edges — because once
   the storage and the one-dimensional stencil builders know about one
@@ -9791,7 +9795,9 @@ The ideas that span several files and are easy to violate:
   `map_blocks!`, with kernels writing `du` in state layout via `statearray`.
   `u` is never mutated; the working array is scratch. There is deliberately
   no `semidiscretize`-style wrapper.
-- **No subcycling.** One global `dt` from `minimum_spacing`.
+- **One global `dt`** from `minimum_spacing`, except in a step on [two
+  clocks](#two-clocks), which every function enters through a method of its
+  own: nothing on the global path asks about clocks.
 - **A regrid moves a block by at most one level**, which is what makes
   parent/child-only transfer sufficient; the transfer asserts it. After
   `regrid!` the schedule is stale and the state vector has a new length, so

@@ -572,7 +572,6 @@ ownerblocks(group, ::PackedSlots) = group.sourceblocks
 ownercount(dest, src) = size(dest, ndims(dest))
 ownercount(::PackedSlots, src) = size(src, ndims(src))
 
-#
 # `split`, where it is not empty, is another split of the blocks over the
 # threads: that of a fill of part of the ghosts, whose targets may belong to
 # few owners ("Two clocks" in CODE.md).

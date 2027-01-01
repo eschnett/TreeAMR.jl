@@ -573,14 +573,16 @@ end
 # share, or one layer of its box: so the shares come out even where a thread
 # has few blocks, and a thread that is done can take over a piece of another's.
 # Smaller ones helped an expensive kernel little and slowed a cheap one, whose
-# launches contend for a lock ("The CPU backend" in CODE.md). The pieces are
-# in the order of their blocks, as what a fill writes is split.
+# launches contend for a lock ("The CPU backend" in CODE.md). A box of one
+# dimension is a row, which is never cut: a row is a workgroup, and the last
+# bit of a `cos` depends on that. The pieces are in the order of their blocks,
+# as what a fill writes is split.
 function box_pieces(batches::Vector{PointBatch{D}}, npoints::Int, threads::Int) where {D}
     most = cld(npoints, 3threads)
     pieces = BoxPoints{D}[]
     for batch in batches, (b, f) in zip(batch.blocks, batch.firsts)
         len, first_ = batch.boxlen, map(Int, f)
-        layers = threads == 1 ? len[D] : max(1, most ÷ prod(Base.front(len)))
+        layers = threads == 1 || D == 1 ? len[D] : max(1, most ÷ prod(Base.front(len)))
         for o in 0:layers:(len[D] - 1)
             push!(pieces, BoxPoints{D}(Int(b), Base.setindex(first_, first_[D] + o, D),
                                        Base.setindex(len, min(layers, len[D] - o), D)))

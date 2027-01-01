@@ -186,26 +186,20 @@ nothing marked reads.
 
 ### Launching a kernel on part of the points
 
-The points of a stage become boxes of primaries, batched by shape, one
-launch per shape. `BoundaryBatch` and form `c` of `bench/rhs.jl` are the
-precedents. The box list, not the kernel, decides which points are
-evaluated, so a kernel never sees inputs that were not filled at this
+The points of a stage are boxes of primaries. The plan, not the kernel,
+decides which points are evaluated, so a kernel never sees inputs that were not filled at this
 stage. An Einstein kernel taking the square root of a stale metric would
 otherwise fail.
 
-- **On the CPU the launches go by owner**, one `owner_foreach` whose
-  threads launch their own run of every batch, as `run_phase!` does.
-  **(open)** That undoes the gain from four threads on. The blocks of one
-  clock are consecutive on the curve, so a fast stage belongs to few
-  threads: on the nested mesh, at 4 to 64 threads, the busiest one has 2.0
-  to 2.4 times an even share, which is 1.37 times its share under global
-  stepping. FD5 compares this with an even split of each stage, which
-  gives up first touch.
-- **On a device several shapes cost more than one.** The same benchmark on
-  an H200, without `unify!`, took 0.72 ns a point over boxes against 0.56
-  in one launch at `N = 16`, and the same as one launch at `N = 32`. So the
-  first stage, on the whole mesh, stays one launch, and FD5 decides how far
-  to merge shapes in the others.
+- **On the CPU the threads share a stage.** The blocks of one clock are
+  consecutive on the curve, so by owner a fast stage belongs to few
+  threads, and subcycling loses from 32 threads on. So a stage's boxes are
+  cut into pieces, split evenly, and a thread that is done takes over
+  another's. That gives up first touch, so pages should be interleaved
+  from 16 threads on.
+- **On a device a stage is one launch over a list of points.** One launch
+  per box shape, up to 87 a stage, took 1.6 times global stepping's kernel
+  time at `N = 16`, and the list takes 0.57 times.
 - **The workgroup is a row of the box**, or a divisor of it. It tiles the
   box, as a kernel that calls an application's function needs, and is
   never two rows deep. PoCL compiles a kernel again for every workgroup
@@ -323,8 +317,6 @@ central `2³` roots refined, 120 blocks, 64 fast. "Ideal" has no overlap.
   volume is large compared with the one interface.
 - **A cheap kernel can lose.** On the box more ghosts are filled than
   with global stepping, because both calculations fill the same faces.
-  The wave equation is dominated by its fill, so the test problem will
-  show little speedup or none. An Einstein kernel weighs evaluations more.
 - **Where to change clocks matters.** On the nested mesh with reach 3,
   making the two finest levels fast gives 0.82, and the three finest
   0.94.
@@ -348,9 +340,13 @@ On the downstream's own meshes, reach 3 and order 6, finest level fast:
 Two finest levels fast is worse on every one. The orbit runs use the
 13-patch ball, which a plan refuses so far.
 
-These are counts, not times. **A device's launches do not fall with the
-points**: 4799 a step against 4688 on the nested mesh at `N = 16`, in up to
-87 box shapes a stage. FD5 has to say what that costs.
+**Measured times** (FD5; `CODE.md`, "Two clocks", has the tables). On the
+nested mesh a step is 1.5 to 1.6 times as fast as global stepping up to 16
+threads of an EPYC node, 1.27 to 1.47 at 32 and 64 with interleaved pages,
+and 1.3 to 1.4 on an H200, with a stand-in for an Einstein kernel. Part of
+that is that partial stages skip the secondary copies, which a global
+right-hand side computes: 0.62 of the evaluations and not 0.70. On the box
+there is no gain at `N = 16` and a tenth at best at `N = 32`.
 
 ### Accuracy
 
@@ -518,6 +514,11 @@ The small cases join the quick tier, the scans the gate tier.
 
 ### FD5 — Cost
 
+*Done.* `bench/subcycle.jl`; `CODE.md`, "Two clocks". The overlap costs 7 %
+of a step at `N = 32` and 13 % at 16 on the nested mesh, more than half of it
+in the fill, which rebuilding the fast stages would hardly lower, so the
+overlap stays. What it set out to do:
+
 `bench/subcycle.jl` and `jobs/subcycle.toml`: elapsed time per unit of
 simulated time and at equal error, against global stepping, on the nested
 mesh and the box. Kernels: the wave equation, and a stand-in with the
@@ -587,11 +588,11 @@ numbers.
 
 - **Patches.** The downstream's orbits run on a 13-patch ball. A plan would
   have to follow turned and interpolated glues and stage A backwards.
-  Decide after FD5 whether that comes before more clocks.
+  Undecided whether that comes before more clocks.
 - **Where the driver lives.** IMEXRungeKutta is the natural home: it owns
   the tableaus, and lists multirate as out of scope until a use case
   appears. The alternative is a small loop in each application. Decide
   after FD6.
 - **Whether to choose the clocks automatically**, by minimizing `work`
   over the possible levels with measured costs per evaluation and per
-  filled ghost. Decide after FD5.
+  filled ghost. Undecided. So far the finest level alone was best.
