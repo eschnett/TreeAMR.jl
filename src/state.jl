@@ -1044,8 +1044,14 @@ end
 # refusal that fired on some ranks only would leave the others waiting in
 # the allgather — and a rank with no blocks gets the same type as the
 # rest.
+#
+# `tag::F` and `@noinline`, as for `check_fold`'s `rf`: Julia does not
+# specialize a method on a function it only passes on, `_block_fold` among
+# them, and `promote_op` would then ask inference at every call. Out of line
+# and specialized, the answer is a constant of the compiled method, which a
+# program compiled ahead of time needs: it has no compiler to ask.
 fold_tags(::Backend, ::Nothing, forest::Forest) = NoTags()
-function fold_tags(backend::Backend, tag, forest::Forest{D}) where {D}
+@noinline function fold_tags(backend::Backend, tag::F, forest::Forest{D}) where {F,D}
     TG = Base.promote_op(tag, MortonKey{D})
     isconcretetype(TG) && isbitstype(TG) || throw(ArgumentError(
         "a fold's tag function must return one isbits type for every block, " *
@@ -1056,8 +1062,9 @@ function fold_tags(backend::Backend, tag, forest::Forest{D}) where {D}
 end
 
 # The checks a fold can make before launching, on the types alone so that
-# every rank makes the same decision.
-function check_fold(rf, ::Type{R}, ::Type{P}) where {R,P}
+# every rank makes the same decision. `rf::F` and `@noinline` for the reason
+# at `fold_tags`.
+@noinline function check_fold(rf::F, ::Type{R}, ::Type{P}) where {F,R,P}
     isbitstype(R) || throw(ArgumentError(
         "a fold's accumulator must be an isbits value — a number, a tuple, a " *
         "NamedTuple or a plain struct of them — but init is a $R: a device " *

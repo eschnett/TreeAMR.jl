@@ -8,7 +8,8 @@ name: CI
 # tier: daily when `main` changed since the last scheduled run, and
 # every Monday regardless, for what changes without a push here (the
 # registry, and the dependencies taken from `main` through `[sources]`).
-# Coverage is the schedule's. Markdown and `docs/` changes run nothing:
+# Coverage is the schedule's, and so is the WebAssembly job, which runs
+# TreeAMR as a module compiled ahead of time. Markdown and `docs/` changes run nothing:
 # no test reads them, and the doctests run in Documentation.yml. Tags
 # are not tested: TagBot tags a commit that has already passed on
 # `main`.
@@ -27,9 +28,9 @@ on:
   workflow_dispatch:
     inputs:
       run:
-        description: "Which run: quick (a pull request's), or scheduled (the gate tier)"
+        description: "Which run: quick (a pull request's), scheduled (the gate tier), or wasm (the schedule's WebAssembly job alone)"
         type: choice
-        options: [quick, scheduled]
+        options: [quick, scheduled, wasm]
         default: quick
 
 concurrency:
@@ -244,3 +245,37 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           # A Codecov outage should not turn a green test run red.
           fail_ci_if_error: false
+
+  # TreeAMR compiled ahead of time to a WebAssembly module by Whisk, run
+  # under the node that comes with Whisk, and compared with native Julia
+  # (`test/wasm/`; CODE.md, "Tests"). A job of its own and not a file of
+  # the suite: it needs x86-64 Linux, and a package that is not
+  # registered. On the schedule, since what breaks it is mostly Whisk or
+  # a dependency; what TreeAMR itself has to keep for it is tested
+  # natively in the quick tier.
+  wasm:
+    name: Scheduled - WebAssembly
+    needs: changed
+    if: >-
+      !cancelled() && (needs.changed.outputs.run == 'true' ||
+      (github.event_name == 'workflow_dispatch' && inputs.run == 'wasm'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      JULIA_CPU_TARGET: "x86-64-v3"
+    steps:
+      - uses: actions/checkout@v7
+      # Whisk links a runtime built for one Julia release. 1.13.5 is the
+      # newest it has; raise this together with its commit in
+      # `test/wasm/Project.toml`.
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1.13.5"
+      - uses: julia-actions/cache@v3
+        with:
+          cache-name: julia-cache;cpu=${{ env.JULIA_CPU_TARGET }};wasm
+          include-matrix: false
+      - name: Instantiate
+        run: julia --project=test/wasm -e 'using Pkg; Pkg.instantiate()'
+      - name: Build the module and compare it with native Julia
+        run: julia -t 4 --project=test/wasm test/wasm/runtests.jl

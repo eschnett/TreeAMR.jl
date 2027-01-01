@@ -519,10 +519,12 @@ turned_member(::Nothing, col::Integer) = throw(ArgumentError(
 # arguments instead was allocated at every launch. The flat launch drops
 # `singles` for `nothing`, so a device's kernel takes the full sum (see
 # `stencil_sum`); behind the inference barrier the different argument
-# type costs the shaped launch nothing.
+# type costs the shaped launch nothing. `Vararg{Any,M}`, not `args...`, for
+# the reason `launch_by_owner!` gives, and because a compiler that works
+# ahead of time cannot resolve the call otherwise.
 @inline function launch_transfer!(backend, flat::Bool, extents,
                                   dest, src, targetblocks, sourceblocks, srcstarts,
-                                  weights, singles, args...)
+                                  weights, singles, args::Vararg{Any,M}) where {M}
     if flat
         shape, ndrange = launch_shape(true, extents)
         kernel! = Base.inferencebarrier(transfer_kernel!(backend))

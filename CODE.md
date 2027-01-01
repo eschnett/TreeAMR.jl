@@ -7922,6 +7922,27 @@ went this way, and what it measured, is M18 in `PLAN.md` and
   fold's one lane a block, chosen on 0.9's CPU backend, hold under PoCL
   against the device's forms by wide margins ("The copy kernels on a
   device", "Folds over points").
+- **Without PoCL: a demonstration.** `bench/julia_kernels.jl` runs every
+  kernel as a plain Julia loop on Julia's threads, a block on its owner's,
+  by overriding KernelAbstractions' CPU launch; TreeAMR's code is the
+  same. PoCL stays a dependency, since KernelAbstractions 0.10 has it as
+  one, and is not called. Against PoCL (Symmetry, 2× EPYC 7532, pinned,
+  `bench/threads.jl` at 960 blocks of `16³`, two variables, milliseconds,
+  the better of two runs, `jobs/julia-kernels.toml`):
+
+  | | 1 thread | 8 | 32 | 64 |
+  |---|---|---|---|---|
+  | right-hand side, PoCL | 112.6 | 24.5 | 6.1 | 11.2 |
+  | right-hand side, Julia | 165.9 | 29.0 | 7.3 | 4.5 |
+  | its ghost fill, PoCL | 88.3 | 15.4 | 4.9 | 14.5 |
+  | its ghost fill, Julia | 125.5 | 19.8 | 6.0 | 3.4 |
+
+  So the loops cost 18 to 47 % on the right-hand side up to 32 threads,
+  and at 64 are 2.5 times as fast, where PoCL's fill of light kernels
+  waits for a lock (above); that is not measured at a real application's
+  20 variables **(open)**. Nothing of it is in the package: as a backend
+  type of its own it is
+  [#86](https://github.com/eschnett/TreeAMR.jl/issues/86) **(open)**.
 
 ### Distributed meshes
 
@@ -9326,6 +9347,18 @@ The ideas that span several files and are easy to violate:
   `launch_by_owner!`**, never by a bare `kernel(backend)(…)`, and without
   `whole = false`: PoCL's `cos` depends in its last bit on the workgroup,
   and the bare launch's follows the thread count ("The CPU backend").
+- **What a method passes on, it is specialized on.** Julia does not
+  specialize a method on a plain `args...`, or on a function argument
+  it does not call, and the call it makes with them is then dispatched,
+  or asks inference for a type, at run time. Natively that costs time; in a
+  program compiled ahead of time, which holds no compiler, it ends the
+  run. So a launch takes `args::Vararg{Any,N}` (`launch_by_owner!`,
+  `launch_transfer!`), and a check that asks `Base.promote_op` about a
+  callback is a method of its own, specialized on it and `@noinline`
+  (`check_fold`, `fold_tags`); inlined into a caller that is not, it
+  loses the specialization again. Base's own fold of a tuple is such a
+  varargs method, hence the loop in `highest_derivative`. The WebAssembly job runs TreeAMR so
+  ("Tests", *CI and coverage*).
 - **Phased ghost fill.** For a layout with a vertex-like dimension,
   stage W (a hook that prescribes the wall) and stage 0 (every secondary
   copy of a shared point from its primary, `UNIFY_TAG`, keyed by
@@ -9804,6 +9837,7 @@ which the tests reach its test hooks (`FAIL_PART`, `OPEN_LOG`,
 | `checkpoint_components_tests.jl` | sets declared by components: Cartesian ones with their keywords, chart groups on the half ball, the refusals | gate |
 | `checkpoint_device_tests.jl` | the round trip through a device named by `TREEAMR_TEST_BACKEND`, with `gpu_tests.jl`'s `TREEAMR_TEST_DEVICE_ONLY` and `TREEAMR_TEST_T`; the CPU backend in the gate | quick on a device |
 | `checkpoint_partition_tests.jl` | a save over a communicator that lacks a verb is refused by its name | quick |
+| `wasm/runtests.jl` | not a file of the suite but a CI job of its own, in its own environment: TreeAMR compiled ahead of time to a WebAssembly module, compared with native Julia on meshes its warm-up has and has not seen ("CI and coverage" below) | the schedule's |
 | `checkpoint_mpi_tests.jl` | `checkpoint_mpi_workload.jl` serially and at three and two ranks, with cross loads | gate |
 
 On the laptop at one thread (2026-12-19) the six files without
@@ -10421,6 +10455,28 @@ merges their `.cov` files per source file, which is why a
 single-threaded cell still sees the threaded code paths. The MPI test's
 ranks launch through `Base.julia_cmd()` too, so the MPI extension's
 coverage comes from them (not measured in step 9).
+
+**The WebAssembly job** is the scheduled run's too, and `workflow_dispatch`
+runs it alone (`wasm`). `test/wasm/runtests.jl` compiles
+`test/wasm/program.jl` with
+[Whisk](https://github.com/SimonDanisch/Whisk.jl): a fill, a regrid,
+`unify!`, a few steps of the wave equation, a fold with a tag, a
+reduction and an interpolation, cell-centered in 2D and
+vertex-centered in 3D. It runs the module under the node that comes with
+Whisk and compares with the same program in native Julia, the mesh and
+the counts exactly and the sums to `1e-12`. A module has no PoCL, so
+`test/wasm/hostkernels.jl` runs the kernels as plain loops, by
+overriding methods of KernelAbstractions but none of TreeAMR. A backend
+type that does this is not in the package
+([#86](https://github.com/eschnett/TreeAMR.jl/issues/86)) **(open)**. The
+module holds the methods its warm-up run reached, and a missing one ends
+it, so the program is run on two meshes the warm-up does not have. Whisk
+is not registered and has a runtime for a few Julia releases only, so
+the job fixes its commit and Julia 1.13.5, on x86-64 Linux, which is why
+it is not a file of the suite. What TreeAMR must keep for it is tested
+natively, in the quick tier: `ghost_tests.jl`'s "A transfer's launch is
+compiled for the arguments it gets" and `fold_tests.jl`'s "A fold's
+checks are decided when they are compiled".
 
 ## Ecosystem integration
 
