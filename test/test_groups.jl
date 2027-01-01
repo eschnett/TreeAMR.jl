@@ -17,7 +17,8 @@ const TEST_HELPERS = ["oracles.jl", "ghost_oracles.jl", "wave.jl", "subcycle.jl"
                       "helpers/regrid_exchange.jl", "helpers/state.jl",
                       "helpers/walls.jl", "helpers/patch.jl", "helpers/glue.jl",
                       "helpers/ball.jl", "helpers/seam.jl", "helpers/pending.jl",
-                      "helpers/tables.jl", "helpers/clocks.jl", "helpers/checkpoint.jl"]
+                      "helpers/tables.jl", "helpers/clocks.jl", "helpers/range.jl",
+                      "helpers/checkpoint.jl"]
 
 # Every test file in the order a single process runs them, each a
 # `testfile`: its seconds at one thread, the first tier that runs it,
