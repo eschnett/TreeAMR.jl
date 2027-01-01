@@ -124,6 +124,9 @@ of an application is in [Moving to KernelAbstractions 0.10](migration04.md).
 M26, in 0.4.2, brings the checkpoints back from the companion package
 TreeIOHDF5 as TreeAMR's own, loaded with `using HDF5` (see [Moving the
 checkpoints into TreeAMR](migration-checkpoints.md)).
+M28, not yet released, lets a field set store complex numbers and static
+vectors, its weights and positions staying real (see
+[Element types](@ref)).
 Next is visualization export (M9b).
 
 This page is a guide to the package. The docstrings are in the API
@@ -282,6 +285,33 @@ beyond the target type's own — and the conservative family's
 than a statement about roundoff. `Float64`, `Float32`, and a
 double-`Float32` (MultiFloats.jl's `Float32x2`, which has no hardware
 support at all) are exercised in the test suite.
+
+A field set may also store values that are not real (M28): complex
+numbers, or `isbits` arrays of numbers such as StaticArrays'
+`SVector{3,Float64}`. The values are then in that type, and the weights
+and positions in the real type that goes with it, which
+[`floattype`](@ref) gives:
+
+```jldoctest overview
+julia> z = FieldSet{ComplexF64}(forest, 1; G = 2);
+
+julia> fill_by_coordinates!((x, v) -> complex(x[1], x[2]), z);
+
+julia> floattype(ComplexF64), eltype(coordinates(z, 1, (3, 3)))
+(Float64, Float64)
+```
+
+Ghost filling, [`unify!`](@ref), regridding, [`interpolate`](@ref),
+[`total_mass`](@ref), the norms and checkpoints all take such a set. The
+exceptions are these:
+
+- Bounded [`Operators`](@ref) compare values, so they are refused unless
+  the element type is real. Dual numbers, which are real, may use them.
+- A reflecting face or a rotating seam multiplies a whole value by one
+  sign, so the components of a value must be scalars. Store a physical
+  vector as `D` variables declared by `components`, not as one `SVector`.
+- [`volume_weighted_norm`](@ref) takes a complex value by its modulus and
+  a vector by its Euclidean length, as one entry.
 
 ## Ghost exchange
 
@@ -1037,9 +1067,9 @@ than left to fail in memory.
 
 **Precision.** The mesh is generic in its floating-point type and
 computes the geometry and the interpolation weights in it from the first
-operation, so `Float32` needs no fp64 anywhere. A `Float64` field set on
-a backend without hardware fp64 is refused at construction, with the
-reason.
+operation, so `Float32` needs no fp64 anywhere. A field set holding
+`Float64`, a `ComplexF64` one included, is refused at construction on a
+backend without hardware fp64, with the reason.
 
 Two callbacks change shape on a device, because both used to be host
 loops over block data:

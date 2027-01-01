@@ -128,7 +128,7 @@ end
         FieldSet(forest, 1; G=2, centering=facecentered(2, 1)), s)
     @test_throws "centering" unify!(
         FieldSet(forest, 1; G=1, centering=vertexcentered(2)), s)
-    @test_throws "carries" unify!(
+    @test_throws "was built for Float64" unify!(
         FieldSet{Float32}(forest, 1; G=1, centering=facecentered(2, 1)), s)
     @test_throws "different forest" unify!(
         FieldSet(nested_forest(Val(2); N=8), 1; G=1, centering=facecentered(2, 1)), s)

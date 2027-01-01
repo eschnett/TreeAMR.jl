@@ -7,15 +7,16 @@ milestone records, the downstream checks and the release history. The
 current design, with the reasons for it, is in [CODE.md](CODE.md), and
 the plan in [PLAN.md](PLAN.md). The sections follow CODE.md's.
 
-**Step numbers.** The milestones M0–M26 are those of
+**Step numbers.** The milestones M0–M26 and M28 are those of
 [PLAN.md](PLAN.md), numbered in the order they were planned and done in
 the order M0–M6, M8, M10, M11, M9a, M7, M12, M13, M14, M15, M16, M17,
-M22 (released, two items open) and M21, then M23–M25, M18 and M26; M19 and
+M22 (released, two items open) and M21, then M23–M25, M18, M26 and M28; M19 and
 M20 have TreeAMR's steps done and a downstream's left. Several were built in
 numbered steps — M8a steps 1–3 and M8b steps 4–5, M7 steps 0–9 with a
 step 6b, M12 steps 0–10, M13 steps 1–4, M14 steps 0–8, M16 steps 1–8,
 M17 steps 1–8, M19 steps 1–9, M20 steps 1–6 with a step 3b, M21 steps
-1–7, M22 steps 1–11 with steps 9a and 10b–10f, M26 steps 1–9 — and a reference
+1–7, M22 steps 1–11 with steps 9a and 10b–10f, M26 steps 1–9, M28 steps
+1–5 — and a reference
 such as "M7 step 6b", or "step 8" inside a milestone's record, names one
 of them. Each milestone's steps are listed in its record under
 [Milestones](#milestones).
@@ -73,6 +74,7 @@ of them. Each milestone's steps are listed in its record under
   - [M24 — Variables as tensor components](#m24--variables-as-tensor-components)
   - [M25 — Chart components across sets and glues](#m25--chart-components-across-sets-and-glues)
   - [M26 — Checkpoints back in TreeAMR](#m26--checkpoints-back-in-treeamr)
+  - [M28 — Complex and vector-valued fields](#m28--complex-and-vector-valued-fields)
 - [Downstream checks](#downstream-checks)
 - [Development environment and CI](#development-environment-and-ci)
   - [TreeIOHDF5's CI](#treeiohdf5s-ci)
@@ -224,6 +226,11 @@ once, as the proposal of 2026-10-15 already said; the `Rational`
 builders were left alone. The algorithm and the precision are
 TreeWaveOLDG's, so that the two packages agree on every node bit for
 bit, which step 1 checked for `P = 1 … 8` in `Float64` and `Float32`.
+
+Until M28 a field set's element type was also the type of its weights and
+positions. Complex sets were filled and regridded that way, by accident and
+untested, and the rest failed; what was found and decided is under
+[M28](#m28--complex-and-vector-valued-fields).
 
 ## Operations
 
@@ -9010,6 +9017,56 @@ own first, so that the next commit is the adaptation.
   more, and Erik archived its repository the same day. Its releases stay
   in the registry, for TreeAMR 0.4 only.
 
+### M28 — Complex and vector-valued fields
+
+*(Proposed and built on 2027-01-01. Erik asked which payload types
+TreeAMR supports, and accepted the plan with its proposed answers to the
+open questions.)*
+
+- *What was found first*, by running each type through the operations
+  beside its components stored as separate variables (2D, serial, the
+  laptop's CPU). Real types and dual numbers did everything. `ComplexF64`
+  and `QuaternionF64` were filled, unified, regridded, normed and
+  checkpointed correctly, with complex weights; `total_mass` and
+  `interpolate` failed, and so did the bounded operators, in the kernel's
+  compilation. `SVector{3,Float64}` could be stored and checkpointed only.
+  `check_floattype` asked for `T === Float64`, so a `ComplexF64` set
+  passed it on a device without fp64.
+- *Erik's decisions*, each as proposed: the norm of a static vector is its
+  Euclidean length, not its components'; an `SVector` holds scalars, and a
+  physical vector stays `D` variables with `components`; and the change
+  goes into a `0.4.x` release, since nothing documented promised complex
+  sets, whose callbacks now get real positions.
+- *`floattype` rather than a new name.* A prototype called the real type
+  `weighttype`, `float(real(T))`. As a method of `floattype` it is `T` for
+  every real `T`, `Int` and `Rational` included, so that no real set
+  changes in any way.
+- *What the prototype missed*, found by the tests or while reading the
+  code: the points of a distributed `interpolate`, built as tuples of `T`;
+  `FoldPoint`, whose position shared the values' type parameter; the chain
+  rule's factors through an atlas; and the stand-in for the factors in
+  stage A, the means buffer, which an `SVector` set could not multiply by.
+- *Steps 1–4* were built together: `src/` first, then `payload_tests.jl`.
+  For real types the serial output of `test/mpi_workload.jl` is that of
+  `main` in every line but the list of packages, which StaticArrays
+  joined. At three ranks every line but the sums equals the serial one,
+  the new cases of a complex and a vector-valued set included; the complex
+  one was then dropped, since the two added 70 s to the gate's MPI run and
+  a complex number crosses MPI as a native type. `gpu_tests.jl` passed on Metal
+  (1079 tests). `main`'s workload under `--trace-compile-timing` compiles
+  the same 220 kernels, with 2276 roots against 2274.
+- *Step 5, the gate* on Symmetry, from the working tree, passed: bounds
+  618 s, threads 670 s and MPI 714 s on an EPYC 7532 (job 662340), and on
+  an H200 `gpu_tests.jl` and the rest in Float64 456 s and Float32 482 s,
+  and the device MPI run 175 s (job 662361). `payload_tests.jl` takes
+  215 s of the bounds-checked run. Its third type was then taken out of
+  the walls, seams and glues, and the complex case out of the MPI
+  workload, to win back some of the time.
+- *`FoldPoint` is built with every parameter given.* With the position in a
+  type of its own, a fold over no variables (`vars = 1:0`) has nothing to
+  infer the values' type from, and the kernel did not compile;
+  `fold_tests.jl` found it.
+
 ## Downstream checks
 
 **TreeWave.** The `[sources]` pins to `main` went when 0.1.1 was
@@ -9202,6 +9259,14 @@ and TreeWaveGR (6d17a58) 46,606 in 148 s (job 659916). No name of the API
 changed; they were run because the release changes the workgroups of
 their kernels again. What hung is not in TreeGRRMHD's gate tier but in
 its coupled suite ([M18](#m18--kernelabstractions-010) has its runs).
+
+**Against M28 (2027-01-01, before its pull request).** Three downstreams
+from their GitHub `main`, each a scratch copy whose `[sources]` named the
+working tree on d45aafe, their gate tiers on Symmetry
+(`jobs/downstream.toml`), all passing: TreeWave (da26e32) in 134 s (job
+662369), TreeHydro (700c9ef) in 350 s (job 662362) and
+TreeGeneralizedHarmonic (0f6d6f2) in 734 s (job 662352). All their sets
+are real, so what this checks is that nothing changed for them.
 
 ## Development environment and CI
 

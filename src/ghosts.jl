@@ -537,7 +537,7 @@ turned_member(::Nothing, col::Integer) = throw(ArgumentError(
     return nothing
 end
 
-run_group!(fs::FieldSet{T,D}, group::TransferGroup{T,D}, backend) where {T,D} =
+run_group!(fs::FieldSet{T,D}, group::TransferGroup{<:Any,D}, backend) where {T,D} =
     run_group!(fs.work, fs.work, group, fs.nvars, backend; tables=fs.tables)
 
 # One phase of the exchange — all the copies and restrictions, or all
@@ -2179,7 +2179,7 @@ end
 # As for `fill_ghosts!`: the transfer accumulates in `eltype(dest)`.
 check_unify(fs::FieldSet{T}, schedule::UnifySchedule{S}) where {T,S} =
     throw(ArgumentError(
-        "the field set stores $T but this unify schedule carries $S weights; build " *
+        "the field set stores $T but this unify schedule was built for $S; build " *
         "the schedule from the field set itself, `UnifySchedule(fs)`"))
 
 check_unify_tuple(sets, schedules) =
@@ -2251,16 +2251,17 @@ function check_fill(fs::FieldSet{T,D}, schedule::GhostSchedule{T,D}) where {T,D}
     return backend
 end
 
-# The element types have to agree exactly — the transfer accumulates in
-# `eltype(dest)` and reads the weights straight out of the stencils, so a
-# mismatch would silently promote in the innermost loop. Caught here with
+# The element types have to agree exactly — the schedule's message buffers
+# are in its `T` and its weights in `floattype(T)`, while the transfer
+# accumulates in `eltype(dest)`, so a mismatch would convert every message
+# or promote in the innermost loop. Caught here with
 # a reason rather than left to a `MethodError`, since the two types are
 # chosen at two different call sites.
 fill_ghosts!(fs::FieldSet{T}, schedule::GhostSchedule{S};
              boundary=nothing) where {T,S} = check_fill(fs, schedule)
 function check_fill(fs::FieldSet{T}, schedule::GhostSchedule{S}) where {T,S}
     throw(ArgumentError(
-        "the field set stores $T but this schedule carries $S weights; build " *
+        "the field set stores $T but this schedule was built for $S; build " *
         "the schedule with `GhostSchedule(forest, operators; T=$T)`, or let " *
         "both default to the forest's floattype"))
 end

@@ -31,6 +31,8 @@ TreeIOHDF5, which held them from 0.2.0 to 0.4.1, as TreeAMR's HDF5
 extension ([Checkpoint and restart](#checkpoint-and-restart)); what an
 application changes is in the [migration
 note](docs/src/migration-checkpoints.md).
+M28, complex and vector-valued field sets ([Precision](#precision)), is
+implemented and not yet released.
 Next is visualization export
 (M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
 decided what and when, the alternatives tried, measurements that later
@@ -485,8 +487,8 @@ open, settled by the implementation:
   for the same reason — the stored extent, the target ranges
   and the one-dimensional operators all differ between a cell-centered
   and a vertex-like dimension.
-- **`coordinates` defaults to the *field set's* element type**, not the
-  forest's `floattype`, with the leading-type form
+- **`coordinates` defaults to the `floattype` of the *field set's* element
+  type**, not the forest's `floattype`, with the leading-type form
   `coordinates(S, fs, b, idx)` as elsewhere in the geometry. That is the
   type `fill_by_coordinates!` and `boundary_by_coordinates` already hand
   their callbacks, and the bit-for-bit agreement between those kernels
@@ -2435,6 +2437,10 @@ A generic storage type alone is too weak, since fp64 is exactly what a device ma
   `Float64` coordinates is a legitimate mixed-precision configuration —
   but the two must agree with *each other*, which `fill_ghosts!` enforces
   with a message rather than a `MethodError`.
+- **Only the stored values are in the element type** (M28). Weights,
+  factors and positions are in the real type that goes with it,
+  `floattype(T)`; see *Complex and vector-valued sets* below. The two
+  differ only for a `T` that is not real.
 - **No floating-point literal may appear in per-cell arithmetic.** `0.5`
   is an fp64 operand and drags the expression with it; `1//2` converted
   to the working type is exact and folds at compile time. This is what
@@ -2499,6 +2505,60 @@ precision, while the roundoff floor it must clear moves. At `Float32`
 and order 4 the two are only a decade apart, so the sharp
 order-boundary claims stay in the `Float64` tests and the type-generic
 tests assert a ratio instead.
+
+**Complex and vector-valued sets** (M28). A field set stores any `isbits`
+type that is a vector space over a real one: a real type, a complex
+number, a quaternion, StaticArrays' `SVector{3,Float64}`. `floattype(T)`
+is that real type: `T` itself for a real `T`, `real(T)` for any other
+number, and the components' for an array. An application adds a method for
+a type of its own; any other type is refused by name where its real type
+is first needed.
+
+- *In `floattype(T)`*: the weights of `Stencil1D`, `TransferGroup` and
+  `GluePlan`; the factors of `MapTables` and the stand-in for them in
+  stage A; the corners, spacings and node offsets; the element tables;
+  the points, weights and chart factors of `interpolate`; and the
+  position every callback, hook and fold gets.
+- *In `T`*: the working array, the state vector, every message and means
+  buffer, and the accumulators of the kernels.
+
+With one type for both, a complex set had complex weights, so that every
+product was a complex one, and complex positions, which cannot be
+compared, so that it could not be interpolated; and an `SVector` set
+could not build a schedule, since no weight converts to an `SVector`.
+
+- *A schedule belongs to `T`, not to `floattype(T)`.* Its message buffers
+  are in `T`, and their type is part of the schedule's. One schedule for
+  every payload of a real type would have to find its buffers by type at
+  each fill, and `GhostSchedule(fs, ops)` hides the question.
+- *A dual number is real*, so its weights and positions stay dual. A
+  forest of dual numbers then carries derivatives with respect to its
+  extents into the positions; the price is a dual product where a real
+  factor would do.
+- *Reductions.* `total_mass` is a `T`. A norm is real and takes an entry
+  by its size, `magnitude`: the modulus of a number, the Euclidean length
+  of an array, which counts as one entry. Counting components instead
+  would make the norm of an `SVector` set that of the same data stored as
+  three variables, but it is not invariant under a rotation of the vector
+  for `p ≠ 2`. `unified_deviation` uses the same size. A block's weight in
+  `combine_blocks` is in the accumulator's real type.
+- *What is not there is `NaN` in every component*: `interpolate`'s `fill`
+  for a point outside is `zero(T) · NaN` where `T` is not real.
+- *Bounded operators need an order*, so `GhostSchedule` refuses them
+  unless `T <: Real` (`check_bounded`).
+- *A map of the forest multiplies the whole value* by one parity or sign,
+  so the components of a value must be scalars under it. A physical vector
+  is stored as `D` variables with `components`
+  ([Variables and their symmetries](#variables-and-their-symmetries)),
+  not as an `SVector`. Turning the components inside a value would need a
+  second table of factors per component in every transfer, for what
+  `components` already gives.
+- *Hardware fp64* is asked for by any `Float64` inside `T`, a
+  `ComplexF64`'s included (`holdsfloat64`, in `check_floattype`).
+
+Everything is linear in the values with real coefficients, so each
+component of a set is, bit for bit, what a real set holding it alone
+gives; `payload_tests.jl` is built on that.
 
 ## Operations
 
@@ -4653,7 +4713,8 @@ multi_indices(Val(D), maxorder)
 - **The location has a type.** `locate(T, forest, xs)` converts each
   point to `T` before folding it and keeps its positions in `T`; `T`
   defaults to the forest's geometry type, and `interpolate` takes a
-  batch located in the field set's own element type only. The
+  batch located in the `floattype` of the field set's element type only,
+  which is the element type itself unless that is complex or a vector. The
   conversion decides which leaf a point on a face goes to, so a batch
   located in `Float64` and read by a `Float32` set would not be what
   M11's path gives that set, which converts first; refusing the mismatch
@@ -5723,7 +5784,7 @@ block_fold(rf, op, init, fs[, u]; vars, tag) -> Vector   # per local block
   `rf` as `p.tag`.
 - The point `p` (`FoldPoint`) carries:
   - the selected variables (`p.u`);
-  - the position (`p.x`), formed by `coordinates_kernel!`'s expression
+  - the position (`p.x`), in the set's `floattype`, formed by `coordinates_kernel!`'s expression
     and therefore bit for bit what `coordinates` returns;
   - the spacing, the level and the tag;
   - the owned and block indices.
@@ -9749,7 +9810,7 @@ M7 files `partition_tests.jl`, `exchange_tests.jl`,
 RK4 step on refined bricks, walls, glues, a mirror at a glue, a seam's
 turn and a pair, and the initial-data cycle and the regrid recipe
 leaving it so), `burgers_tests.jl`, `imex_tests.jl`,
-`type_tests.jl`, `runner_tests.jl` (the shared runner's last lines),
+`type_tests.jl`, `payload_tests.jl` (M28, below), `runner_tests.jl` (the shared runner's last lines),
 `thread_tests.jl`, `mpi_tests.jl` (M7) and
 `gpu_tests.jl` (M2–M8). The closed blocks of M22 are tested in
 `closed_tests.jl` (the layout, stage 0, the mask, walls, levels,
@@ -9821,6 +9882,21 @@ non-`#` output independent of the rank count, and a new case's lines
 deterministic. `mpi_device_workload.jl` and `mpi_device_tests.jl` are
 its device counterpart, run by hand (see Commands), never by
 `Pkg.test`.
+
+**Complex and vector-valued sets** (M28). `payload_tests.jl` holds a set of
+`ComplexF64`, of `SVector{3,Float64}` and of `ComplexF32` over a `Float64`
+forest beside one real set per component (`payload_sets` in
+`helpers/payload.jl`), random in every stored value, and asserts that they
+stay equal bit for bit, signs of zeros included: through a fill, `unify!`,
+a regrid and the fill after it (`payload_cycle`) in every kind of
+centering and with the conservative and the element operators; the first
+two also over a wall, a rotating seam, alone and as a `RotationPair`, a half-turn seam, an
+aligned glue and a kinked one with its stage A; and through `interpolate`
+with first and second derivatives, folds, a region and an atlas. The
+masses and norms, the refusals and the checkpoint round trip follow.
+`gpu_tests.jl` compares both kinds of payload with the host on each
+backend, and `mpi_workload.jl`'s `PV` case takes a vector-valued set, which
+crosses MPI through a derived datatype, through every message. StaticArrays is a dependency of the test environment only.
 
 **Checkpoints** (M9a; the companion package TreeIOHDF5's from 0.2.0 to
 0.4.1, back in M26). The checkpoint files load HDF5 through
@@ -9962,7 +10038,8 @@ through MPI. The element cases in the other files: `exchange_tests.jl` (every tr
 stage on every rank, the lockstep fill bit for bit, the mailbox driver
 under the phase-1 tag), `regrid_exchange_tests.jl` (the regrid stage
 over 1–7 ranks, and `regrid!` beside a cell set with a hook),
-`type_tests.jl` (`Float64`, `Float32` and `Float32x2`), `gpu_tests.jl`
+`type_tests.jl` (`Float64`, `Float32` and `Float32x2`),
+`payload_tests.jl` (a complex and a vector-valued set), `gpu_tests.jl`
 (the fill and the regrid on every backend, and every element group
 flat and shaped bit for bit, the one-tap path and the mirrored copies
 included), `thread_workload.jl` (three element cycles) and
@@ -10174,9 +10251,9 @@ These files are not tests:
   `early_launches`, `three_ranks`), which `runtests.jl` includes before
   the first test so that the jobs can start early, in the process that
   runs `mpi_tests.jl`.
-- `helpers/` — the definitions of twelve test files (`ghost`, `centering`,
+- `helpers/` — the definitions of several test files (`ghost`, `centering`,
   `reflect`, `rotate`, `interpolate`, `partition`, `exchange`,
-  `regrid_exchange`, `state`, `walls`, `patch`, `seam`), split off from their tests so
+  `regrid_exchange`, `state`, `walls`, `patch`, `seam`, `payload`), split off from their tests so
   that every test file runs on its own: the simulated communicators,
   the lockstep fills, the rotating-wave problem, the interpolation
   polynomials and the rest. A file keeps its tests and says where its

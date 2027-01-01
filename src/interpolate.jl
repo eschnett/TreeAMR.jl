@@ -221,7 +221,7 @@ Base.show(io::IO, ::ElementBasis{n}) where {n} =
 # where the ranks of a distributed forest agree on refusals.
 specialize_basis(basis::InterpolationBasis, fs) = basis
 specialize_basis(::ElementPolynomial, fs) =
-    fs.P == 0 ? ElementPolynomial() : ElementBasis(eltype(fs.work), fs.P)
+    fs.P == 0 ? ElementPolynomial() : ElementBasis(floattype(eltype(fs.work)), fs.P)
 
 # Whether a basis reads ghost points, which a state vector does not hold.
 readsghosts(::InterpolationBasis) = true
@@ -324,7 +324,7 @@ point inside it. [`Ellipsoid`](@ref) is the one implemented.
 
 A new region is an `isbits` subtype implementing `TreeAMR.inside(region,
 x)` for a point `x::NTuple{D,T}`, and `TreeAMR.convertregion(T, region)`
-if its parameters must be brought to the field set's type. It may also
+if its parameters must be brought to the positions' type. It may also
 override `TreeAMR.stencil_hits(region, lo, h, base, off, Val(n))` with
 something cheaper than the default, which tests all `n^D` stencil points
 of an equally spaced set, point `k` (from 0) along dimension `d` at
@@ -483,7 +483,7 @@ end
 # --- point location ----------------------------------------------------------
 
 # What locating a point needs of the forest, as an `isbits` value a kernel
-# can take: the domain in the field set's type, the brick, the face
+# can take: the domain in the field set's real type, the brick, the face
 # kinds, the rotating seam's pair of dimensions (M12; `(0, 0)` for none),
 # the finest level present (an `O(nleaves)` scan, done once per batch on
 # the host), and the flat index of the brick's first root less one; and
@@ -1101,7 +1101,7 @@ end
             end
             acc = outer_update(acc, r1, sel, wouter, jr)
         end
-        σ = paritysign(factors, v, col, T)
+        σ = paritysign(factors, v, col, floattype(T))
         for k in 1:K
             values[iv, k, j] = σ * (scale[k] * acc[k])
         end
@@ -1251,7 +1251,7 @@ function outside_error(fs::FieldSet, x, j)
     seam = rotating_dims(forest)
     half = halfturn_dims(forest)
     if seam !== nothing
-        _, _, r, ok = fold_point(PointGeometry(eltype(fs.work), forest), x)
+        _, _, r, ok = fold_point(PointGeometry(floattype(eltype(fs.work)), forest), x)
         ok && r != 0 && return ArgumentError(
             "point $j, $(Tuple(x)), lies $r quarter turn(s) away across the rotating " *
             "seam $seam, where this field set's value is a turn of its partner's " *
@@ -1300,7 +1300,7 @@ end
 """
     interpolate(fs, [u,] xs, basis; derivs = (value,), vars = 1:fs.nvars,
                 exclude = nothing, atlas = nothing, outside = :error,
-                fill = T(NaN)) -> (; values, excluded, inside)
+                fill = NaN) -> (; values, excluded, inside)
 
 The variables `vars` of `fs`, and the derivatives `derivs` of them, at every
 point of `xs`, by tensor-product interpolation in `basis` —
@@ -1324,8 +1324,9 @@ element set.
   decision. Without a region every entry is `false`.
 - `outside = :error` refuses a point outside the domain; `outside =
   :mark` keeps it, with `inside[j] == false` and every value and
-  derivative of it set to `fill`. Under `:error` every `inside[j]` is
-  `true`.
+  derivative of it set to `fill`, which is converted to the set's
+  element type and is `NaN` in every component by default. Under `:error`
+  every `inside[j]` is `true`.
 - `atlas` is the application's map between physical space and the
   forest's chart coordinates (M19; [`TreeAMR.chart_locate`](@ref) and
   its three companions). With one, `xs` are physical positions, which
@@ -1339,7 +1340,8 @@ element set.
 
 The points can be located once and evaluated many times: this call is
 `interpolate(fs, locate(T, fs.forest, xs), basis; …)`, bit for bit, in
-one launch rather than two (see [`locate`](@ref)).
+one launch rather than two (see [`locate`](@ref)), `T` being the
+[`floattype`](@ref) of the set's element type.
 
 The **stencil** of a query is the `n^D` stored points of one block the
 interpolant reads: the block containing the point ([`locate_point`](@ref)),
@@ -1415,15 +1417,15 @@ fused_points(fs::FieldSet, xs, atlas, outside) =
 function interpolate_points(fs::FieldSet{T,D}, u, xs::AbstractArray, basis;
                             derivs=(ntuple(_ -> 0, D),), vars=1:fs.nvars, exclude=nothing,
                             atlas=nothing, outside::Symbol=:error,
-                            fill=T(NaN)) where {T,D}
+                            fill=undefined(T)) where {T,D}
     # Points outside the domain kept, marked and filled: through a location
     # of their own, which records which points are inside.
     # So are the points of a forest of patches, and `PatchPoint`s: the
     # fused kernel takes plain positions on a brick only.
     fused_points(fs, xs, atlas, outside) ||
         return interpolate_located(fs, u,
-                                   locate(T, fs.forest, xs; atlas=atlas, outside=outside,
-                                          backend=get_backend(fs.work)),
+                                   locate(floattype(T), fs.forest, xs; atlas=atlas,
+                                          outside=outside, backend=get_backend(fs.work)),
                                    basis; derivs=derivs, vars=vars, exclude=exclude,
                                    fill=fill)
     basis = specialize_basis(basis, fs)
@@ -1469,14 +1471,14 @@ interpolate!(values::AbstractArray, excluded::AbstractArray, fs::FieldSet,
 function interpolate_points!(values, excluded, fs::FieldSet{T,D}, u, xs::AbstractArray,
                              basis; derivs=(ntuple(_ -> 0, D),), vars=1:fs.nvars,
                              exclude=nothing, atlas=nothing, outside::Symbol=:error,
-                             fill=T(NaN)) where {T,D}
+                             fill=undefined(T)) where {T,D}
     basis = specialize_basis(basis, fs)
     # The fused kernel takes plain positions on a brick; everything else
     # is located first.
     fused_points(fs, xs, atlas, outside) ||
         return interpolate_located!(values, excluded, fs, u,
-                                    locate(T, fs.forest, xs; atlas=atlas, outside=outside,
-                                           backend=get_backend(fs.work)),
+                                    locate(floattype(T), fs.forest, xs; atlas=atlas,
+                                           outside=outside, backend=get_backend(fs.work)),
                                     basis; derivs=derivs, vars=vars, exclude=exclude,
                                     fill=fill)
     isdistributed(fs.forest) &&
@@ -1486,8 +1488,8 @@ function interpolate_points!(values, excluded, fs::FieldSet{T,D}, u, xs::Abstrac
     npts = length(xs)
     npts == 0 && return values, excluded
     blocks = launch_interpolation!(values, excluded, fs, u, xs,
-                                   plain_geometry(T, fs.forest), basis, ms, vars, exclude,
-                                   0)
+                                   plain_geometry(floattype(T), fs.forest), basis, ms,
+                                   vars, exclude, 0)
 
     # Reduced where the indices are, so that a device batch copies back one
     # flag rather than an index per point; only a batch that has an
@@ -1587,12 +1589,12 @@ function launch_interpolation!(values, excluded, fs::FieldSet{T,D}, u, xs, g, ba
     # Uploaded per call: this is an analysis-cadence operation, and on the
     # CPU the leaves are not copied at all.
     leaves = todevice(backend, forest.leaves)
-    lows = todevice(backend, block_lows(forest, T))
+    lows = todevice(backend, block_lows(forest, floattype(T)))
     bases = todevice(backend, block_bases(forest))
-    spacings = todevice(backend, block_spacings(forest, T))
+    spacings = todevice(backend, block_spacings(forest, floattype(T)))
     vs = todevice(backend, Int32[v for v in vars])
     blocks = allocate(backend, Int32, npts)
-    region = convertregion(T, exclude)
+    region = convertregion(floattype(T), exclude)
     M = highest_derivative(ms)
     src, G, S = stencil_source(fs, u)
     # One launch over the points. They are not blocks, so this is not a
@@ -1863,10 +1865,11 @@ rotating seam — and the leaf containing it found by one binary search
 
 `T` is the type the points are converted to before they are folded and
 which their positions are kept in; it defaults to the forest's geometry
-type. `interpolate` takes a batch located in the field set's own element
-type only, since the conversion decides which leaf a point on a face
-goes to: `interpolate(fs, xs, basis)` is `interpolate(fs, locate(T,
-fs.forest, xs), basis)` for a set of type `T`, bit for bit.
+type. `interpolate` takes a batch located in the [`floattype`](@ref) of
+the field set's element type only — the element type itself where it is
+real — since the conversion decides which leaf a point on a face goes
+to: `interpolate(fs, xs, basis)` is `interpolate(fs, locate(T,
+fs.forest, xs), basis)` for that `T`, bit for bit.
 
 On a forest of patches a point is a [`PatchPoint`](@ref), and with an
 `atlas` on either a physical position: the application's atlas maps it
@@ -1991,17 +1994,18 @@ function check_located(fs::FieldSet{T}, pts::LocatedPoints) where {T}
         "which is now at generation $(generation(fs.forest)): a regrid has changed " *
         "the leaves since, so the leaf each point was found in may no longer exist. " *
         "Locate them again."))
-    numbertype(pts) === T || throw(ArgumentError(
-        "these points were located in $(numbertype(pts)), but the field set's element " *
-        "type is $T: the conversion of a point decides which leaf a point on a face " *
-        "goes to, so a batch is evaluated only in the type it was located in. Use " *
-        "locate($T, forest, xs)."))
+    numbertype(pts) === floattype(T) || throw(ArgumentError(
+        "these points were located in $(numbertype(pts)), but a field set of $T " *
+        "takes positions in $(floattype(T)): the conversion of a point decides which leaf " *
+        "a point on a face goes to, so a batch is evaluated only in the type it was " *
+        "located in. Use " *
+        "locate($(floattype(T)), forest, xs)."))
     return nothing
 end
 
 """
     interpolate(fs, pts::LocatedPoints, basis; derivs, vars, exclude,
-                fill = T(NaN)) -> (; values, excluded, inside)
+                fill = NaN) -> (; values, excluded, inside)
 
 [`interpolate`](@ref) at points [`locate`](@ref) found, without searching
 again: the same values and flags, bit for bit, as the form that takes the
@@ -2018,7 +2022,7 @@ interpolate(fs::FieldSet, u::AbstractVector, pts::LocatedPoints,
 
 function interpolate_located(fs::FieldSet{T,D}, u, pts::LocatedPoints, basis;
                              derivs=(ntuple(_ -> 0, D),), vars=1:fs.nvars, exclude=nothing,
-                             fill=T(NaN)) where {T,D}
+                             fill=undefined(T)) where {T,D}
     basis = specialize_basis(basis, fs)
     backend = get_backend(fs.work)
     ms = check_derivs(basis, derivs, Val(D))
@@ -2045,7 +2049,7 @@ interpolate!(values::AbstractArray, excluded::AbstractArray, fs::FieldSet,
 
 function interpolate_located!(values, excluded, fs::FieldSet{T,D}, u, pts::LocatedPoints,
                               basis; derivs=(ntuple(_ -> 0, D),), vars=1:fs.nvars,
-                              exclude=nothing, fill=T(NaN)) where {T,D}
+                              exclude=nothing, fill=undefined(T)) where {T,D}
     basis = specialize_basis(basis, fs)
     pts.routing isa Routing &&
         return interpolate_routed!(values, excluded, fs, u, pts, basis, derivs, vars,
@@ -2057,15 +2061,16 @@ function interpolate_located!(values, excluded, fs::FieldSet{T,D}, u, pts::Locat
     # evaluates every chart derivative up to their highest order, and the chain
     # rule maps them at each point's position in its patch.
     lms = atlas === nothing ? ms : needed_chart_derivs(basis, ms, Val(D))
-    atlas === nothing || check_atlas_interpolation(atlas, T, Val(D), ms, exclude)
+    atlas === nothing ||
+        check_atlas_interpolation(atlas, floattype(T), Val(D), ms, exclude)
     length(pts) == 0 && return values, excluded
     chartderivs = atlas === nothing ? values :
               allocate(get_backend(fs.work), T, (length(vars), length(lms), length(pts)))
     # A batch of this rank's own blocks names them by global leaf.
     boffset = first(blockrange(fs.forest)) - 1
     status = launch_evaluation!(chartderivs, excluded, fs, u, pts,
-                                PointGeometry(T, fs.forest), basis, lms, vars, exclude,
-                                boffset, T(fill))
+                                PointGeometry(floattype(T), fs.forest), basis, lms, vars,
+                                exclude, boffset, T(fill))
     # A point beyond a rotating seam of a set that cannot turn it, marked
     # where the kernel found it and refused as the fused path refuses it.
     if any(!=(0), status)
@@ -2153,12 +2158,12 @@ function launch_evaluation!(values, excluded, fs::FieldSet{T,D}, u, pts::Located
     forest = fs.forest
     backend = get_backend(fs.work)
     npts = length(pts)
-    lows = todevice(backend, block_lows(forest, T))
+    lows = todevice(backend, block_lows(forest, floattype(T)))
     bases = todevice(backend, block_bases(forest))
-    spacings = todevice(backend, block_spacings(forest, T))
+    spacings = todevice(backend, block_spacings(forest, floattype(T)))
     vs = todevice(backend, Int32[v for v in vars])
     status = allocate(backend, Int8, npts)
-    region = convertregion(T, exclude)
+    region = convertregion(floattype(T), exclude)
     M = highest_derivative(ms)
     src, G, S = stencil_source(fs, u)
     rotvars = seam_rotvars(fs)
@@ -2256,15 +2261,15 @@ function interpolate_distributed!(values, excluded, fs::FieldSet{T,D}, u, xs, ba
     comm = forest.comm
     rank, P = commrank(comm), commsize(comm)
     npts = length(xs)
-    g = plain_geometry(T, forest)
+    g = plain_geometry(floattype(T), forest)
     ms, layout, refusal = nothing, UInt(0), nothing
-    pts, leafof = NTuple{D,T}[], Int[]
+    pts, leafof = NTuple{D,floattype(T)}[], Int[]
     try
         ms = check_interpolation(values, excluded, fs, u, xs, basis, derivs, vars)
         # What every rank must pass alike, since an owner evaluates the
         # points it receives with its own arguments.
         layout = layouthash(string(basis), u === nothing, ms, collect(Int, vars),
-                            string(convertregion(T, exclude)), fs.nvars, fs.G,
+                            string(convertregion(floattype(T), exclude)), fs.nvars, fs.G,
                             fs.centering, T, nameof(typeof(get_backend(fs.work))),
                             actionhash(fs))
         pts, leafof = locate_on_host(forest, g, tohost(xs),
@@ -2274,7 +2279,7 @@ function interpolate_distributed!(values, excluded, fs::FieldSet{T,D}, u, xs, ba
         refusal = err
     end
     outside = something(findfirst(<=(0), leafof), 0)
-    x0 = outside > 0 ? pts[outside] : ntuple(_ -> zero(T), Val(D))
+    x0 = outside > 0 ? pts[outside] : ntuple(_ -> zero(floattype(T)), Val(D))
     # Not the full forest digest: its fold over every leaf is `O(nleaves)`,
     # which at analysis cadence would cost as much as the interpolation.
     digest = ForestDigest(generation(forest), nleaves(forest), UInt(0), UInt(0), layout,
@@ -2446,11 +2451,12 @@ function interpolate_routed!(values, excluded, fs::FieldSet{T,D}, u, pts::Locate
         check_located(fs, pts)
         ms = check_interpolation(values, excluded, fs, u, pts, basis, derivs, vars)
         lms = atlas === nothing ? ms : needed_chart_derivs(basis, ms, Val(D))
-        atlas === nothing || check_atlas_interpolation(atlas, T, Val(D), ms, exclude)
+        atlas === nothing ||
+            check_atlas_interpolation(atlas, floattype(T), Val(D), ms, exclude)
         # What every rank must pass alike, since an owner evaluates the
         # points it received with its own arguments.
         layout = layouthash(string(basis), u === nothing, ms, collect(Int, vars),
-                            string(convertregion(T, exclude)), fs.nvars, fs.G,
+                            string(convertregion(floattype(T), exclude)), fs.nvars, fs.G,
                             fs.centering, T, nameof(typeof(get_backend(fs.work))),
                             string(typeof(atlas)), actionhash(fs))
         # A point beyond a rotating seam of a set that cannot turn it, found
@@ -2478,11 +2484,11 @@ function interpolate_routed!(values, excluded, fs::FieldSet{T,D}, u, pts::Locate
     if nrecv > 0
         rinside = allocate(backend, Bool, nrecv)
         fill!(rinside, true)
-        recv = LocatedPoints{D,T}(forest, pts.generation, r.leaf, r.patch, r.y, r.y, r.code,
-                                  rinside, atlas, :error)
-        launch_evaluation!(rchartderivs, rexcluded, fs, u, recv, PointGeometry(T, forest),
-                           basis, lms, vars, exclude, first(blockrange(forest)) - 1,
-                           fillvalue)
+        recv = LocatedPoints{D,floattype(T)}(forest, pts.generation, r.leaf, r.patch, r.y,
+                                             r.y, r.code, rinside, atlas, :error)
+        launch_evaluation!(rchartderivs, rexcluded, fs, u, recv,
+                           PointGeometry(floattype(T), forest), basis, lms, vars, exclude,
+                           first(blockrange(forest)) - 1, fillvalue)
     end
 
     # Answer: each owner's segment goes back to the rank that asked, in

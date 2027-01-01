@@ -22,7 +22,7 @@
 #         Pkg.add(url = "https://github.com/eschnett/IMEXRungeKutta.jl", rev = "main");
 #         Pkg.add(["Metal", "ForwardDiff", "HDF5", "KernelAbstractions", "MPI", "MultiFloats",
 #                  "OrdinaryDiffEqLowOrderRK", "OrdinaryDiffEqSSPRK", "Printf",
-#                  "Random", "SHA", "SciMLBase", "Test"])'
+#                  "Random", "SHA", "SciMLBase", "StaticArrays", "Test"])'
 #     TREEAMR_TEST_BACKEND=metal TREEAMR_TEST_DEVICE_ONLY=1 \
 #         julia --project=<env> test/runtests.jl gpu_tests
 #
@@ -123,7 +123,9 @@ end
 @testset "$bname: a device rejects Float64 with a reason" for (bname, backend, _) in BACKENDS
     supports_float64(backend) && continue
     forest = Forest((2,); N=4, periodic=(true,))
-    @test_throws "no hardware Float64" FieldSet{Float64}(forest, 1; G=1, backend=backend)
+    for T in (Float64, ComplexF64, SVector{3,Float64})
+        @test_throws "no hardware Float64" FieldSet{T}(forest, 1; G=1, backend=backend)
+    end
 end
 
 @testset "$bname: a schedule and a field set must agree on the backend" for
@@ -756,6 +758,44 @@ end
     end
     @test any(g -> g[1] > 0, got)                 # the test is not vacuous
     @test any(g -> g[1] == 0, got)
+end
+
+@testset "$bname: a complex and a vector-valued set agree with the host: T=$T" for
+        (bname, backend, types) in BACKENDS, R in types, T in (Complex{R}, SVector{3,R})
+    # The kernels accumulate in the payload and weigh in its real type
+    # (M28): every one that touches a value is compiled for both kinds of
+    # payload here, over a wall, whose factors are real too.
+    f = payload_field(T)
+    xs = [(R(2i - 9) / 10, R(mod(7i, 19)) / 10) for i in 1:9]
+    tol = gputol(R)
+    near(a, b) = all(c -> isapprox(component.(Array(a), c), component.(Array(b), c);
+                                   rtol=tol), 1:payload_length(T))
+    runs = map((CPU(), backend)) do bk
+        forest = Forest{R}((2, 2); N=8, reflecting=((true, false), (false, false)))
+        refine!(forest, first(forest.leaves))
+        balance!(forest)
+        fs = FieldSet{T}(forest, 2; G=2, centering=vertexcentered(2), backend=bk,
+                         parity=[(OddParity, EvenParity), (EvenParity, EvenParity)])
+        sched = GhostSchedule(fs, Operators(prolongation=4, restriction=4))
+        fill_by_coordinates!(f, fs)
+        fill_ghosts!(fs, sched; boundary=boundary_by_coordinates(f))
+        filled = Array(fs.work)
+        u = gather!(statevector(fs), fs)
+        unify!(u, fs, sched)
+        r = interpolate(fs, TreeAMR.todevice(bk, xs), Lagrange(4); derivs=((0, 0), (1, 1)))
+        sums = (isunified(u, fs, sched), total_mass(fs), volume_weighted_norm(fs, u),
+                volume_weighted_norm(fs, u; p=Inf))
+        regrid!(forest, fs => sched; flags=fill(Refine, nleaves(forest)))
+        (filled, r.values, fs.work, sums)
+    end
+    @test near(runs[1][1], runs[2][1])
+    @test near(runs[1][2], runs[2][2])
+    @test near(runs[1][3], runs[2][3])
+    (host, dev) = (runs[1][4], runs[2][4])
+    @test host[1] && dev[1]
+    @test dev[2] isa T && near([host[2]], [dev[2]])
+    @test dev[3] isa R && isapprox(dev[3], host[3]; rtol=tol)
+    @test isapprox(dev[4], host[4]; rtol=tol)
 end
 
 @testset "$bname: regridding transfers conservatively: T=$T, D=$D" for
