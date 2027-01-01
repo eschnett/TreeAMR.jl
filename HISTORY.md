@@ -9203,6 +9203,15 @@ changed; they were run because the release changes the workgroups of
 their kernels again. What hung is not in TreeGRRMHD's gate tier but in
 its coupled suite ([M18](#m18--kernelabstractions-010) has its runs).
 
+**Against the program compiled ahead of time (0.4.6, 2027-01-01).** TreeWave
+and TreeHydro from their GitHub `main`, as before, against 873ede4, the
+merge of eschnett/TreeAMR.jl#114, at the version 0.4.6, their gate tiers on
+Symmetry (`jobs/downstream.toml`), both passing: TreeWave (da26e32) 422
+tests in 133 s (job 662364) and TreeHydro (700c9ef) 12,725 in 353 s (job
+662374). No name of the API changed; these two were run because the release
+changes how a transfer is launched, which TreeHydro's conservation at
+coarse-fine faces tests, and the other three were not.
+
 ## Development environment and CI
 
 **Julia floor.** The floor was 1.10 (the LTS) through 0.1.2 and was
@@ -10494,5 +10503,12 @@ wrong on Linux, and so a patch release.
 0.4.5 (2026-12-30) launches no application's kernel in a workgroup two
 rows deep, in which PoCL did not finish compiling TreeGRRMHD's tabulated
 initial state (AMR-25, [M18](#m18--kernelabstractions-010)); a fix of what
-0.4.4 brought on, and so a patch release. The repository keeps no
+0.4.4 brought on, and so a patch release.
+0.4.6 (2027-01-01) lets a program that uses TreeAMR be compiled ahead of
+time, to WebAssembly for one
+([Development environment and CI](#development-environment-and-ci),
+*TreeAMR as a WebAssembly module*), and keeps the bounded conservative
+prolongation finite for ForwardDiff's dual numbers on flat data
+(eschnett/TreeAMR.jl#84); no name and no floating-point result changes,
+and so a patch release. The repository keeps no
 changelog; the release commit says what changed.
