@@ -442,6 +442,15 @@ runs in the test environment, which has both:
 TREEAMR_BENCH_ROOTS=8 TREEAMR_BENCH_SCRIPT=bench/stepping.jl TREEAMR_BENCH_PROJECT=test bench/scan.sh 1 8
 ```
 
+`bench/subcycle.jl` times one slow step on two clocks, each stage on its
+part of the mesh, against two steps of `H/2` on the whole mesh: the kernel,
+the fill and the rest, beside what `subcycle_work` predicts, on the nested
+mesh or one refined box, for the wave equation or a stand-in with an
+Einstein right-hand side's cost (`TREEAMR_BENCH_{MESH,KERNEL,N}`). It checks
+the result against the reference step first. `jobs/subcycle.toml` runs it on
+an AMD node at 1 to 64 threads, `jobs/subcycle-gpu.toml` on an H200 after
+the device tests; "Two clocks" in `CODE.md` has the numbers.
+
 There is no formatter or linter configured.
 
 ## Rules and sharp edges
