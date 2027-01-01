@@ -3698,7 +3698,13 @@ parity or rotation sign comes afterwards, as for every transfer, and
 commutes with the bounded sum, which is odd. A `NaN` neighbour would
 vanish into a zero slope through `minmod`'s comparisons, so the result
 carries `0 · (M − m)`, keeping an undefined source as visible as the
-stencil sum keeps it. The operators' `bounded` joins what the ranks
+stencil sum keeps it. `φ` is formed where `S > eps(zero(S))`, the
+smallest positive number, rather than where `S > 0`: dual numbers compare
+by their derivatives where their values are equal, so on flat data whose
+derivatives are not flat `S > 0` holds with the value zero, and `φ` would
+be `0/0`. For floating-point data the result is the same. At such a point
+the bound has no derivative, and the one given is that of `φ = 1`.
+The operators' `bounded` joins what the ranks
 agree on, for the schedule and for the regrid. How it came to be a
 property rather than a choice of limiters is in
 [HISTORY.md](HISTORY.md#operators).

@@ -287,7 +287,9 @@ end
 # The comparisons of `minmod` would turn a `NaN` neighbour into a zero
 # slope, so the result carries `0 · (M − m)`, which is `NaN` exactly when
 # an extreme is: an undefined source stays visible, as it does in
-# `stencil_sum`.
+# `stencil_sum`. `S` is tested against the smallest positive number, not
+# against zero: a dual number (ForwardDiff's) with the value zero and a
+# positive derivative is greater than zero, and would divide zero by zero.
 @inline minmod(a, b) = a > 0 && b > 0 ? min(a, b) : a < 0 && b < 0 ? max(a, b) : zero(a)
 @inline mc_slope(a, b) = minmod(2a, minmod(2b, (a + b) / 2))
 
@@ -308,7 +310,7 @@ Base.@propagate_inbounds function bounded_sum(src, weights, base::NTuple{D,Int},
     S = tuplesum(ntuple(d -> abs(s[d]), Val(D))) / 4
     M = max(u, lo..., hi...)
     m = min(u, lo..., hi...)
-    φ = S > 0 ? min(one(u), (M - u) / S, (u - m) / S) : one(u)
+    φ = S > eps(zero(S)) ? min(one(u), (M - u) / S, (u - m) / S) : one(u)
     return u + φ * Δ + zero(u) * (M - m)
 end
 
