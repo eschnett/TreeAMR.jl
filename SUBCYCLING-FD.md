@@ -417,7 +417,7 @@ faces that are not periodic, several levels in 3D.
 
 V1 is the overlap, V2 rebuilds the fast stages, V3 rebuilds them from a
 coarse layer under the fine mesh's edge. Prototypes in
-TreeGeneralizedHarmonic, 2027-01-02; `HISTORY.md`, M27, has the jobs. Errors
+TreeGeneralizedHarmonic, 2027-01-01; `HISTORY.md`, M27, has the jobs. Errors
 are over global stepping's on the same mesh, and costs are counts.
 
 | | V1 | V2 | V3 |

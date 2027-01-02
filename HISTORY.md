@@ -9065,7 +9065,7 @@ The design as it stands is "Two clocks" in [CODE.md](CODE.md#two-clocks).
     is a temporary function, since in the end there may be deep hierarchies
     with eight or more step sizes.
 
-- **Three couplings compared** (2027-01-02). Erik asked how the design
+- **Three couplings compared** (2027-01-01). Erik asked how the design
   relates to the literature's coarse mesh under the fine one, then for the
   comparison; the result is under "Three couplings compared" in
   [SUBCYCLING-FD.md](SUBCYCLING-FD.md#three-couplings-compared). The design
@@ -9076,7 +9076,7 @@ The design as it stands is "Two clocks" in [CODE.md](CODE.md#two-clocks).
   `tgh-clock-variants` (job 3284479) and `tgh-clock-variants-2` (3284565,
   3284745, 3284790, 3284821).
 
-*Set aside on 2026-12-31, proposed again on 2027-01-02 for many clocks:
+*Set aside on 2026-12-31, proposed again on 2027-01-01 for many clocks:
 rebuilding the fast stages from the slow step's derivatives*,
 which saves the slow side of the overlap (0.66 of the evaluations for
 0.70). With the fourth-order Laplacian the maximum error of `v` converged
