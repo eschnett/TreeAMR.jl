@@ -23,6 +23,8 @@
 #                          in seconds (ThreadTeams' `set_spin_time!`;
 #                          its default is 1e-4), for M18's probe of the
 #                          CPU at full occupancy
+#     TREEAMR_BENCH_KERNELS  "julia" runs the kernels as plain Julia loops
+#                          instead of through PoCL (`bench/julia_kernels.jl`)
 
 using TreeAMR
 import KernelAbstractions
@@ -33,6 +35,11 @@ if haskey(ENV, "TREEAMR_BENCH_SPIN")
     KernelAbstractions.POCL.ThreadTeams.set_spin_time!(parse(Float64,
                                                              ENV["TREEAMR_BENCH_SPIN"]))
 end
+
+const KERNELS = get(ENV, "TREEAMR_BENCH_KERNELS", "pocl")
+KERNELS in ("pocl", "julia") ||
+    error("TREEAMR_BENCH_KERNELS is pocl or julia, got $(repr(KERNELS))")
+KERNELS == "julia" && include("julia_kernels.jl")
 
 const D = parse(Int, get(ENV, "TREEAMR_BENCH_D", "3"))
 const N = parse(Int, get(ENV, "TREEAMR_BENCH_N", "16"))
@@ -178,6 +185,7 @@ function main()
     end
     @printf("# %d GC thread(s), %d interactive thread(s)\n",
             Threads.ngcthreads(), Threads.nthreads(:interactive))
+    println("# kernels: ", KERNELS)
     return nothing
 end
 

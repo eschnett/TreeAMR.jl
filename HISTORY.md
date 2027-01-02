@@ -7,15 +7,16 @@ milestone records, the downstream checks and the release history. The
 current design, with the reasons for it, is in [CODE.md](CODE.md), and
 the plan in [PLAN.md](PLAN.md). The sections follow CODE.md's.
 
-**Step numbers.** The milestones M0–M26 are those of
+**Step numbers.** The milestones M0–M26 and M28 are those of
 [PLAN.md](PLAN.md), numbered in the order they were planned and done in
 the order M0–M6, M8, M10, M11, M9a, M7, M12, M13, M14, M15, M16, M17,
-M22 (released, two items open) and M21, then M23–M25, M18 and M26; M19 and
+M22 (released, two items open) and M21, then M23–M25, M18, M26 and M28; M19 and
 M20 have TreeAMR's steps done and a downstream's left. Several were built in
 numbered steps — M8a steps 1–3 and M8b steps 4–5, M7 steps 0–9 with a
 step 6b, M12 steps 0–10, M13 steps 1–4, M14 steps 0–8, M16 steps 1–8,
 M17 steps 1–8, M19 steps 1–9, M20 steps 1–6 with a step 3b, M21 steps
-1–7, M22 steps 1–11 with steps 9a and 10b–10f, M26 steps 1–9 — and a reference
+1–7, M22 steps 1–11 with steps 9a and 10b–10f, M26 steps 1–9, M28 steps
+1–5 — and a reference
 such as "M7 step 6b", or "step 8" inside a milestone's record, names one
 of them. Each milestone's steps are listed in its record under
 [Milestones](#milestones).
@@ -74,6 +75,7 @@ of them. Each milestone's steps are listed in its record under
   - [M25 — Chart components across sets and glues](#m25--chart-components-across-sets-and-glues)
   - [M26 — Checkpoints back in TreeAMR](#m26--checkpoints-back-in-treeamr)
   - [M27 — Time subcycling](#m27--time-subcycling)
+  - [M28 — Complex and vector-valued fields](#m28--complex-and-vector-valued-fields)
 - [Downstream checks](#downstream-checks)
 - [Development environment and CI](#development-environment-and-ci)
   - [TreeIOHDF5's CI](#treeiohdf5s-ci)
@@ -225,6 +227,11 @@ once, as the proposal of 2026-10-15 already said; the `Rational`
 builders were left alone. The algorithm and the precision are
 TreeWaveOLDG's, so that the two packages agree on every node bit for
 bit, which step 1 checked for `P = 1 … 8` in `Float64` and `Float32`.
+
+Until M28 a field set's element type was also the type of its weights and
+positions. Complex sets were filled and regridded that way, by accident and
+untested, and the rest failed; what was found and decided is under
+[M28](#m28--complex-and-vector-valued-fields).
 
 ## Operations
 
@@ -429,6 +436,8 @@ Erik then objected, the same day and before the branch was pushed, to hard-codin
 
 
 Bounded point values are TreeGRRMHD's AMR-10, requested on 2026-10-15 after Erik decided its ghost fill: primitives prolongated in the fill, bounded, and the conserved ghosts built from them, with the conservative bounded operator kept for the regrid of the conserved variables. The request, `bounded = true` with `PointValue` at every even width and every centering, in the fill and the regrid, specified the value as `u_lin + φ(u_w − u_lin)` with the largest `φ ∈ [0, 1]` in the bracket's range, and left the construction to TreeAMR, and it was implemented the same day. The formula turned out to be a clamp, since `u_lin` lies in the range, so no multilinear value is formed at all: what the kernel needs is only which points are the bracket. The bracket's position in the window varies by column (shifted restriction windows, clamped prolongation windows), so it could not be read off the order-`p` weights as the conservative bound reads the child's side. Three carriers were weighed: a second stencil tuple on the group (a second set of arrays in every kernel launch, whose argument tuple is heap-allocated per launch), a new field of `Stencil1D` (five places rebuild a stencil from its fields and would have had to carry it), and the multilinear weights stacked below the order-`p` ones in the same matrix, which was taken: nothing that remaps rows needed to change, and the launch carries what it did. The `bounded` field of a group became a mode, an `Int8` in the byte the `Bool` had. That the derived wall row of a reflecting vertex-like face is an interpolation at the prolongation order, and so bounded too even in a copy group, was found while writing the oracle: unbounded, an even surface at the wall derives a negative wall point. The launch-path check, for AMR-7 to AMR-10 together (laptop, 2026-10-15, `main` and this tree interleaved, two runs each): `test/mpi_workload.jl` compiles 971 methods in 45.2 s against `main`'s (0f260c5) 931 in 42.8 s, its four new cases (bounded point values, symmetric walls, the relative hook, a staggered conservative set) included. A first comparison, before the stage builders took the bound rule under `@nospecialize`, found them compiled once per caller's closure: 28 methods more than `main` with the new cases left out.
+
+The scaling's guard `S > eps(zero(S))` is of 2027-01-01. It was `S > 0`, and eschnett/TreeAMR.jl#84, an outside evaluation of 0.3.11 with ForwardDiff, found `NaN`s, values included, in ghosts of a field flat to rounding: dual numbers compare by their derivatives where their values are equal, so `0/0` was formed. The report proposed the guard. It gave the results of `S > 0` bit for bit on nine million random and nearly flat stencils (`Float64`, `Float32` and `Float32x2`, `D = 1, 2, 3`). `minmod`, which the report suspected too, compares and selects but never divides, and was left. The report also noted that a forest whose geometry type is a dual number is refused (the extents are converted to `Rational{BigInt}`); nothing was done about that.
 
 The conservative family on staggered sets is TreeGRRMHD's AMR-9 (2026-10-15). Its vector potential lives on edges and was transferred with the point-value family, which interpolates along each edge, so the flux through a plane drifted across levels while every rate stayed consistent to rounding. Until then the conservative family was refused along a vertex-like dimension, with order-`(p+1)` Lagrange recorded as the candidate for the operator there, since nothing needed it. The request offered a keyword or a family of its own and left the shape to TreeAMR; Erik chose the keyword, `vertex_prolongation`, with no default. The candidate width `p + 1` was not adopted as a default for the same reason no order has one. Whether `bounded = true` should be accepted with it was left to TreeAMR, since TreeGRRMHD does not need it; it is refused as not implemented rather than generalising `bounded_sum` to a mixed group.
 
@@ -9110,6 +9119,56 @@ of points 0.57 and 0.59, and the step's speedup went from 1.02 and 1.27 to
 *Found in review*: pieces were first cut along the last dimension in 1D too,
 where that is the row, so that a workgroup followed the thread count.
 
+### M28 — Complex and vector-valued fields
+
+*(Proposed and built on 2027-01-01. Erik asked which payload types
+TreeAMR supports, and accepted the plan with its proposed answers to the
+open questions.)*
+
+- *What was found first*, by running each type through the operations
+  beside its components stored as separate variables (2D, serial, the
+  laptop's CPU). Real types and dual numbers did everything. `ComplexF64`
+  and `QuaternionF64` were filled, unified, regridded, normed and
+  checkpointed correctly, with complex weights; `total_mass` and
+  `interpolate` failed, and so did the bounded operators, in the kernel's
+  compilation. `SVector{3,Float64}` could be stored and checkpointed only.
+  `check_floattype` asked for `T === Float64`, so a `ComplexF64` set
+  passed it on a device without fp64.
+- *Erik's decisions*, each as proposed: the norm of a static vector is its
+  Euclidean length, not its components'; an `SVector` holds scalars, and a
+  physical vector stays `D` variables with `components`; and the change
+  goes into a `0.4.x` release, since nothing documented promised complex
+  sets, whose callbacks now get real positions.
+- *`floattype` rather than a new name.* A prototype called the real type
+  `weighttype`, `float(real(T))`. As a method of `floattype` it is `T` for
+  every real `T`, `Int` and `Rational` included, so that no real set
+  changes in any way.
+- *What the prototype missed*, found by the tests or while reading the
+  code: the points of a distributed `interpolate`, built as tuples of `T`;
+  `FoldPoint`, whose position shared the values' type parameter; the chain
+  rule's factors through an atlas; and the stand-in for the factors in
+  stage A, the means buffer, which an `SVector` set could not multiply by.
+- *Steps 1–4* were built together: `src/` first, then `payload_tests.jl`.
+  For real types the serial output of `test/mpi_workload.jl` is that of
+  `main` in every line but the list of packages, which StaticArrays
+  joined. At three ranks every line but the sums equals the serial one,
+  the new cases of a complex and a vector-valued set included; the complex
+  one was then dropped, since the two added 70 s to the gate's MPI run and
+  a complex number crosses MPI as a native type. `gpu_tests.jl` passed on Metal
+  (1079 tests). `main`'s workload under `--trace-compile-timing` compiles
+  the same 220 kernels, with 2276 roots against 2274.
+- *Step 5, the gate* on Symmetry, from the working tree, passed: bounds
+  618 s, threads 670 s and MPI 714 s on an EPYC 7532 (job 662340), and on
+  an H200 `gpu_tests.jl` and the rest in Float64 456 s and Float32 482 s,
+  and the device MPI run 175 s (job 662361). `payload_tests.jl` takes
+  215 s of the bounds-checked run. Its third type was then taken out of
+  the walls, seams and glues, and the complex case out of the MPI
+  workload, to win back some of the time.
+- *`FoldPoint` is built with every parameter given.* With the position in a
+  type of its own, a fold over no variables (`vars = 1:0`) has nothing to
+  infer the values' type from, and the kernel did not compile;
+  `fold_tests.jl` found it.
+
 ## Downstream checks
 
 **TreeWave.** The `[sources]` pins to `main` went when 0.1.1 was
@@ -9302,6 +9361,23 @@ and TreeWaveGR (6d17a58) 46,606 in 148 s (job 659916). No name of the API
 changed; they were run because the release changes the workgroups of
 their kernels again. What hung is not in TreeGRRMHD's gate tier but in
 its coupled suite ([M18](#m18--kernelabstractions-010) has its runs).
+
+**Against the program compiled ahead of time (0.4.6, 2027-01-01).** TreeWave
+and TreeHydro from their GitHub `main`, as before, against 873ede4, the
+merge of eschnett/TreeAMR.jl#114, at the version 0.4.6, their gate tiers on
+Symmetry (`jobs/downstream.toml`), both passing: TreeWave (da26e32) 422
+tests in 133 s (job 662364) and TreeHydro (700c9ef) 12,725 in 353 s (job
+662374). No name of the API changed; these two were run because the release
+changes how a transfer is launched, which TreeHydro's conservation at
+coarse-fine faces tests, and the other three were not.
+
+**Against M28 (2027-01-01, before its pull request).** Three downstreams
+from their GitHub `main`, each a scratch copy whose `[sources]` named the
+working tree on d45aafe, their gate tiers on Symmetry
+(`jobs/downstream.toml`), all passing: TreeWave (da26e32) in 134 s (job
+662369), TreeHydro (700c9ef) in 350 s (job 662362) and
+TreeGeneralizedHarmonic (0f6d6f2) in 734 s (job 662352). All their sets
+are real, so what this checks is that nothing changed for them.
 
 ## Development environment and CI
 
@@ -10454,6 +10530,48 @@ scripts differ only in those lines, in code for chains of jobs, which
 these specs do not use, and in the `[after]` command that no longer
 deletes the last saves.
 
+**TreeAMR as a WebAssembly module** (2027-01-01,
+[#86](https://github.com/eschnett/TreeAMR.jl/issues/86), which asked
+whether TreeAMR can run in a browser without PoCL). Erik asked for the
+better approach, a pure-Julia backend or one for WebAssembly. Nothing has
+to be special to WebAssembly: the compilers that exist,
+[Whisk](https://github.com/SimonDanisch/Whisk.jl) and
+[WasmTarget](https://github.com/GroupTherapyOrg/WasmTarget.jl), compile
+ordinary Julia loops, and have one thread. Whisk was taken, because
+WasmTarget refuses a program with calls it cannot resolve, and TreeAMR
+has such calls on purpose. PoCL, GPUCompiler and LLVM stay among the
+dependencies and do no harm as long as nothing calls them. A browser demo
+with TreeWave came first, and lives there by Erik's choice; it replaced
+two functions of TreeAMR, and he asked for the fixes here, with a test in
+a CI job of its own.
+
+- *What had to change.* `launch_transfer!` passed on a plain `args...`.
+  `check_fold` asked `Base.promote_op` about a function it was not
+  specialized on; a type parameter alone did not help, since the check
+  was inlined into `_block_fold`, which is not specialized either, so it
+  is `@noinline`, which compiles one small method per callback where
+  specializing the fold would compile the fold. `fold_tags` had the same
+  fault and was changed with it. The test then found a third place:
+  interpolation in three dimensions ended the module in Base's fold of
+  a tuple (`afoldl`), for `maximum(m -> maximum(m), ms)` and for
+  `maximum(Iterators.flatten(ms))` alike, and became a loop
+  (`highest_derivative`).
+- *The launch path's compile time* is the same: `bench/firstcall.jl`
+  compiles 239 methods in 9.99–10.03 s against `main`'s 240 in
+  10.13–10.14 (Symmetry, one thread, three alternating runs each, job
+  662203; taken before `highest_derivative`, which it does not reach).
+- *Left as it is:* `flag_blocks` returns a vector whose element type
+  follows its values, which ended the demo on a mesh where every block was
+  marked; the demo fills a vector of one type itself **(open)**.
+- *The job's steps* ran on Symmetry's login node before they were put on
+  GitHub (Julia 1.13.5, four threads): 93 s to precompile, 2 min 8 s for
+  the test, a module of 10.2 MB.
+- *Without PoCL on threads.* Erik asked whether the same launcher would
+  run TreeAMR natively on threads, as a demonstration or its opposite. It
+  does, and is slower than PoCL up to 32 threads and faster at 64
+  (`jobs/julia-kernels.toml`, job 662213; [CODE.md](CODE.md#the-cpu-backend)
+  has the numbers).
+
 ## Releases
 
 TreeAMR was registered in General on 2026-09-21; 0.1.1 was the first
@@ -10552,5 +10670,12 @@ wrong on Linux, and so a patch release.
 0.4.5 (2026-12-30) launches no application's kernel in a workgroup two
 rows deep, in which PoCL did not finish compiling TreeGRRMHD's tabulated
 initial state (AMR-25, [M18](#m18--kernelabstractions-010)); a fix of what
-0.4.4 brought on, and so a patch release. The repository keeps no
+0.4.4 brought on, and so a patch release.
+0.4.6 (2027-01-01) lets a program that uses TreeAMR be compiled ahead of
+time, to WebAssembly for one
+([Development environment and CI](#development-environment-and-ci),
+*TreeAMR as a WebAssembly module*), and keeps the bounded conservative
+prolongation finite for ForwardDiff's dual numbers on flat data
+(eschnett/TreeAMR.jl#84); no name and no floating-point result changes,
+and so a patch release. The repository keeps no
 changelog; the release commit says what changed.

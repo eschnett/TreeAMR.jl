@@ -19,13 +19,14 @@
 # schedules a group by the level of its targets (see `GroupKey`).
 
 """
-    Stencil1D{T,VI,MW}
+    Stencil1D{W,VI,MW}
 
 One dimension of a transfer: for each cell of the target's index range,
 the first source cell and the `order` weights to apply from there.
 
 `srcstart[i]` and `weights[:, i]` describe target cell
-`targetfirst + i - 1`.
+`targetfirst + i - 1`. The weights' type `W` is real, the
+[`floattype`](@ref) of the field sets' element type (M28).
 
 `srcstart` and `weights` are read *inside* the transfer kernel, so their
 array types are parameters: a schedule built for a device holds them
@@ -61,7 +62,7 @@ instead and does not read it. A stacked bounded point-value stencil
 has it zero: its columns hold two sets of weights, so none has a single
 nonzero one, and its kernel does not read it.
 """
-struct Stencil1D{T,VI<:AbstractVector{Int32},MW<:AbstractMatrix{T}}
+struct Stencil1D{W,VI<:AbstractVector{Int32},MW<:AbstractMatrix{W}}
     targetfirst::Int
     srcstart::VI
     weights::MW
@@ -69,14 +70,14 @@ struct Stencil1D{T,VI<:AbstractVector{Int32},MW<:AbstractMatrix{T}}
     single::VI
 end
 
-Stencil1D{T}(targetfirst::Int, srcstart::AbstractVector{Int32},
-             weights::Matrix{T}) where {T} =
-    Stencil1D{T}(targetfirst, srcstart, weights,
+Stencil1D{W}(targetfirst::Int, srcstart::AbstractVector{Int32},
+             weights::Matrix{W}) where {W} =
+    Stencil1D{W}(targetfirst, srcstart, weights,
                  size(weights, 1) == 1 && all(isone, weights), single_rows(weights))
-Stencil1D{T}(targetfirst::Int, srcstart::AbstractVector{Int32},
-             weights::AbstractMatrix{T}, unit::Bool,
-             single::AbstractVector{Int32}) where {T} =
-    Stencil1D{T,typeof(srcstart),typeof(weights)}(targetfirst, srcstart, weights, unit,
+Stencil1D{W}(targetfirst::Int, srcstart::AbstractVector{Int32},
+             weights::AbstractMatrix{W}, unit::Bool,
+             single::AbstractVector{Int32}) where {W} =
+    Stencil1D{W,typeof(srcstart),typeof(weights)}(targetfirst, srcstart, weights, unit,
                                                   single)
 
 # Per column, the row of its only nonzero weight, or zero.
@@ -88,8 +89,8 @@ end
 ntarget(s::Stencil1D) = length(s.srcstart)
 Base.@propagate_inbounds stencilorder(s::Stencil1D) = size(s.weights, 1)
 
-todevice(backend::Backend, s::Stencil1D{T}) where {T} =
-    Stencil1D{T}(s.targetfirst, todevice(backend, s.srcstart),
+todevice(backend::Backend, s::Stencil1D{W}) where {W} =
+    Stencil1D{W}(s.targetfirst, todevice(backend, s.srcstart),
                  todevice(backend, s.weights), s.unit, todevice(backend, s.single))
 
 """
@@ -666,7 +667,7 @@ hasmessages(s::ExchangeStage) = s.remote !== nothing
 
 # The concrete stage type on a backend, as `grouptype` is for groups.
 function stagetype(backend::Backend, ::Type{T}, ::Val{D}) where {T,D}
-    GRP = grouptype(backend, T, Val(D))
+    GRP = grouptype(backend, floattype(T), Val(D))
     VB = typeof(todevice(backend, Int32[0]))
     BUF = typeof(allocate(backend, T, 0))
     return ExchangeStage{GRP,RemoteStage{D,GRP,VB,BUF,Vector{T}}}
@@ -833,6 +834,10 @@ out instead, for a caller with no field set in hand, and an
 element-centered layout (M16) its order `P` as well, which is `0`, no
 elements, by default.
 
+The element type `T` is the field sets', in which the schedule's message
+buffers are; its weights and positions are in [`floattype`](@ref)`(T)`
+(M28), which differs for complex and vector-valued sets only.
+
 Over a forest with reflecting faces a schedule also belongs to the
 variables' parities, which a field set declares (`parity`): stage P
 projects a reflecting wall plane of a vertex-like dimension onto each
@@ -864,8 +869,8 @@ deliver the wrong data without noticing. An argument that one rank's
 checks refuse is refused on every rank too, so that no rank goes on to
 wait in an exchange the others never enter.
 """
-struct GhostSchedule{T,D,R,BK<:Backend,GRP<:TransferGroup{T,D},BP<:BoundaryPlan{D},
-                     ST<:ExchangeStage{GRP}}
+struct GhostSchedule{T,D,R,BK<:Backend,GRP<:TransferGroup{<:Any,D},
+                     BP<:BoundaryPlan{D},ST<:ExchangeStage{GRP},GP<:GluePlan{<:Any,D}}
     forest::Forest{D,R}
     generation::Int                              # forest generation it was built for
     G::NTuple{D,Int}                             # ghost width it was built for
@@ -885,7 +890,7 @@ struct GhostSchedule{T,D,R,BK<:Backend,GRP<:TransferGroup{T,D},BP<:BoundaryPlan{
     grouplocals::Vector{Vector{GRP}}             # each run's local groups, in stage order
     phase1group::Int                             # the run that holds phase 1
     stateunify::Vector{ST}                       # stage 0 on a state, for `unify!`
-    glueplan::GluePlan{T,D}                      # the ghosts interpolated across a glue
+    glueplan::GP                                 # the ghosts interpolated across a glue
     selfimage::Vector{GRP}                       # stage P (M22): wall-plane projection
     stateselfimage::Vector{GRP}                  # stage P on a state, for `unify!`
     parities::Vector{NTuple{D,Parity}}           # stage P's parities; empty: unknown
@@ -903,17 +908,17 @@ struct GhostSchedule{T,D,R,BK<:Backend,GRP<:TransferGroup{T,D},BP<:BoundaryPlan{
     function GhostSchedule{T,D,R,BK,GRP,BP,ST}(
         forest, generation, G, centering, P, glue, operators, backend, unify,
         phase1, phase2, levels, boundaries, boundaryplan, stages, stagegroups,
-        stateunify, glueplan, selfimage, stateselfimage,
+        stateunify, glueplan::GP, selfimage, stateselfimage,
         parities, axis, means, chart,
-        splits=Vector{UnitRange{Int}}[]) where {T,D,R,BK,GRP,BP,ST}
+        splits=Vector{UnitRange{Int}}[]) where {T,D,R,BK,GRP,BP,ST,GP}
         p1 = findfirst(r -> any(i -> stages[i].tag == PHASE1_TAG, r), stagegroups)::Int
-        return new{T,D,R,BK,GRP,BP,ST}(forest, generation, G, centering, P, glue,
-                                       operators,
-                                       backend, unify, phase1, phase2, levels, boundaries,
-                                       boundaryplan, stages, stagegroups,
-                                       group_locals(stages, stagegroups), p1,
-                                       stateunify, glueplan, selfimage, stateselfimage,
-                                       parities, axis, means, chart, splits)
+        return new{T,D,R,BK,GRP,BP,ST,GP}(forest, generation, G, centering, P, glue,
+                                          operators, backend, unify, phase1, phase2,
+                                          levels, boundaries, boundaryplan, stages,
+                                          stagegroups, group_locals(stages, stagegroups),
+                                          p1, stateunify, glueplan, selfimage,
+                                          stateselfimage, parities, axis, means, chart,
+                                          splits)
     end
 end
 
@@ -3318,6 +3323,14 @@ GhostSchedule(group::SetGroup, operators::Operators; atlas=nothing) =
                       chart=ischartset(fs))
     end
 
+# Bounded operators compare values with each other, so they need an order
+# (M28). Refused at the build: the kernel would fail in its compilation.
+check_bounded(::Type{T}, operators) where {T} =
+    operators.bounded && !(T <: Real) && throw(ArgumentError(
+        "bounded operators limit a value to the range of its neighbours, and values of " *
+        "type $T have no order. Pass `bounded = false`, or store the components as " *
+        "separate variables, each of which is then bounded."))
+
 function GhostSchedule(forest::Forest{D,R}, operators::Operators;
                        G::Union{Integer,Tuple{Vararg{Integer}}},
                        centering=cellcentered(D), P::Integer=0,
@@ -3335,6 +3348,9 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
     # entry are left unwritten, so that interpolating there needs neither an
     # atlas nor a glue order, and the schedule has no glue plan.
     N = forest.N
+    # The weights, factors and positions are in the real type `W`, the
+    # buffers in `T` (M28).
+    W = floattype(T)
     # The build is collective over a distributed forest (M7): the ranks
     # agree that their forests and layouts are the same, and a refusal
     # on any of them is raised on all of them.
@@ -3346,6 +3362,7 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
         # `0` is the forest form's "no elements", as `FieldSet` stores it.
         order = element_order(P == 0 ? nothing : P, cs, N, gs, forest)
         check_operators(N, gs, cs, order, operators)
+        check_bounded(T, operators)
         check_glue(glue)
         check_glue_order(glue, order)
         if interpolates(forest, glue)
@@ -3430,10 +3447,10 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
     # Every rank builds it, regions or not: over a distributed forest the
     # build is collective (M20).
     glueplan = interpolated && !chart ?
-               Base.inferencebarrier(glue_plan)(T, forest,
+               Base.inferencebarrier(glue_plan)(W, forest,
                                                 reduce(vcat, perglue; init=GlueRegion{D}[]),
                                                 ghosts, stags, operators, atlas, owned,
-                                                backend)::GluePlan{T,D} : GluePlan{T,D}()
+                                                backend)::GluePlan{W,D} : GluePlan{W,D}()
     # Over a distributed forest (M7) the transfers split three ways: the
     # local ones stay in `pairs`, in local block indices; those with a
     # remote source are received; and those this rank computes for a
@@ -3456,7 +3473,7 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
     function build1(key, d)
         # A span of stage 0 (M22): a copy or a restriction into the
         # target's closed box.
-        isunify(key) && return unify_stencil(T, N, ghosts[d], stags[d], key, d,
+        isunify(key) && return unify_stencil(W, N, ghosts[d], stags[d], key, d,
                                              operators.restriction, boundedof(key))
         δd, od, state = key.direction[d], key.offset[d], key.mirror[d]
         mode = boundedof(key)
@@ -3465,8 +3482,8 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
         # child's closed half (`mirror_restriction`).
         δs = state == 0 ? δd : 0
         s = state != 0 && key.kind === :restrict && stags[d] == 1 && order == 0 ?
-            mirror_restriction(T, N, ghosts[d], od, operators.restriction, mode) :
-            kind_stencil(T, N, ghosts[d], stags[d], key.kind, δs, od, operators, mode;
+            mirror_restriction(W, N, ghosts[d], od, operators.restriction, mode) :
+            kind_stencil(W, N, ghosts[d], stags[d], key.kind, δs, od, operators, mode;
                          P=order, span=key.span[d])
         state == 0 && return s
         state == 3 && return clamp_rows(s, N, ghosts[d], stags[d], δd)
@@ -3487,8 +3504,8 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
     # The stage of each transfer (`transfer_stage`), one function for the
     # local groups, the messages and the stage groups alike.
     stageof(key) = transfer_stage(key, order)
-    GRP = grouptype(backend, T, Val(D))
-    unify, phase1, bylevel = local_groups(GRP, T, Val(D), backend, pairs, build, mapcolof,
+    GRP = grouptype(backend, W, Val(D))
+    unify, phase1, bylevel = local_groups(GRP, W, Val(D), backend, pairs, build, mapcolof,
                                           axesof, boundedof, stageof)
 
     levels = sort!(collect(keys(bylevel)))          # coarsest targets first
@@ -3501,7 +3518,7 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
                           acrossglue=!interpolated, bits=allbits[b])
         end
     end
-    bplan = BoundaryPlan(backend, T, forest, boundaries, order, wallregs)
+    bplan = BoundaryPlan(backend, W, forest, boundaries, order, wallregs)
 
     # Stage 0 (M22) for a layout with a vertex-like dimension, phase 1,
     # and one stage per phase-2 target level. Serially each stage is one
@@ -3511,12 +3528,12 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
     localsof(tag) = tag == UNIFY_TAG ? unify : tag == PHASE1_TAG ? phase1 :
                     (i = findfirst(==(tag), leveltags); i === nothing ? GRP[] : phase2[i])
     ST = stagetype(backend, T, Val(D))
-    stages = build_stages(ST, T, backend, leveltags, localsof, bystage(stageof, sent),
+    stages = build_stages(ST, W, backend, leveltags, localsof, bystage(stageof, sent),
                           bystage(stageof, received), build, mapcolof, forest;
                           required=closed ? [UNIFY_TAG, PHASE1_TAG] : [PHASE1_TAG],
                           axesof=axesof, bounded=boundedof)
     # Stage 0 again for `unify!` on a state-shaped array (M22).
-    stateunify = closed ? state_unify_stages(ST, GRP, T, backend, forest, owned, ghosts,
+    stateunify = closed ? state_unify_stages(ST, GRP, W, backend, forest, owned, ghosts,
                                              pairs, sent, received, build, mapcolof,
                                              axesof, boundedof, stageof) : ST[]
     # Which of them may run together here, from the host stencils.
@@ -3532,8 +3549,8 @@ function GhostSchedule(forest::Forest{D,R}, operators::Operators;
                                bits=allbits[b])
         end
     end
-    selfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, mapcolof, axesof)
-    stateselfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, mapcolof,
+    selfimage = selfimage_groups(GRP, W, Val(D), backend, ppairs, build, mapcolof, axesof)
+    stateselfimage = selfimage_groups(GRP, W, Val(D), backend, ppairs, build, mapcolof,
                                       axesof; ghosts=ghosts)
     # Stage P on a rotating seam's axis (M22 rule 3), behind a barrier, so
     # that a forest without an axis compiles none of it.

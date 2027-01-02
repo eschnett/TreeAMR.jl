@@ -52,6 +52,8 @@ kernel as device code, as a GPU's does (the [migration
 note](docs/src/migration04.md)). M26, in 0.4.2, brings the checkpoints
 back from the companion package TreeIOHDF5 as TreeAMR's own, loaded with
 `using HDF5` (the [migration note](docs/src/migration-checkpoints.md)).
+M28, not yet released, lets a field set store complex numbers and static
+vectors, its weights and positions staying real.
 M7 is measured on a
 cluster: weak scaling to four nodes, the distributed run on CUDA GPUs
 with and without a CUDA-aware MPI, and checkpoints. A first checkpoint,

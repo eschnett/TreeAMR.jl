@@ -645,3 +645,15 @@ end
         end
     end
 end
+
+@testset "The highest derivative of a request is a loop, not a tuple fold" begin
+    # Guards a program compiled ahead of time: Base folds a tuple through a
+    # varargs method, and a WebAssembly module without the one for three
+    # dimensions ended at its first interpolation (`test/wasm/`).
+    for ms in (((0,),), ((2,), (1,)), ((0, 0), (1, 0), (0, 2)),
+               ((0, 0, 0),), ((1, 1, 0), (0, 0, 3)))
+        @test TreeAMR.highest_derivative(ms) == maximum(maximum, ms)
+        code = string(only(code_typed(TreeAMR.highest_derivative, (typeof(ms),))))
+        @test !occursin("afoldl", code)
+    end
+end

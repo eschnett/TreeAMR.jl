@@ -1240,8 +1240,47 @@ The floating-point type `forest`'s geometry is computed in — what
 [`spacing`](@ref), [`block_origin`](@ref) and friends return, and the
 element type a [`FieldSet`](@ref) or [`GhostSchedule`](@ref) over this
 forest takes unless told otherwise.
+
+    floattype(T::Type)
+
+The real type that goes with a field set's element type `T` (M28): what
+its stencil weights, its factors under the forest's maps, its positions
+and the points it is interpolated at are in, while the stored values are
+in `T`. It is `T` itself for a real type, dual numbers included, and the
+type of the components otherwise: `Float64` for `ComplexF64`, and for an
+array type such as StaticArrays' `SVector{3,Float64}`. See "Precision" in
+`CODE.md`.
+
+A number type of your own needs `real(T)`; any other type needs a method
+of this function, and to be a vector space over the type it gives: `+`,
+`-`, `zero(T)`, and the product with such a number and the quotient by it.
+
+```jldoctest
+julia> floattype(ComplexF32)
+Float32
+```
 """
 floattype(::Forest{D,T}) where {D,T} = T
+floattype(::Type{T}) where {T<:Real} = T
+floattype(::Type{T}) where {T<:Number} = real(T)
+floattype(::Type{T}) where {S,T<:AbstractArray{S}} = floattype(S)
+floattype(::Type{T}) where {T} = throw(ArgumentError(
+    "$T has no floattype: a field set's weights and positions are in the real type " *
+    "its element type is a vector space over, which is known for numbers and for " *
+    "arrays of them. Define `TreeAMR.floattype(::Type{$T})` if it is one."))
+
+# The size of a value, as the norms and `unified_deviation` take it: its
+# modulus, or the Euclidean length of an array's components (M28).
+magnitude(x) = abs(x)
+magnitude(x::AbstractArray) = sqrt(sum(abs2, x))
+
+# The type of a real-weighted sum of values of type `T`, and its real type.
+sumtype(::Type{T}) where {T} = typeof(zero(T) * one(realtype(T)))
+realtype(::Type{T}) where {T} = float(floattype(T))
+
+# What a value that is not there is set to: `NaN`, in every component.
+undefined(::Type{T}) where {T<:Real} = T(NaN)
+undefined(::Type{T}) where {T} = zero(T) * floattype(T)(NaN)
 
 """
     generation(forest::Forest)

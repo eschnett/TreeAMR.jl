@@ -33,8 +33,11 @@ application changes is in the [migration
 note](docs/src/migration-checkpoints.md).
 M27, time subcycling, has its finite-difference part on two clocks
 ([Two clocks](#two-clocks)): experimental, unreleased, and not yet used by
-an application's released version; its conservative part is not begun. Next is visualization
-export (M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
+an application's released version; its conservative part is not begun.
+M28, complex and vector-valued field sets ([Precision](#precision)), is
+implemented and not yet released.
+Next is visualization export
+(M9b). The plan is in [PLAN.md](PLAN.md). How the package got here — who
 decided what and when, the alternatives tried, measurements that later
 ones replaced, and the milestone records — is in
 [HISTORY.md](HISTORY.md); a step number such as "M7 step 6b" or "step 8"
@@ -490,8 +493,8 @@ open, settled by the implementation:
   for the same reason — the stored extent, the target ranges
   and the one-dimensional operators all differ between a cell-centered
   and a vertex-like dimension.
-- **`coordinates` defaults to the *field set's* element type**, not the
-  forest's `floattype`, with the leading-type form
+- **`coordinates` defaults to the `floattype` of the *field set's* element
+  type**, not the forest's `floattype`, with the leading-type form
   `coordinates(S, fs, b, idx)` as elsewhere in the geometry. That is the
   type `fill_by_coordinates!` and `boundary_by_coordinates` already hand
   their callbacks, and the bit-for-bit agreement between those kernels
@@ -2440,6 +2443,10 @@ A generic storage type alone is too weak, since fp64 is exactly what a device ma
   `Float64` coordinates is a legitimate mixed-precision configuration —
   but the two must agree with *each other*, which `fill_ghosts!` enforces
   with a message rather than a `MethodError`.
+- **Only the stored values are in the element type** (M28). Weights,
+  factors and positions are in the real type that goes with it,
+  `floattype(T)`; see *Complex and vector-valued sets* below. The two
+  differ only for a `T` that is not real.
 - **No floating-point literal may appear in per-cell arithmetic.** `0.5`
   is an fp64 operand and drags the expression with it; `1//2` converted
   to the working type is exact and folds at compile time. This is what
@@ -2504,6 +2511,60 @@ precision, while the roundoff floor it must clear moves. At `Float32`
 and order 4 the two are only a decade apart, so the sharp
 order-boundary claims stay in the `Float64` tests and the type-generic
 tests assert a ratio instead.
+
+**Complex and vector-valued sets** (M28). A field set stores any `isbits`
+type that is a vector space over a real one: a real type, a complex
+number, a quaternion, StaticArrays' `SVector{3,Float64}`. `floattype(T)`
+is that real type: `T` itself for a real `T`, `real(T)` for any other
+number, and the components' for an array. An application adds a method for
+a type of its own; any other type is refused by name where its real type
+is first needed.
+
+- *In `floattype(T)`*: the weights of `Stencil1D`, `TransferGroup` and
+  `GluePlan`; the factors of `MapTables` and the stand-in for them in
+  stage A; the corners, spacings and node offsets; the element tables;
+  the points, weights and chart factors of `interpolate`; and the
+  position every callback, hook and fold gets.
+- *In `T`*: the working array, the state vector, every message and means
+  buffer, and the accumulators of the kernels.
+
+With one type for both, a complex set had complex weights, so that every
+product was a complex one, and complex positions, which cannot be
+compared, so that it could not be interpolated; and an `SVector` set
+could not build a schedule, since no weight converts to an `SVector`.
+
+- *A schedule belongs to `T`, not to `floattype(T)`.* Its message buffers
+  are in `T`, and their type is part of the schedule's. One schedule for
+  every payload of a real type would have to find its buffers by type at
+  each fill, and `GhostSchedule(fs, ops)` hides the question.
+- *A dual number is real*, so its weights and positions stay dual. A
+  forest of dual numbers then carries derivatives with respect to its
+  extents into the positions; the price is a dual product where a real
+  factor would do.
+- *Reductions.* `total_mass` is a `T`. A norm is real and takes an entry
+  by its size, `magnitude`: the modulus of a number, the Euclidean length
+  of an array, which counts as one entry. Counting components instead
+  would make the norm of an `SVector` set that of the same data stored as
+  three variables, but it is not invariant under a rotation of the vector
+  for `p ≠ 2`. `unified_deviation` uses the same size. A block's weight in
+  `combine_blocks` is in the accumulator's real type.
+- *What is not there is `NaN` in every component*: `interpolate`'s `fill`
+  for a point outside is `zero(T) · NaN` where `T` is not real.
+- *Bounded operators need an order*, so `GhostSchedule` refuses them
+  unless `T <: Real` (`check_bounded`).
+- *A map of the forest multiplies the whole value* by one parity or sign,
+  so the components of a value must be scalars under it. A physical vector
+  is stored as `D` variables with `components`
+  ([Variables and their symmetries](#variables-and-their-symmetries)),
+  not as an `SVector`. Turning the components inside a value would need a
+  second table of factors per component in every transfer, for what
+  `components` already gives.
+- *Hardware fp64* is asked for by any `Float64` inside `T`, a
+  `ComplexF64`'s included (`holdsfloat64`, in `check_floattype`).
+
+Everything is linear in the values with real coefficients, so each
+component of a set is, bit for bit, what a real set holding it alone
+gives; `payload_tests.jl` is built on that.
 
 ## Operations
 
@@ -3703,7 +3764,13 @@ parity or rotation sign comes afterwards, as for every transfer, and
 commutes with the bounded sum, which is odd. A `NaN` neighbour would
 vanish into a zero slope through `minmod`'s comparisons, so the result
 carries `0 · (M − m)`, keeping an undefined source as visible as the
-stencil sum keeps it. The operators' `bounded` joins what the ranks
+stencil sum keeps it. `φ` is formed where `S > eps(zero(S))`, the
+smallest positive number, rather than where `S > 0`: dual numbers compare
+by their derivatives where their values are equal, so on flat data whose
+derivatives are not flat `S > 0` holds with the value zero, and `φ` would
+be `0/0`. For floating-point data the result is the same. At such a point
+the bound has no derivative, and the one given is that of `φ = 1`.
+The operators' `bounded` joins what the ranks
 agree on, for the schedule and for the regrid. How it came to be a
 property rather than a choice of limiters is in
 [HISTORY.md](HISTORY.md#operators).
@@ -4652,7 +4719,8 @@ multi_indices(Val(D), maxorder)
 - **The location has a type.** `locate(T, forest, xs)` converts each
   point to `T` before folding it and keeps its positions in `T`; `T`
   defaults to the forest's geometry type, and `interpolate` takes a
-  batch located in the field set's own element type only. The
+  batch located in the `floattype` of the field set's element type only,
+  which is the element type itself unless that is complex or a vector. The
   conversion decides which leaf a point on a face goes to, so a batch
   located in `Float64` and read by a `Float32` set would not be what
   M11's path gives that set, which converts first; refusing the mismatch
@@ -5722,7 +5790,7 @@ block_fold(rf, op, init, fs[, u]; vars, tag) -> Vector   # per local block
   `rf` as `p.tag`.
 - The point `p` (`FoldPoint`) carries:
   - the selected variables (`p.u`);
-  - the position (`p.x`), formed by `coordinates_kernel!`'s expression
+  - the position (`p.x`), in the set's `floattype`, formed by `coordinates_kernel!`'s expression
     and therefore bit for bit what `coordinates` returns;
   - the spacing, the level and the tag;
   - the owned and block indices.
@@ -8263,6 +8331,27 @@ went this way, and what it measured, is M18 in `PLAN.md` and
   fold's one lane a block, chosen on 0.9's CPU backend, hold under PoCL
   against the device's forms by wide margins ("The copy kernels on a
   device", "Folds over points").
+- **Without PoCL: a demonstration.** `bench/julia_kernels.jl` runs every
+  kernel as a plain Julia loop on Julia's threads, a block on its owner's,
+  by overriding KernelAbstractions' CPU launch; TreeAMR's code is the
+  same. PoCL stays a dependency, since KernelAbstractions 0.10 has it as
+  one, and is not called. Against PoCL (Symmetry, 2× EPYC 7532, pinned,
+  `bench/threads.jl` at 960 blocks of `16³`, two variables, milliseconds,
+  the better of two runs, `jobs/julia-kernels.toml`):
+
+  | | 1 thread | 8 | 32 | 64 |
+  |---|---|---|---|---|
+  | right-hand side, PoCL | 112.6 | 24.5 | 6.1 | 11.2 |
+  | right-hand side, Julia | 165.9 | 29.0 | 7.3 | 4.5 |
+  | its ghost fill, PoCL | 88.3 | 15.4 | 4.9 | 14.5 |
+  | its ghost fill, Julia | 125.5 | 19.8 | 6.0 | 3.4 |
+
+  So the loops cost 18 to 47 % on the right-hand side up to 32 threads,
+  and at 64 are 2.5 times as fast, where PoCL's fill of light kernels
+  waits for a lock (above); that is not measured at a real application's
+  20 variables **(open)**. Nothing of it is in the package: as a backend
+  type of its own it is
+  [#86](https://github.com/eschnett/TreeAMR.jl/issues/86) **(open)**.
 
 ### Distributed meshes
 
@@ -9672,6 +9761,18 @@ The ideas that span several files and are easy to violate:
   boxes of a subcycled stage go through `launch_by_row!` instead, whose
   workgroup tiles a box as well (*The launches* in [Two
   clocks](#two-clocks)).
+- **What a method passes on, it is specialized on.** Julia does not
+  specialize a method on a plain `args...`, or on a function argument
+  it does not call, and the call it makes with them is then dispatched,
+  or asks inference for a type, at run time. Natively that costs time; in a
+  program compiled ahead of time, which holds no compiler, it ends the
+  run. So a launch takes `args::Vararg{Any,N}` (`launch_by_owner!`,
+  `launch_transfer!`), and a check that asks `Base.promote_op` about a
+  callback is a method of its own, specialized on it and `@noinline`
+  (`check_fold`, `fold_tags`); inlined into a caller that is not, it
+  loses the specialization again. Base's own fold of a tuple is such a
+  varargs method, hence the loop in `highest_derivative`. The WebAssembly job runs TreeAMR so
+  ("Tests", *CI and coverage*).
 - **Phased ghost fill.** For a layout with a vertex-like dimension,
   stage W (a hook that prescribes the wall) and stage 0 (every secondary
   copy of a shared point from its primary, `UNIFY_TAG`, keyed by
@@ -10071,7 +10172,7 @@ every other one `NaN`; the design's work table),
 RK4 step on refined bricks, walls, glues, a mirror at a glue, a seam's
 turn and a pair, and the initial-data cycle and the regrid recipe
 leaving it so), `burgers_tests.jl`, `imex_tests.jl`,
-`type_tests.jl`, `runner_tests.jl` (the shared runner's last lines),
+`type_tests.jl`, `payload_tests.jl` (M28, below), `runner_tests.jl` (the shared runner's last lines),
 `thread_tests.jl`, `mpi_tests.jl` (M7) and
 `gpu_tests.jl` (M2–M8). The closed blocks of M22 are tested in
 `closed_tests.jl` (the layout, stage 0, the mask, walls, levels,
@@ -10144,6 +10245,21 @@ deterministic. `mpi_device_workload.jl` and `mpi_device_tests.jl` are
 its device counterpart, run by hand (see Commands), never by
 `Pkg.test`.
 
+**Complex and vector-valued sets** (M28). `payload_tests.jl` holds a set of
+`ComplexF64`, of `SVector{3,Float64}` and of `ComplexF32` over a `Float64`
+forest beside one real set per component (`payload_sets` in
+`helpers/payload.jl`), random in every stored value, and asserts that they
+stay equal bit for bit, signs of zeros included: through a fill, `unify!`,
+a regrid and the fill after it (`payload_cycle`) in every kind of
+centering and with the conservative and the element operators; the first
+two also over a wall, a rotating seam, alone and as a `RotationPair`, a half-turn seam, an
+aligned glue and a kinked one with its stage A; and through `interpolate`
+with first and second derivatives, folds, a region and an atlas. The
+masses and norms, the refusals and the checkpoint round trip follow.
+`gpu_tests.jl` compares both kinds of payload with the host on each
+backend, and `mpi_workload.jl`'s `PV` case takes a vector-valued set, which
+crosses MPI through a derived datatype, through every message. StaticArrays is a dependency of the test environment only.
+
 **Checkpoints** (M9a; the companion package TreeIOHDF5's from 0.2.0 to
 0.4.1, back in M26). The checkpoint files load HDF5 through
 `helpers/checkpoint.jl`, which every test process includes (0.2–0.4 s a
@@ -10159,6 +10275,7 @@ which the tests reach its test hooks (`FAIL_PART`, `OPEN_LOG`,
 | `checkpoint_components_tests.jl` | sets declared by components: Cartesian ones with their keywords, chart groups on the half ball, the refusals | gate |
 | `checkpoint_device_tests.jl` | the round trip through a device named by `TREEAMR_TEST_BACKEND`, with `gpu_tests.jl`'s `TREEAMR_TEST_DEVICE_ONLY` and `TREEAMR_TEST_T`; the CPU backend in the gate | quick on a device |
 | `checkpoint_partition_tests.jl` | a save over a communicator that lacks a verb is refused by its name | quick |
+| `wasm/runtests.jl` | not a file of the suite but a CI job of its own, in its own environment: TreeAMR compiled ahead of time to a WebAssembly module, compared with native Julia on meshes its warm-up has and has not seen ("CI and coverage" below) | the schedule's |
 | `checkpoint_mpi_tests.jl` | `checkpoint_mpi_workload.jl` serially and at three and two ranks, with cross loads | gate |
 
 On the laptop at one thread (2026-12-19) the six files without
@@ -10327,7 +10444,8 @@ through MPI. The element cases in the other files: `exchange_tests.jl` (every tr
 stage on every rank, the lockstep fill bit for bit, the mailbox driver
 under the phase-1 tag), `regrid_exchange_tests.jl` (the regrid stage
 over 1–7 ranks, and `regrid!` beside a cell set with a hook),
-`type_tests.jl` (`Float64`, `Float32` and `Float32x2`), `gpu_tests.jl`
+`type_tests.jl` (`Float64`, `Float32` and `Float32x2`),
+`payload_tests.jl` (a complex and a vector-valued set), `gpu_tests.jl`
 (the fill and the regrid on every backend, and every element group
 flat and shaped bit for bit, the one-tap path and the mirrored copies
 included), `thread_workload.jl` (three element cycles) and
@@ -10557,10 +10675,10 @@ These files are not tests:
   `early_launches`, `three_ranks`), which `runtests.jl` includes before
   the first test so that the jobs can start early, in the process that
   runs `mpi_tests.jl`.
-- `helpers/` — the definitions of twelve test files (`ghost`, `centering`,
+- `helpers/` — the definitions of several test files (`ghost`, `centering`,
   `reflect`, `rotate`, `interpolate`, `partition`, `exchange`,
-  `regrid_exchange`, `state`, `walls`, `patch`, `seam`) and the meshes of
-  two clocks (`clocks`), split off from their tests so
+  `regrid_exchange`, `state`, `walls`, `patch`, `seam`, `payload`) and the
+  meshes of two clocks (`clocks`), split off from their tests so
   that every test file runs on its own: the simulated communicators,
   the lockstep fills, the rotating-wave problem, the interpolation
   polynomials and the rest. A file keeps its tests and says where its
@@ -10839,6 +10957,28 @@ merges their `.cov` files per source file, which is why a
 single-threaded cell still sees the threaded code paths. The MPI test's
 ranks launch through `Base.julia_cmd()` too, so the MPI extension's
 coverage comes from them (not measured in step 9).
+
+**The WebAssembly job** is the scheduled run's too, and `workflow_dispatch`
+runs it alone (`wasm`). `test/wasm/runtests.jl` compiles
+`test/wasm/program.jl` with
+[Whisk](https://github.com/SimonDanisch/Whisk.jl): a fill, a regrid,
+`unify!`, a few steps of the wave equation, a fold with a tag, a
+reduction and an interpolation, cell-centered in 2D and
+vertex-centered in 3D. It runs the module under the node that comes with
+Whisk and compares with the same program in native Julia, the mesh and
+the counts exactly and the sums to `1e-12`. A module has no PoCL, so
+`test/wasm/hostkernels.jl` runs the kernels as plain loops, by
+overriding methods of KernelAbstractions but none of TreeAMR. A backend
+type that does this is not in the package
+([#86](https://github.com/eschnett/TreeAMR.jl/issues/86)) **(open)**. The
+module holds the methods its warm-up run reached, and a missing one ends
+it, so the program is run on two meshes the warm-up does not have. Whisk
+is not registered and has a runtime for a few Julia releases only, so
+the job fixes its commit and Julia 1.13.5, on x86-64 Linux, which is why
+it is not a file of the suite. What TreeAMR must keep for it is tested
+natively, in the quick tier: `ghost_tests.jl`'s "A transfer's launch is
+compiled for the arguments it gets" and `fold_tests.jl`'s "A fold's
+checks are decided when they are compiled".
 
 ## Ecosystem integration
 

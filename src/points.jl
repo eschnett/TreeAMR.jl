@@ -367,10 +367,15 @@ combine_points!(y::AbstractVector, fs::FieldSet, ::Nothing, x::AbstractVector,
                 terms::Vararg{Tuple{Number,AbstractVector},M}) where {M} =
     run_combination!(y, fs, nothing, get_backend(fs.work), x, terms)
 
+# A number as it multiplies a set's values of type `T`: a real one in their real
+# type, which a static vector needs (M28).
+coefficient(::Type{T}, a::Real) where {T} = convert(floattype(T), a)
+coefficient(::Type{T}, a::Number) where {T} = convert(T, a)
+
 function run_combination!(y, fs::FieldSet{T,D}, points, backend, x, terms::Tuple;
                   flat::Bool=flatlaunch(backend)) where {T,D}
     copy_points!(combine_points_kernel!, fs, points, backend, statearray(y, fs),
-                 statearray(x, fs), map(t -> convert(T, first(t)), terms),
+                 statearray(x, fs), map(t -> coefficient(T, first(t)), terms),
                  map(t -> statearray(last(t), fs), terms), Val(D); flat=flat)
     return y
 end
@@ -393,7 +398,7 @@ changing a stencil.
 """
 function poison!(du::AbstractVector{T}, fs::FieldSet{T}) where {T}
     check_statelength(du, fs)
-    fill!(fs.work, convert(T, NaN))
-    fill!(du, convert(T, NaN))
+    fill!(fs.work, undefined(T))
+    fill!(du, undefined(T))
     return nothing
 end

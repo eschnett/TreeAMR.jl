@@ -241,7 +241,7 @@ end
         s += K[a][i] * K[b][jj] * l2
     end
     for a in 1:D
-        c = zero(T)
+        c = zero(floattype(T))
         for k in 1:D, b in 1:D, cc in 1:D
             c += K[a][k] * H[k][b][cc] * K[b][i] * K[cc][jj]
         end
@@ -282,7 +282,7 @@ end
     end
     ξ = ξs[j]
     p = Int(patches[j])
-    K, H = chain_factors(atlas, ξ, p, Val(O), eltype(values))
+    K, H = chain_factors(atlas, ξ, p, Val(O), floattype(eltype(values)))
     for k in 1:length(MS), iv in 1:nv
         values[iv, k, j] = physical_derivative(chartderivs, iv, j, MS[k], K, H)
     end
@@ -341,7 +341,7 @@ end
     q = Int(patches[j])
     # The carried-back multi-index is known at run time only, as every
     # multi-index is (`chain_factors`).
-    K, H = chain_factors(atlas, y, q, Val(O), eltype(values))
+    K, H = chain_factors(atlas, y, q, Val(O), floattype(eltype(values)))
     # The fold's map (M21, M24): the mirrors of the labels in the code's
     # low bits, then its quarter turns in the plane of labels `plane`, with
     # `x = M x′` the point and the image it was folded to. Each requested

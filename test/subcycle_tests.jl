@@ -21,6 +21,8 @@
 # reason the quick tier runs the 2D cases, whose code the package image has
 # a part of, and the gate tier those in 1D and 3D.
 
+using Random: Xoshiro
+
 # Global stepping as a step function for `evolve`: the fast calculation
 # everywhere, which is two steps of `H/2`.
 global_step(c, u, t, H) = fast_candidate(c.f!, u, c.p, t, H, c.tab)
@@ -662,6 +664,47 @@ end
         refine!(forest, forest.leaves[1])
         @test_throws "the forest changed since these points were planned" scatter!(fs, x, w)
         @test_throws "Rebuild the schedule" combine_points!(du, fs, plan.fast, du)
+    end
+end
+
+@kernel function payload_points_kernel!(at, du, @Const(work), @Const(h), ::Val{G}) where {G}
+    I = own_index(at, @index(Global, NTuple))
+    i, j, b = I[1] + G[1], I[2] + G[2], I[3]
+    @inbounds for v in axes(du, 3)
+        du[I[1], I[2], v, b] = (work[i + 1, j, v, b] - 2 * work[i, j, v, b] +
+                                work[i, j - 1, v, b]) / h[b]
+    end
+end
+
+@tier :gate @testset "A stage of $T values is each component's" for T in PAYLOADS
+    # The weights and coefficients of a complex or vector-valued set are in its
+    # real type (M28). What multiplied them in the set's own would fail for a
+    # vector, and a partial schedule has to keep the two apart as the full
+    # one does. Poisoned, so that the points left out are compared too.
+    forest, fast = clock_forest(Val(2), 8; refined=true, region=central_box)
+    isfast = in(Set(forest.leaves[fast]))
+    fs, refs = payload_sets(Xoshiro(3), T, forest, 2; G=2, centering=vertexcentered(2))
+    R = floattype(T)
+    function stages(fs::FieldSet{E}) where {E}
+        schedule = GhostSchedule(fs, Operators(prolongation=4, restriction=4))
+        plan = SubcyclePlan(fs, schedule, BlockClocks(forest; fast=isfast);
+                            tableau=RK4_TABLEAU, reach=1)
+        u = unify!(gather!(statevector(fs), fs), fs, schedule)
+        du, y = statevector(fs), statevector(fs)
+        return map(plan.stages) do w
+            poison!(du, fs)
+            scatter!(fs, u, w)
+            fill_ghosts!(fs, schedule, w)
+            map_points!(payload_points_kernel!, fs, w, statearray(du, fs), fs.work,
+                        block_spacings(forest, R), Val(fs.G))
+            copy(combine_points!(copy(u), fs, w, u, (1 // 3, du), (-0.25, y .= u)))
+        end
+    end
+    values, parts = stages(fs), map(stages, refs)
+    @test length(values) == 11
+    for n in eachindex(values)
+        @test all(x -> all(isfinite, x), values[n])
+        @test same_components(values[n], map(p -> p[n], parts))
     end
 end
 

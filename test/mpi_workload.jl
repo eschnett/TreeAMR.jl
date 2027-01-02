@@ -42,7 +42,8 @@
 # interpolated across a glue, on the kinked torus; from AMR-13 on the
 # public collectives, as an application calls them; from M21 on a brick's
 # seams written as turned glue entries, against the seams; from M25 on a
-# chart group on the five-patch disk. The checkpoints are a workload of
+# chart group on the five-patch disk; from M28 on a
+# vector-valued set. The checkpoints are a workload of
 # their own, `checkpoint_mpi_workload.jl`, since M26.
 
 using TreeAMR
@@ -51,6 +52,7 @@ using KernelAbstractions: @kernel, @index, @Const
 using Printf: @sprintf
 using SHA: sha256
 using MultiFloats: Float32x2
+using StaticArrays: SVector
 
 const USE_MPI = "mpi" in ARGS
 # The quick tier's cases only (TESTING.md): `quick_main` below.
@@ -319,6 +321,57 @@ function unify_case(tag, forest::Forest{D}) where {D}
         emit(tag, name, "unified", digest(gathered(forest, u)), sum(changed))
     end
     return nothing
+end
+
+# --- vector-valued sets (M28) ------------------------------------------------
+
+# Values that are not real, through every message that carries them: the
+# fill's stages, `unify!` on a state, a regrid that moves blocks, and the
+# points and answers of `interpolate`, whose points are real. The vector
+# crosses MPI through a derived datatype, as `Float32x2` does.
+payload_digest(forest, v::AbstractArray{T}) where {T} =
+    digest(collect(reinterpret(floattype(T), gathered(forest, v))))
+
+function payload_case(tag, ::Type{T}) where {T}
+    forest = forest_of((3, 3), 8; periodic=(true, false),
+                       reflecting=((false, false), (true, true)), centre=(1.4, 0.5))
+    fs = FieldSet{T}(forest, 2; G=2, centering=vertexcentered(2),
+                     parity=[(EvenParity, OddParity), (EvenParity, EvenParity)])
+    reals = reinterpret(reshape, floattype(T), fs.work)
+    offset = first(blockrange(forest)) - 1
+    for I in CartesianIndices(reals)
+        i = Base.setindex(Tuple(I), I[ndims(reals)] + offset, ndims(reals))
+        reals[I] = 2 * (hash(i) / typemax(UInt64)) - 1
+    end
+    sched = GhostSchedule(fs, OPS4)
+    fill_ghosts!(fs, sched)
+    emit(tag, "filled", payload_digest(forest, fs.work))
+    u = gather!(statevector(fs), fs)
+    emit(tag, "filled unified", isunified(u, fs, sched))
+    u .*= 2
+    u[1:3:end] .*= 3
+    unify!(u, fs, sched)
+    emit(tag, "unified", isunified(u, fs, sched))
+    emit(tag, "linf", @sprintf("%.17g", volume_weighted_norm(fs, u; p=Inf)))
+    emit(tag, "sum l2", @sprintf("%.17g", volume_weighted_norm(fs, u)))
+    for (c, m) in enumerate(reinterpret(floattype(T), [total_mass(fs)]))
+        emit(tag, "sum mass$c", @sprintf("%.17g", m))
+    end
+    r = interpolate(fs, interpolation_points_inside(101), Lagrange(4);
+                    derivs=((0, 0), (1, 1)))
+    emit(tag, "interpolated", payload_digest(forest, r.values))
+    flags = [isodd(offset + b) ? Refine : Coarsen for b in 1:nblocks(fs)]
+    emit(tag, "regridded", regrid!(forest, fs => sched; flags=flags), nleaves(forest))
+    emit(tag, "transferred", payload_digest(forest, stack(b -> interiorview(fs, b),
+                                                          1:nblocks(fs))))
+    return nothing
+end
+
+# This rank's slice of `n` points of `[0, 3]²`.
+function interpolation_points_inside(n)
+    φ, ψ = (sqrt(5.0) - 1) / 2, 0.7548776662466927
+    xs = [(3 * mod(j * φ, 1.0), 3 * mod(j * ψ, 1.0)) for j in 1:n]
+    return xs[(RANK * n ÷ NRANKS + 1):((RANK + 1) * n ÷ NRANKS)]
 end
 
 # --- prolongation levels run as one group of stages ----------------------
@@ -1843,6 +1896,9 @@ function main()
     turn_case("T2")
     # A chart group on the five-patch disk (M25).
     group_case("C2")
+    # Values that are not real (M28). A vector only: a complex number
+    # crosses MPI as a native type, and its cases are in `payload_tests.jl`.
+    payload_case("PV", SVector{3,Float64})
     public_verbs("V")
     refusals()
     verbs()

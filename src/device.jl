@@ -49,16 +49,20 @@ tohost(a::AbstractArray) = Array(a)
 # a field set is allocated rather than left to a compilation failure
 # thousands of lines later: `Float64` on a device without hardware fp64
 # is the single most likely way to misconfigure a GPU run, and the
-# message should say so.
+# message should say so. A `Float64` inside `T` counts: a `ComplexF64`, an
+# `SVector` of them, a dual number.
 function check_floattype(::Type{T}, backend::Backend) where {T}
-    T === Float64 && !supports_float64(backend) && throw(ArgumentError(
-        "$(nameof(typeof(backend))) has no hardware Float64, so a Float64 field " *
-        "set cannot run on it. Build the forest and the field set in Float32 — " *
+    holdsfloat64(T) && !supports_float64(backend) && throw(ArgumentError(
+        "$(nameof(typeof(backend))) has no hardware Float64, so a field set of " *
+        "$T cannot run on it. Build the forest and the field set in Float32 — " *
         "the mesh is generic in its floating-point type and computes the geometry " *
         "and the interpolation weights in it from the first operation, so no fp64 " *
         "is needed anywhere on the per-cell path."))
     return nothing
 end
+
+holdsfloat64(::Type{Float64}) = true
+holdsfloat64(::Type{T}) where {T} = isbitstype(T) && any(holdsfloat64, fieldtypes(T))
 
 # Two backends are "the same" when they are the same kind of backend.
 # Comparing the instances would be wrong: `CPU()` and `CPU(static=true)`

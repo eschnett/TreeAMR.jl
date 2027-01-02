@@ -324,3 +324,26 @@ end
     @test_throws "contiguous range" mesh_fold(rf, combine, Sum(0.0), fs; vars=[1, 3])
     @test_throws "out of range" mesh_fold(rf, combine, Sum(0.0), fs; vars=1:4)
 end
+
+@testset "A fold's checks are decided when they are compiled" begin
+    # Guards a program compiled ahead of time, a WebAssembly module say: it
+    # holds no compiler, so a check that asks inference for a type while it
+    # runs ends the program. Julia does not specialize a method on a function
+    # it only passes on, and for `check_fold(::Function, …)` the question
+    # stays open until the call.
+    fs = poisoned_fieldset(Val(2), 2)
+    rf(acc, p) = combine(acc, Sum(p.tag ? p.u[1] : zero(p.u[1])))
+    tag(k) = level(k) == 1
+    mesh_fold(rf, combine, Sum(0.0), fs; tag=tag)
+    for (check, argument, callback) in ((TreeAMR.check_fold, 2, rf),
+                                        (TreeAMR.fold_tags, 3, tag))
+        types = [Base.unwrap_unionall(mi.specTypes)
+                 for m in methods(check) for mi in Base.specializations(m)]
+        mine = filter(t -> t.parameters[argument] === typeof(callback), types)
+        @test !isempty(mine)
+        for t in mine
+            code = string(only(Base.code_typed_by_type(t)))
+            @test !occursin(r"promote_op|return_type", code)
+        end
+    end
+end

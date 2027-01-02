@@ -287,7 +287,9 @@ end
 # The comparisons of `minmod` would turn a `NaN` neighbour into a zero
 # slope, so the result carries `0 · (M − m)`, which is `NaN` exactly when
 # an extreme is: an undefined source stays visible, as it does in
-# `stencil_sum`.
+# `stencil_sum`. `S` is tested against the smallest positive number, not
+# against zero: a dual number (ForwardDiff's) with the value zero and a
+# positive derivative is greater than zero, and would divide zero by zero.
 @inline minmod(a, b) = a > 0 && b > 0 ? min(a, b) : a < 0 && b < 0 ? max(a, b) : zero(a)
 @inline mc_slope(a, b) = minmod(2a, minmod(2b, (a + b) / 2))
 
@@ -308,7 +310,7 @@ Base.@propagate_inbounds function bounded_sum(src, weights, base::NTuple{D,Int},
     S = tuplesum(ntuple(d -> abs(s[d]), Val(D))) / 4
     M = max(u, lo..., hi...)
     m = min(u, lo..., hi...)
-    φ = S > 0 ? min(one(u), (M - u) / S, (u - m) / S) : one(u)
+    φ = S > eps(zero(S)) ? min(one(u), (M - u) / S, (u - m) / S) : one(u)
     return u + φ * Δ + zero(u) * (M - m)
 end
 
@@ -517,10 +519,12 @@ turned_member(::Nothing, col::Integer) = throw(ArgumentError(
 # arguments instead was allocated at every launch. The flat launch drops
 # `singles` for `nothing`, so a device's kernel takes the full sum (see
 # `stencil_sum`); behind the inference barrier the different argument
-# type costs the shaped launch nothing.
+# type costs the shaped launch nothing. `Vararg{Any,M}`, not `args...`, for
+# the reason `launch_by_owner!` gives, and because a compiler that works
+# ahead of time cannot resolve the call otherwise.
 @inline function launch_transfer!(backend, flat::Bool, extents,
                                   dest, src, targetblocks, sourceblocks, srcstarts,
-                                  weights, singles, args...)
+                                  weights, singles, args::Vararg{Any,M}) where {M}
     if flat
         shape, ndrange = launch_shape(true, extents)
         kernel! = Base.inferencebarrier(transfer_kernel!(backend))
@@ -533,7 +537,7 @@ turned_member(::Nothing, col::Integer) = throw(ArgumentError(
     return nothing
 end
 
-run_group!(fs::FieldSet{T,D}, group::TransferGroup{T,D}, backend) where {T,D} =
+run_group!(fs::FieldSet{T,D}, group::TransferGroup{<:Any,D}, backend) where {T,D} =
     run_group!(fs.work, fs.work, group, fs.nvars, backend; tables=fs.tables)
 
 # One phase of the exchange — all the copies and restrictions, or all
@@ -2188,7 +2192,7 @@ end
 # As for `fill_ghosts!`: the transfer accumulates in `eltype(dest)`.
 check_unify(fs::FieldSet{T}, schedule::UnifySchedule{S}) where {T,S} =
     throw(ArgumentError(
-        "the field set stores $T but this unify schedule carries $S weights; build " *
+        "the field set stores $T but this unify schedule was built for $S; build " *
         "the schedule from the field set itself, `UnifySchedule(fs)`"))
 
 check_unify_tuple(sets, schedules) =
@@ -2260,16 +2264,17 @@ function check_fill(fs::FieldSet{T,D}, schedule::GhostSchedule{T,D}) where {T,D}
     return backend
 end
 
-# The element types have to agree exactly — the transfer accumulates in
-# `eltype(dest)` and reads the weights straight out of the stencils, so a
-# mismatch would silently promote in the innermost loop. Caught here with
+# The element types have to agree exactly — the schedule's message buffers
+# are in its `T` and its weights in `floattype(T)`, while the transfer
+# accumulates in `eltype(dest)`, so a mismatch would convert every message
+# or promote in the innermost loop. Caught here with
 # a reason rather than left to a `MethodError`, since the two types are
 # chosen at two different call sites.
 fill_ghosts!(fs::FieldSet{T}, schedule::GhostSchedule{S};
              boundary=nothing) where {T,S} = check_fill(fs, schedule)
 function check_fill(fs::FieldSet{T}, schedule::GhostSchedule{S}) where {T,S}
     throw(ArgumentError(
-        "the field set stores $T but this schedule carries $S weights; build " *
+        "the field set stores $T but this schedule was built for $S; build " *
         "the schedule with `GhostSchedule(forest, operators; T=$T)`, or let " *
         "both default to the forest's floattype"))
 end

@@ -476,9 +476,10 @@ part_groups(backend::Backend, groups::Vector{GRP}, needed) where {GRP<:TransferG
 # schedule's without the stages dropped: fewer transfers cannot conflict
 # where more did not. `stateunify` and `stateselfimage` stay whole, so
 # `unify!` of a state through a part unifies all of it.
-function partial_schedule(s::S, unify, phase1, phase2, selfimage,
+function partial_schedule(s::GhostSchedule{T,D,R,BK,GRP,BP,ST}, unify, phase1, phase2,
+                          selfimage,
                           after::Vector{Vector{BoundaryRegion{D}}},
-                          walls::Vector{BoundaryRegion{D}}) where {T,D,S<:GhostSchedule{T,D}}
+                          walls::Vector{BoundaryRegion{D}}) where {T,D,R,BK,GRP,BP,ST}
     backend = s.backend
     unified = part_groups(backend, s.unify, unify)
     first_phase = part_groups(backend, s.phase1, phase1)
@@ -507,7 +508,8 @@ function partial_schedule(s::S, unify, phase1, phase2, selfimage,
     bp = s.boundaryplan
     bplan = typeof(bp)(boundary_batches(backend, regions), boundary_batches(backend, walls),
                        bp.lows, bp.bases, bp.spacings, bp.patches, bp.nodes)
-    return S(s.forest, s.generation, s.G, s.centering, s.P, s.glue, s.operators, backend,
+    return GhostSchedule{T,D,R,BK,GRP,BP,ST}(
+             s.forest, s.generation, s.G, s.centering, s.P, s.glue, s.operators, backend,
              unified, first_phase, kept2[keep], s.levels[keep], regions, bplan, stages,
              stagegroups, s.stateunify, s.glueplan,
              part_groups(backend, s.selfimage, selfimage), s.stateselfimage, s.parities,
