@@ -477,6 +477,66 @@ end
     @test lease(0, 1, h1) isa B && pool.allocated == 3
 end
 
+# A backend that page-locks as AMDGPU.jl does: it never unlocks, refuses a
+# longer array at an address it has locked, and here records every lock.
+struct NeverUnlocks <: KernelAbstractions.Backend end
+const NEVER_UNLOCKED = Dict{Ptr{Cvoid},Int}()
+function KernelAbstractions.pagelock!(::NeverUnlocks, a::Array)
+    ptr = Ptr{Cvoid}(pointer(a))
+    sizeof(a) <= get(NEVER_UNLOCKED, ptr, sizeof(a)) || error("still registered")
+    get!(NEVER_UNLOCKED, ptr, sizeof(a))
+    return nothing
+end
+
+@testset "Page-locked mirrors outlive their forest and are reused" begin
+    # AMDGPU.jl keeps an address registered after its array is collected.
+    # A mirror given back to the GC therefore left a stale registration for
+    # the next array there: refused, or copied through and faulting the GPU
+    # (Frontier, the third forest of a process). So no locked memory may be
+    # freed; a live owner's must not be handed out; and a dropped buffer's
+    # and a collected pool's must be reused, or a run would grow with every
+    # forest it builds.
+    empty!(NEVER_UNLOCKED)
+    backend = NeverUnlocks()
+    mine() = [l for l in TreeAMR.LOCKED_MEMORY if l.backend === NeverUnlocks]
+    B = Vector{Float64}
+    ptr(x) = Ptr{Cvoid}(pointer(x))
+    @noinline function forest_life(sizes)
+        pool = TreeAMR.BufferPool()
+        make = cap -> TreeAMR.new_mirror(Float64, backend, cap, pool)
+        ptrs = map(sizes) do n
+            a = TreeAMR.lease!(make, B, pool, :m, n, 0, Dict{Int,Any}(1 => n), 1)
+            p = ptr(a)
+            TreeAMR.release!(pool, (a,))
+            return p
+        end
+        return ptrs, pool.pagelocked
+    end
+    pool = TreeAMR.BufferPool()
+    held = TreeAMR.new_mirror(Float64, backend, 1000, pool)
+    ptrs, locked = forest_life((100, 400))        # 400 fits nothing: 100's is dropped
+    @test locked == 2 && allunique([ptrs..., ptr(held.full)])
+    n = length(mine())
+    @test n == 3
+    @test any(l -> ptr(l.mem) == ptrs[1] && l.owner.value === nothing, mine())
+    # The last pool can stay reachable from this frame for one more round, so
+    # two sets may alternate; the list must not grow beyond that.
+    for _ in 1:8
+        GC.gc()
+        again, _ = forest_life((100, 400))
+        @test ptr(held.full) ∉ again
+    end
+    @test length(mine()) <= n + 2
+    @test all(l -> NEVER_UNLOCKED[ptr(l.mem)] == sizeof(l.mem), mine())
+    @test length(NEVER_UNLOCKED) == length(mine())    # nothing locked was freed
+    # Outside a pool the array itself is the owner.
+    loose = TreeAMR.new_mirror(Float64, backend, 5000, nothing).full
+    GC.gc()
+    @test any(l -> l.owner.value === loose, mine())
+    @test isempty(TreeAMR.new_mirror(Float64, backend, 0, nothing).full)
+    GC.@preserve pool held nothing
+end
+
 @testset "Regrids reuse the message buffers and mirrors in the forest's pool" begin
     # Before the pool, every regrid of a distributed forest allocated the
     # buffers of its transfer stage and of the next schedule's first fill

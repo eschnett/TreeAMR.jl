@@ -344,7 +344,8 @@ hoststaging(::Communicator, buffer::AbstractVector) = !(buffer isa Array)
 #   out twice at once: it is either free or held by one lease.
 # - Best fit: a request takes the smallest free buffer that is long
 #   enough. If none is, the smallest free one is dropped (for the GC to
-#   free, and CUDA to unpin) and a new one allocated with a quarter's
+#   free, or, page-locked, for a later mirror: `LOCKED_MEMORY` in
+#   `ghosts.jl`) and a new one allocated with a quarter's
 #   headroom, so the number of buffers is bounded by the most ever leased
 #   at once, and their sizes follow the largest requests. Nothing shrinks
 #   otherwise: memory kept while unused is the price of not allocating it
@@ -435,7 +436,9 @@ function lease!(make, ::Type{A}, pool::BufferPool, key, n::Int, generation::Int,
         end
         if best == 0
             if !isempty(free)
-                deleteat!(free, argmin(capacity.(free)))
+                smallest = argmin(capacity.(free))
+                retire_memory!(free[smallest])
+                deleteat!(free, smallest)
                 pool.dropped += 1
             end
             buffer = make(n + n ÷ 4)

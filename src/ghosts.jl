@@ -895,12 +895,69 @@ function stagemirrors(remote::RemoteStage{D,GRP,VB,BUF,HB}, nvars::Integer,
 end
 
 function new_mirror(::Type{T}, backend, cap::Int, pool) where {T}
-    mem = Memory{T}(undef, cap)
-    full = fill!(Base.wrap(Array, mem, (cap,)), zero(T))
+    if cap == 0 || backend isa CPU
+        mem = Memory{T}(undef, cap)
+    else
+        mem = locked_memory(T, backend, cap, pool)
+    end
+    full = fill!(Base.wrap(Array, mem, (length(mem),)), zero(T))
+    # Locked again where the memory is reused: a backend that unlocks when
+    # the array is collected (CUDA) has done so or will, and one that counts
+    # its locks (AMDGPU) counts one more of the same size.
     pagelock_mirror!(backend, full)
-    pool === nothing || cap == 0 || (pool.pagelocked += 1)
+    pool === nothing ? own_memory!(mem, full) : cap == 0 || (pool.pagelocked += 1)
     return PooledBuffer(full, mem)
 end
+
+# Memory that was page-locked for a device is never given back to Julia's
+# GC. `pagelock!` has no counterpart that unlocks, and AMDGPU.jl (2.13.1)
+# does not unlock when the array is collected, as CUDA.jl does: the freed
+# address stays registered with the driver. A later array there is refused
+# ("still registered with a smaller size"), or copied through the stale
+# registration, which fails or faults the GPU (OLCF job 6188844: the third
+# forest of a process, at 4 and 8 ranks). So this list holds each
+# allocation for the life of the process, with its owner, the buffer pool
+# it was made for (or the array, outside a pool), weakly. One whose owner
+# is gone, or dropped it (`retire_memory!`), is the next mirror's. An owner
+# that is gone has no message in flight: every call waits on its own.
+mutable struct LockedMemory
+    const mem::Memory
+    const backend::Type
+    owner::WeakRef
+end
+const LOCKED_MEMORY = LockedMemory[]
+const LOCKED_MEMORY_LOCK = ReentrantLock()
+
+# Memory for at least `cap` elements for `owner`: the smallest retired
+# allocation that is long enough, or a new one.
+function locked_memory(::Type{T}, backend, cap::Int, owner) where {T}
+    return lock(LOCKED_MEMORY_LOCK) do
+        best = nothing
+        for l in LOCKED_MEMORY
+            l.backend === typeof(backend) && l.mem isa Memory{T} &&
+                l.owner.value === nothing && length(l.mem) >= cap &&
+                (best === nothing || length(l.mem) < length(best.mem)) && (best = l)
+        end
+        if best === nothing
+            best = LockedMemory(Memory{T}(undef, cap), typeof(backend), WeakRef(owner))
+            push!(LOCKED_MEMORY, best)
+        end
+        best.owner = WeakRef(owner)
+        return best.mem::Memory{T}
+    end
+end
+
+# `mem`'s owner is `owner` from now on; `nothing` retires it. Memory that is
+# not in the list, a device buffer's or an empty mirror's, is left alone.
+function own_memory!(mem, owner)
+    lock(LOCKED_MEMORY_LOCK) do
+        i = findfirst(l -> l.mem === mem, LOCKED_MEMORY)
+        i === nothing || (LOCKED_MEMORY[i].owner = WeakRef(owner))
+    end
+    return nothing
+end
+retire_memory!(buffer::PooledBuffer) =
+    buffer.mem === nothing ? nothing : own_memory!(buffer.mem, nothing)
 
 # Give a stage's buffers and mirrors back to the forest's pool, and
 # forget them: the regrid stage's, once its sends have been waited on,

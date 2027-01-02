@@ -7331,11 +7331,27 @@ it is ("Copies in a state" under [Closed blocks](#closed-blocks)).
      does (`divrem(nblocks, nthreads)`, the remainder to the first
      threads), chunk t on thread t ("The CPU backend"). A device backend
      is untouched.
-     `map_blocks!(…; workgroupsize)` hands an application's workgroup
-     size (a register-heavy kernel may want a small one) to a device
-     launch only: on the CPU the workgroup *is* the block, so the
-     keyword is ignored there rather than refused, and code written
-     once for every backend may pass it unconditionally.
+     `map_blocks!(…; workgroupsize)` builds an application's kernel for
+     its workgroup size on a device (a register-heavy kernel may want a
+     small one), `kernel(backend, workgroupsize)`, rather than handing
+     the size to the launch: only a kernel built for its workgroup can
+     be bounded by it. AMDGPU.jl (2.11 and later) gives it the launch
+     bound `prod(workgroupsize)`; without one its compiler budgets
+     registers for a workgroup of 1024, 128 a lane on gfx90a, and
+     TreeGeneralizedHarmonic's right-hand-side kernel spilled 913
+     registers to scratch. On an MI250X GCD that kernel ran at 26 ns a
+     point unbounded, 57 with the size passed at the launch, and 9.2
+     built for a workgroup of 64 (no spills; OLCF job 6188839). The shape
+     matters as much as the bound: a wavefront costs the same whether its
+     64 lanes hold points or not, and a closed block's edge is no multiple
+     of 64. A shape of at most 256 lanes that covers the block with the
+     fewest wavefronts, `(11, 11, 1, 1)` for 33 points an edge, runs that
+     package's gauge-wave kernel at 7.9 ns a point and a black hole's at
+     9.5, against 26 and 29 unbounded (LUMI jobs 24854895 and 24853242).
+     No size is TreeAMR's default: it depends on the kernel. On the
+     CPU the workgroup *is* the block, so the keyword is ignored there
+     rather than refused, and code written once for every backend may
+     pass it unconditionally.
      Nothing upstream is required. KernelAbstractions' default is
      reasonable for a kernel run once and wrong for one run every step
      over the same data, which is worth an issue there, not a
@@ -8580,6 +8596,20 @@ a new buffer is synchronized (OLCF job 6160847).
     `MtlArray` as before. A backend whose view is of another type gets
     an ordinary allocation. A pooled mirror is page-locked once, when it
     is allocated.
+  - *Page-locked memory is never freed.* `pagelock!` has no counterpart
+    that unlocks. CUDA.jl unlocks when the array is collected; AMDGPU.jl
+    (2.13.1) does not, so a freed mirror's address stays registered with
+    the driver, and a later array there is refused or copied through the
+    stale registration. On Frontier a process that built its third
+    forest died of it at 4 and 8 ranks: a refused lock, an invalid copy
+    and a GPU memory fault (OLCF job 6188844; the refusal is reproduced
+    without a device, the other two are attributed to the same cause).
+    With the memory kept, the same runs passed at 2, 4 and 8 ranks on
+    LUMI's MI250X (job 24853371).
+    So `LOCKED_MEMORY` holds every mirror's memory for the life of the
+    process, with its pool weakly. Memory a pool dropped, or whose pool
+    was collected, is the next mirror's (`locked_memory`), so what is
+    kept is bounded by what was in use at once, up to the sizes that grew.
   - *When a lease comes back.* The regrid stage gives its leases back
     after its sends have been waited on, at the end of the field set's
     transfer. A schedule's leases are reclaimed at the next lease after
