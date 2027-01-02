@@ -7341,9 +7341,14 @@ it is ("Copies in a state" under [Closed blocks](#closed-blocks)).
      TreeGeneralizedHarmonic's right-hand-side kernel spilled 913
      registers to scratch. On an MI250X GCD that kernel ran at 26 ns a
      point unbounded, 57 with the size passed at the launch, and 9.2
-     built for a workgroup of 64 (no spills; OLCF job 6188839). It is not
-     a default to copy: the package's black-hole kernels ran 1.3 to 2.4
-     times slower at that size than unbounded (job 6198014). On the
+     built for a workgroup of 64 (no spills; OLCF job 6188839). The shape
+     matters as much as the bound: a wavefront costs the same whether its
+     64 lanes hold points or not, and a closed block's edge is no multiple
+     of 64. A shape of at most 256 lanes that covers the block with the
+     fewest wavefronts, `(11, 11, 1, 1)` for 33 points an edge, runs that
+     package's gauge-wave kernel at 7.9 ns a point and a black hole's at
+     9.5, against 26 and 29 unbounded (LUMI jobs 24854895 and 24853242).
+     No size is TreeAMR's default: it depends on the kernel. On the
      CPU the workgroup *is* the block, so the keyword is ignored there
      rather than refused, and code written once for every backend may
      pass it unconditionally.
@@ -8599,6 +8604,8 @@ a new buffer is synchronized (OLCF job 6160847).
     forest died of it at 4 and 8 ranks: a refused lock, an invalid copy
     and a GPU memory fault (OLCF job 6188844; the refusal is reproduced
     without a device, the other two are attributed to the same cause).
+    With the memory kept, the same runs passed at 2, 4 and 8 ranks on
+    LUMI's MI250X (job 24853371).
     So `LOCKED_MEMORY` holds every mirror's memory for the life of the
     process, with its pool weakly. Memory a pool dropped, or whose pool
     was collected, is the next mirror's (`locked_memory`), so what is
