@@ -10,8 +10,9 @@
 # which is also how each process of the suite is started. `--plain` and
 # `--subprocesses` narrow the suite to the files that start no subprocess
 # of their own, or to those that do (the thread-independence and MPI
-# tests): the two halves CI runs as two jobs. `TREE_TEST_VERBOSE=1` prints
-# every testset's time.
+# tests): the two halves CI runs as two jobs. `--shard=k/n` keeps the `k`th
+# of `n` shares of the plain files, by weight, for a CI run split over
+# jobs. `TREE_TEST_VERBOSE=1` prints every testset's time.
 
 using Test
 
@@ -28,16 +29,24 @@ const PASSED = Ref(false)
 
 const OPTIONS = filter(startswith("--"), ARGS)
 const NAMED = filter(!startswith("--"), ARGS)
-issubset(OPTIONS, ("--plain", "--subprocesses")) ||
-    throw(ArgumentError("the options are --plain (the files that start no subprocess) " *
-                        "and --subprocesses (those that do); got " * join(OPTIONS, " ")))
+const SHARDS = filter(!isnothing, match.(r"^--shard=(\d+)/(\d+)$", OPTIONS))
+length(SHARDS) <= 1 &&
+    issubset(OPTIONS, ("--plain", "--subprocesses", (m.match for m in SHARDS)...)) ||
+    throw(ArgumentError("the options are --plain (the files that start no subprocess), " *
+                        "--subprocesses (those that do) and one --shard=k/n (the kth " *
+                        "of n shares of the plain files); got " * join(OPTIONS, " ")))
 
 if isempty(NAMED)
     # The suite: this process starts the others and waits for them.
-    const PLAN = suite_plan(filter(f -> f.spawns ? !("--plain" in OPTIONS) :
-                                        !("--subprocesses" in OPTIONS),
-                                   tier_files(TEST_FILES));
-                            spawning_cores=SPAWNING_CORES)
+    const FILES = let files = filter(f -> f.spawns ? !("--plain" in OPTIONS) :
+                                          !("--subprocesses" in OPTIONS),
+                                     tier_files(TEST_FILES))
+        isempty(SHARDS) ? files :
+        [TreeTests.shard_files(filter(f -> !f.spawns, files),
+                               Tuple(parse.(Int, only(SHARDS).captures)));
+         filter(f -> f.spawns, files)]
+    end
+    const PLAN = suite_plan(FILES; spawning_cores=SPAWNING_CORES)
     const NPROCESSES = suite_processes(PLAN)
     @info "Running the $TIER tier of the tests in $(length(PLAN.groups)) process(es) " *
           "of $(PLAN.threads) thread(s), on a budget of $(PLAN.budget) cores"

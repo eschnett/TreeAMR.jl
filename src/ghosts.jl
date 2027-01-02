@@ -287,7 +287,9 @@ end
 # The comparisons of `minmod` would turn a `NaN` neighbour into a zero
 # slope, so the result carries `0 · (M − m)`, which is `NaN` exactly when
 # an extreme is: an undefined source stays visible, as it does in
-# `stencil_sum`.
+# `stencil_sum`. `S` is tested against the smallest positive number, not
+# against zero: a dual number (ForwardDiff's) with the value zero and a
+# positive derivative is greater than zero, and would divide zero by zero.
 @inline minmod(a, b) = a > 0 && b > 0 ? min(a, b) : a < 0 && b < 0 ? max(a, b) : zero(a)
 @inline mc_slope(a, b) = minmod(2a, minmod(2b, (a + b) / 2))
 
@@ -308,7 +310,7 @@ Base.@propagate_inbounds function bounded_sum(src, weights, base::NTuple{D,Int},
     S = tuplesum(ntuple(d -> abs(s[d]), Val(D))) / 4
     M = max(u, lo..., hi...)
     m = min(u, lo..., hi...)
-    φ = S > 0 ? min(one(u), (M - u) / S, (u - m) / S) : one(u)
+    φ = S > eps(zero(S)) ? min(one(u), (M - u) / S, (u - m) / S) : one(u)
     return u + φ * Δ + zero(u) * (M - m)
 end
 
@@ -517,10 +519,12 @@ turned_member(::Nothing, col::Integer) = throw(ArgumentError(
 # arguments instead was allocated at every launch. The flat launch drops
 # `singles` for `nothing`, so a device's kernel takes the full sum (see
 # `stencil_sum`); behind the inference barrier the different argument
-# type costs the shaped launch nothing.
+# type costs the shaped launch nothing. `Vararg{Any,M}`, not `args...`, for
+# the reason `launch_by_owner!` gives, and because a compiler that works
+# ahead of time cannot resolve the call otherwise.
 @inline function launch_transfer!(backend, flat::Bool, extents,
                                   dest, src, targetblocks, sourceblocks, srcstarts,
-                                  weights, singles, args...)
+                                  weights, singles, args::Vararg{Any,M}) where {M}
     if flat
         shape, ndrange = launch_shape(true, extents)
         kernel! = Base.inferencebarrier(transfer_kernel!(backend))
@@ -533,7 +537,7 @@ turned_member(::Nothing, col::Integer) = throw(ArgumentError(
     return nothing
 end
 
-run_group!(fs::FieldSet{T,D}, group::TransferGroup{T,D}, backend) where {T,D} =
+run_group!(fs::FieldSet{T,D}, group::TransferGroup{<:Any,D}, backend) where {T,D} =
     run_group!(fs.work, fs.work, group, fs.nvars, backend; tables=fs.tables)
 
 # One phase of the exchange — all the copies and restrictions, or all
@@ -1588,10 +1592,10 @@ function cell_boundary!(fs::FieldSet{T,D}, hook::CellBoundary,
         n == 0 && continue
         blen = batch.boxlen
         with_nodes(plan.nodes) do nodes
-            boundary_kernel!(backend)(fs.work, hook.g, batch.blocks, batch.directions,
-                                      batch.firsts, plan.lows, plan.bases, plan.spacings,
-                                      nodes, Val(D), Val(fs.G), Val(staggers(fs));
-                                      ndrange=(blen..., fs.nvars, n))
+            launch_by_owner!(boundary_kernel!, backend, fs.work, hook.g, batch.blocks,
+                             batch.directions, batch.firsts, plan.lows, plan.bases,
+                             plan.spacings, nodes, Val(D), Val(fs.G), Val(staggers(fs));
+                             ndrange=(blen..., fs.nvars, n))
         end
     end
     synchronize(backend)
@@ -1612,8 +1616,7 @@ function cell_boundary!(fs::FieldSet{T,D}, hook::CellBoundary{<:Relative},
         "CellBoundary(Relative(f)) sets one variable from `f(x)`, but the field set " *
         "has nvars = $(fs.nvars); for several, wrap the function in AllVariables, " *
         "`CellBoundary(Relative(AllVariables(x -> (u1, u2, ...))))`"))
-    return relative_launch!(relative_kernel!(backend), fs, f, schedule, backend, slot,
-                            batches)
+    return relative_launch!(relative_kernel!, fs, f, schedule, backend, slot, batches)
 end
 
 function cell_boundary!(fs::FieldSet{T,D}, hook::CellBoundary{<:Relative{<:AllVariables}},
@@ -1623,11 +1626,11 @@ function cell_boundary!(fs::FieldSet{T,D}, hook::CellBoundary{<:Relative{<:AllVa
     nblocks(fs) == 0 && return nothing
     f = hook.g.f.f
     check_allvariables(f(allvariables_sample(fs)), fs, "boundary hook")
-    return relative_launch!(relative_all_kernel!(backend), fs, f, schedule, backend, slot,
-                            batches, Val(fs.nvars))
+    return relative_launch!(relative_all_kernel!, fs, f, schedule, backend, slot, batches,
+                            Val(fs.nvars))
 end
 
-function relative_launch!(kernel!, fs::FieldSet{T,D}, f, schedule, backend, slot, batches,
+function relative_launch!(kernel, fs::FieldSet{T,D}, f, schedule, backend, slot, batches,
                           nv...) where {T,D}
     plan = schedule.boundaryplan
     for batch in batches
@@ -1635,10 +1638,10 @@ function relative_launch!(kernel!, fs::FieldSet{T,D}, f, schedule, backend, slot
         n = nregions(batch)
         n == 0 && continue
         with_nodes(plan.nodes) do nodes
-            kernel!(fs.work, f, batch.blocks, batch.firsts, batch.clamps, plan.lows,
-                    plan.bases, plan.spacings, nodes, Val(D), Val(fs.G),
-                    Val(staggers(fs)), nv...;
-                    ndrange=(batch.boxlen..., n))
+            launch_by_owner!(kernel, backend, fs.work, f, batch.blocks, batch.firsts,
+                             batch.clamps, plan.lows, plan.bases, plan.spacings, nodes,
+                             Val(D), Val(fs.G), Val(staggers(fs)), nv...;
+                             ndrange=(batch.boxlen..., n))
         end
     end
     synchronize(backend)
@@ -1668,11 +1671,10 @@ function cell_boundary!(fs::FieldSet{T,D}, hook::CellBoundary{<:AllVariables},
         n == 0 && continue
         blen = batch.boxlen
         with_nodes(plan.nodes) do nodes
-            boundary_all_kernel!(backend)(fs.work, g, batch.blocks, batch.directions,
-                                          batch.firsts, plan.lows, plan.bases,
-                                          plan.spacings, nodes, Val(D), Val(fs.G),
-                                          Val(staggers(fs)), Val(fs.nvars);
-                                          ndrange=(blen..., n))
+            launch_by_owner!(boundary_all_kernel!, backend, fs.work, g, batch.blocks,
+                             batch.directions, batch.firsts, plan.lows, plan.bases,
+                             plan.spacings, nodes, Val(D), Val(fs.G), Val(staggers(fs)),
+                             Val(fs.nvars); ndrange=(blen..., n))
         end
     end
     synchronize(backend)
@@ -1689,11 +1691,11 @@ function cell_boundary!(fs::FieldSet{T,D}, hook::CellBoundary{<:WithPatch},
         n = nregions(batch)
         n == 0 && continue
         with_nodes(plan.nodes) do nodes
-            boundary_patch_kernel!(backend)(fs.work, hook.g.f, batch.blocks,
-                                            batch.directions, batch.firsts, plan.lows,
-                                            plan.bases, plan.spacings, plan.patches, nodes,
-                                            Val(D), Val(fs.G), Val(staggers(fs));
-                                            ndrange=(batch.boxlen..., fs.nvars, n))
+            launch_by_owner!(boundary_patch_kernel!, backend, fs.work, hook.g.f,
+                             batch.blocks, batch.directions, batch.firsts, plan.lows,
+                             plan.bases, plan.spacings, plan.patches, nodes, Val(D),
+                             Val(fs.G), Val(staggers(fs));
+                             ndrange=(batch.boxlen..., fs.nvars, n))
         end
     end
     synchronize(backend)
@@ -1713,11 +1715,11 @@ function cell_boundary!(fs::FieldSet{T,D}, hook::CellBoundary{<:WithPatch{<:AllV
         n = nregions(batch)
         n == 0 && continue
         with_nodes(plan.nodes) do nodes
-            boundary_patch_all_kernel!(backend)(fs.work, g, batch.blocks, batch.directions,
-                                                batch.firsts, plan.lows, plan.bases,
-                                                plan.spacings, plan.patches, nodes, Val(D),
-                                                Val(fs.G), Val(staggers(fs)), Val(fs.nvars);
-                                                ndrange=(batch.boxlen..., n))
+            launch_by_owner!(boundary_patch_all_kernel!, backend, fs.work, g, batch.blocks,
+                             batch.directions, batch.firsts, plan.lows, plan.bases,
+                             plan.spacings, plan.patches, nodes, Val(D), Val(fs.G),
+                             Val(staggers(fs)), Val(fs.nvars);
+                             ndrange=(batch.boxlen..., n))
         end
     end
     synchronize(backend)
@@ -2234,7 +2236,7 @@ end
 # As for `fill_ghosts!`: the transfer accumulates in `eltype(dest)`.
 check_unify(fs::FieldSet{T}, schedule::UnifySchedule{S}) where {T,S} =
     throw(ArgumentError(
-        "the field set stores $T but this unify schedule carries $S weights; build " *
+        "the field set stores $T but this unify schedule was built for $S; build " *
         "the schedule from the field set itself, `UnifySchedule(fs)`"))
 
 check_unify_tuple(sets, schedules) =
@@ -2306,16 +2308,17 @@ function check_fill(fs::FieldSet{T,D}, schedule::GhostSchedule{T,D}) where {T,D}
     return backend
 end
 
-# The element types have to agree exactly — the transfer accumulates in
-# `eltype(dest)` and reads the weights straight out of the stencils, so a
-# mismatch would silently promote in the innermost loop. Caught here with
+# The element types have to agree exactly — the schedule's message buffers
+# are in its `T` and its weights in `floattype(T)`, while the transfer
+# accumulates in `eltype(dest)`, so a mismatch would convert every message
+# or promote in the innermost loop. Caught here with
 # a reason rather than left to a `MethodError`, since the two types are
 # chosen at two different call sites.
 fill_ghosts!(fs::FieldSet{T}, schedule::GhostSchedule{S};
              boundary=nothing) where {T,S} = check_fill(fs, schedule)
 function check_fill(fs::FieldSet{T}, schedule::GhostSchedule{S}) where {T,S}
     throw(ArgumentError(
-        "the field set stores $T but this schedule carries $S weights; build " *
+        "the field set stores $T but this schedule was built for $S; build " *
         "the schedule with `GhostSchedule(forest, operators; T=$T)`, or let " *
         "both default to the forest's floattype"))
 end

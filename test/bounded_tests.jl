@@ -7,6 +7,8 @@
 # cell lies in and which side of it — never the schedule's stencils or
 # the kernel's way of reading the child's side off them.
 
+import ForwardDiff
+
 # The formula, independently of the kernel: the bounded child of the
 # coarse cell `I` of the periodic coarse grid `U` on sides `σ`, with the
 # monotonized central slope written out as the smallest of three
@@ -266,6 +268,50 @@ end
         worst = max(worst, abs(blockview(fs, b, 1)[idx] - bounded_child(U, I, σ)))
     end
     @test worst < 1e-6
+end
+
+@testset "Derivatives pass through the bounded prolongation, flat data included: D=$D" for
+        D in (1, 2, 3)
+    # ForwardDiff orders dual numbers by their derivatives where their
+    # values are equal, so on flat data whose derivatives are not flat the
+    # scaling `φ` was formed as 0/0, and the ghost was NaN in its value too
+    # (eschnett/TreeAMR.jl#84). The values are exactly one here, so that
+    # the case does not depend on a rounding.
+    N = 4
+    n, h = 2N, 1 / N
+    Dual2 = ForwardDiff.Dual{Nothing,Float64,2}
+    dual(v, a, b) = ForwardDiff.Dual{Nothing}(v, a, b)
+    mesh() = Forest(ntuple(_ -> 2, D); N=N, periodic=ntuple(_ -> true, D),
+                    extents=ntuple(_ -> (0.0, 2.0), D))
+    defined(x) = isfinite(ForwardDiff.value(x)) && all(isfinite, ForwardDiff.partials(x))
+    # A position comes in the field set's element type, here a dual number.
+    plain(x) = ForwardDiff.value.(x)
+
+    forest = mesh()
+    refine!(forest, first(forest.leaves))
+    balance!(forest)
+    @test maxlevel(forest) == 1
+    fs = FieldSet{Dual2}(forest, 1; G=1)
+    fill_on_host!((x, v) -> dual(1.0, sum(plain(x)), -plain(x)[1]^2), fs)
+    fill_ghosts!(fs, GhostSchedule(fs, BOUNDED))
+    @test all(defined, fs.work)
+    @test all(x -> ForwardDiff.value(x) == 1, fs.work)
+
+    # Where the data are not flat, the derivatives are the formula's.
+    rng = MersenneTwister(80 + D)
+    U = [dual(rand(rng), rand(rng), rand(rng)) for _ in CartesianIndices(ntuple(_ -> n, D))]
+    forest = mesh()
+    fs = FieldSet{Dual2}(forest, 1; G=1)
+    fill_on_host!((x, v) -> U[coarse_cell(plain(x), h, n)[1]], fs)
+    @test regrid!(forest, fs => GhostSchedule(fs, BOUNDED);
+                  flags=fill(Refine, nleaves(forest)))
+    worst = 0.0
+    for b in 1:nblocks(fs), idx in CartesianIndices(ntuple(_ -> 2:(N + 1), D))
+        I, σ = coarse_cell(plain(coordinates(fs, b, Tuple(idx))), h, n)
+        δ = blockview(fs, b, 1)[idx] - bounded_child(U, I, σ)
+        worst = max(worst, abs(ForwardDiff.value(δ)), maximum(abs, ForwardDiff.partials(δ)))
+    end
+    @test worst < 1e-12
 end
 
 # --- Bounded point values (AMR-10) ------------------------------------------

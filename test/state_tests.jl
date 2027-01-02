@@ -298,7 +298,7 @@ end
     @test total_mass(fs) === sum(weighted)
 end
 
-@testset "Several field sets share one state vector, segment by segment: D=$D" for
+@tier_each (D == 3 ? :gate : :quick) @testset "Several field sets share one state vector, segment by segment: D=$D" for
         D in (1, 2, 3)
     # Constrained-transport MHD hands the integrator cell-centered hydro
     # variables and staggered fields as one vector. A segment laid out in

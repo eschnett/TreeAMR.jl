@@ -130,7 +130,7 @@ end
 # posted into them, as a new stage buffer is (`new_stagebuffer`): an
 # allocation on a device is ordered on its stream, and MPI writes outside
 # it.
-function glue_buffers!(plan::GluePlan{T}, backend, comm, nv::Int) where {T}
+function glue_buffers!(plan::GluePlan, ::Type{T}, backend, comm, nv::Int) where {T}
     bufs = plan.buffers::GlueBuffers
     nsend, nrecv = length(plan.sendsource) * nv, length(plan.recvtarget) * nv
     if bufs.send === nothing || length(bufs.send) != nsend || length(bufs.recv) != nrecv
@@ -831,7 +831,7 @@ end
 # copied in. Its sends are waited for here, so that the fill's other
 # stages see nothing of this one; every rank posts its receives before it
 # waits, so the wait cannot deadlock.
-function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{T,D}, backend, comm;
+function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{<:Any,D}, backend, comm;
                    maptables=fs.tables) where {T,D}
     isempty(plan) && return nothing
     tables = plan.device === nothing ? plan : plan.device
@@ -852,10 +852,10 @@ function run_glue_stage!(fs::FieldSet, plan, backend, comm; tables=fs.tables)
     return nothing
 end
 
-function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{T,D}, tables, backend,
+function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{<:Any,D}, tables, backend,
                    comm; maptables=fs.tables) where {T,D}
     nv = fs.nvars
-    bufs = glue_buffers!(plan, backend, comm, nv)
+    bufs = glue_buffers!(plan, T, backend, comm, nv)
     recvs = Any[]
     for (peer, r) in zip(plan.recvpeers, segment_ranges(plan.recvcounts, nv))
         push!(recvs, irecv(comm, view(bufs.wirerecv, r), peer, GLUE_TAG))
@@ -874,7 +874,7 @@ function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{T,D}, tables, backend,
                              runs.order, runs.start, plan.sendsource, plan.sendfirst,
                              plan.sendwidth, plan.sendweights, plan.sendfold, factors,
                              vars, nv, Val(F), Val(D), Val(plan.k);
-                             ndrange=(runs.longest, nb))
+                             ndrange=(runs.longest, nb), whole=false)
         else
             glue_pack_kernel!(backend)(bufs.send, fs.work, tables.sendsource,
                                        tables.sendfirst, tables.sendwidth,
@@ -894,7 +894,7 @@ function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{T,D}, tables, backend,
             launch_by_owner!(glue_owner_kernel!, backend, fs.work, runs.order, runs.start,
                              plan.target, plan.index, plan.source, plan.first, plan.width,
                              plan.weights, plan.fold, factors, vars, nv, Val(F), Val(D),
-                             Val(plan.k); ndrange=(runs.longest, nb))
+                             Val(plan.k); ndrange=(runs.longest, nb), whole=false)
         else
             glue_kernel!(backend)(fs.work, tables.target, tables.index, tables.source,
                                   tables.first, tables.width, tables.weights, tables.fold,
@@ -909,7 +909,7 @@ function run_glue!(fs::FieldSet{T,D}, plan::GluePlan{T,D}, tables, backend,
             runs = plan.recvruns
             launch_by_owner!(glue_owner_unpack_kernel!, backend, fs.work, bufs.recv,
                              runs.order, runs.start, plan.recvtarget, plan.recvindex, nv,
-                             Val(D); ndrange=(runs.longest, nb))
+                             Val(D); ndrange=(runs.longest, nb), whole=false)
         else
             glue_unpack_kernel!(backend)(fs.work, bufs.recv, tables.recvtarget,
                                          tables.recvindex, nv, Val(D);
@@ -1026,9 +1026,10 @@ mutable struct MeanBuffers
     recv::Any
     wiresend::Any
     wirerecv::Any
+    nofactors::Any         # what stands in for a set's factors, unread
     nvars::Int
 end
-MeanBuffers() = MeanBuffers(nothing, nothing, nothing, nothing, nothing, 0)
+MeanBuffers() = MeanBuffers(nothing, nothing, nothing, nothing, nothing, nothing, 0)
 
 struct GlueMeans{MP}
     targets::MP            # the members of this rank's within-patch primaries
@@ -1271,6 +1272,7 @@ function mean_buffers!(g::GlueMeans, ::Type{T}, backend, comm, nv::Int) where {T
         bufs.means = allocate(backend, T, (nv, length(g.targets)))
         bufs.send = allocate(backend, T, (nv, ns))
         bufs.recv = allocate(backend, T, (nv, nr))
+        bufs.nofactors = allocate(backend, floattype(T), (1, 1))
         staged = hoststaging(comm, vec(bufs.send))
         bufs.wiresend = staged ? Vector{T}(undef, nv * ns) : vec(bufs.send)
         bufs.wirerecv = staged ? Vector{T}(undef, nv * nr) : vec(bufs.recv)
@@ -1289,9 +1291,9 @@ end
 # through — across a turned entry (M21) or a glue that turns the chart
 # axes (M25); what is sent is packed as stored, the receiver turning it.
 # Over a forest that applies no map but the identity, tables of the right
-# types stand in for them, unread: the means buffer for the factors, and
-# the points' own member columns, `Int32` like a variable table, for the
-# variables. A stand-in of another element type would compile the kernel's
+# types stand in for them, unread: a matrix of one number for the factors,
+# and the points' own member columns, `Int32` like a variable table, for
+# the variables. A stand-in of another element type would compile the kernel's
 # `Int` of a variable as a float conversion, whose `InexactError` boxes its
 # value: a device allocation on the throwing branch, which AMDGPU reports as
 # a malloc hostcall (`CODE.md`, "Rules that span several files", *One
@@ -1305,7 +1307,7 @@ function run_glue_means!(arrays::Tuple, nv::Integer, g::GlueMeans, backend, comm
         push!(recvs, irecv(comm, view(bufs.wirerecv, r), peer, GLUE_MEAN_TAG))
     end
     sends = Any[]
-    dummy = bufs.means
+    dummy = bufs.nofactors
     factors = map(t -> t === nothing ? dummy : t.factors, tables)
     vars = map(t -> t === nothing ? g.targets.mc : t.vars, tables)
     dummies = map(_ -> dummy, tables)

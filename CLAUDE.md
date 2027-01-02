@@ -96,8 +96,8 @@ at a time; it waits for the lock and says who holds it.
 
 **Before opening a pull request, run the local run**: the quick tier, in
 three processes of one thread, then the thread-independence and MPI
-comparisons (7 min measured while the laptop was busy with other work;
-the budget is 5). `JULIA_NUM_PRECOMPILE_TASKS=3` keeps
+comparisons (5 min 7 s measured while the laptop was busy with other
+work; the budget is 5). `JULIA_NUM_PRECOMPILE_TASKS=3` keeps
 precompilation, which the runner cannot bound, to the same three cores:
 
 ```bash
@@ -167,6 +167,14 @@ through `[sources]`:
 
 ```bash
 julia --project=test test/runtests.jl regrid_tests
+```
+
+TreeAMR as a WebAssembly module, a job of CI.yml's schedule of its own
+(`CODE.md`, "Tests", *CI and coverage*), on x86-64 Linux with the Julia
+that job names:
+
+```bash
+julia +1.13.5 -t 4 --project=test/wasm test/wasm/runtests.jl
 ```
 
 The MPI tests (M7) are part of `Pkg.test`: `test/mpi_tests.jl` launches
@@ -275,6 +283,11 @@ also prints allocation and GC cost per call for the per-evaluation path:
 ```bash
 TREEAMR_BENCH_N=32 TREEAMR_BENCH_ROOTS=8 bench/scan.sh 1 2 4 8
 ```
+
+`TREEAMR_BENCH_KERNELS=julia` has `bench/threads.jl` run the kernels as
+plain Julia loops in place of PoCL (`bench/julia_kernels.jl`, a
+demonstration); `jobs/julia-kernels.toml` compares the two ("The CPU
+backend" in `CODE.md`).
 
 `bench/symmetry_numa.sh` is the SLURM job behind the NUMA measurement in
 `CODE.md` ("Where the 64-thread efficiency goes"): the same benchmark as
@@ -477,6 +490,14 @@ the one that says why.
   range, no capture of a non-bits value, no allocation — and an explicit
   CPU workgroup goes through `launch_by_slab!`, which retries under a
   kernel's own cap ("The CPU backend" in `CODE.md`).
+- **A kernel that calls an application's function is launched through
+  `launch_by_owner!`**, whose workgroup tiles the block: under PoCL the
+  last bit of a `cos` depends on the workgroup, and a bare launch's
+  follows the thread count ("The CPU backend").
+- **A method that passes on `args...` or a callback is specialized on
+  it** (`Vararg{Any,N}`, `f::F`, `@noinline` for a check that asks
+  `promote_op`): a program compiled ahead of time has no compiler
+  ("Rules that span several files").
 - **Phased ghost fill**: the boundary hook runs *between* the phases,
   not last; the relative hook's regions run after the stage that fills
   what they read ("Ghost filling"). Prolongation levels run as groups
@@ -533,6 +554,9 @@ the one that says why.
 - **No subcycling**, and **a regrid moves a block by at most one
   level**; after `regrid!` callers rebuild the schedule and `reinit!`
   ("Regridding").
+- **Only stored values are in a set's element type `T`** (M28): weights,
+  factors, positions and points are in `floattype(T)`, buffers and
+  accumulators in `T` ("Precision").
 - **KernelAbstractions from the start.** Don't write plain nested loops
   for cell work in `src/`; host-side driver logic stays ordinary Julia,
   threaded via `threading.jl`.
@@ -624,10 +648,10 @@ the one that says why.
   says `julia = "1.13"`, the floor of every Tree* package, so 1.13
   features are fine and no 1.14 ones. A pull request and a push to
   `main` run the quick tier on Linux, bounds checks forced, in two jobs;
-  the gate tier, macOS (arm64) and coverage run on a schedule, daily
-  when `main` changed and every Monday, and Markdown-only changes run
-  nothing (`CODE.md`, "Tests"). So **run the local run before opening a
-  pull request**, which is the arm64 run the pull request does not get,
+  the gate tier and coverage run on a schedule, on Linux too, daily when
+  `main` changed and every Monday, and Markdown-only changes run nothing
+  (`CODE.md`, "Tests"). So **run the local run before opening a pull
+  request**, which is the only arm64 and macOS run there is,
   **and the gate before it is merged** ("Commands").
 - The `[sources]` entries in `test/Project.toml` and `docs/Project.toml`
   are committed and meant to be. Do not `Pkg.develop` TreeAMR into

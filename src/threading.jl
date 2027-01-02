@@ -158,11 +158,24 @@ function innermost_error(err)
 end
 
 """
-    launch_by_owner!(kernel, backend, args...; ndrange, workgroupsize=nothing)
+    launch_by_owner!(kernel, backend, args...; ndrange, workgroupsize=nothing, whole=true)
 
 Launch the KernelAbstractions `kernel` over a block-shaped `ndrange`,
 whose last axis is the block index, so that on the CPU every block runs
-on the thread that owns it (see [`threadchunks`](@ref)).
+on the thread that owns it (see [`threadchunks`](@ref)). The last axis may
+be another index of equal pieces, such as the regions of a boundary
+batch; the pieces then run on no particular thread.
+
+Every kernel that calls an application's function goes through here,
+since on the CPU the workgroup follows from the shape of one block alone
+and divides it: no launch has a partial workgroup, and none is sized by
+the thread count, on either of which the last bit of a `cos` depends
+under PoCL ("The CPU backend" in `CODE.md`). Nor is a workgroup two rows
+deep, a shape in which PoCL does not finish compiling a heavy kernel.
+`whole=false` is for the
+package's own kernels that only copy, add and multiply, which give the
+same bits however they are split: they take the largest workgroup that
+fits, the block's last one partial.
 
 A device backend is launched as it always was without a
 `workgroupsize`. With one, the kernel is built for that workgroup,
@@ -184,8 +197,12 @@ other way M18 measured, a `@threads :static` loop launching each owner's
 range, was slower at full occupancy and needs a kernel to avoid
 `@index(Global, Linear)` (M18 in `PLAN.md`).
 """
-function launch_by_owner!(kernel, backend::Backend, args...; ndrange,
-                          workgroupsize=nothing)
+function launch_by_owner!(kernel, backend::Backend, args::Vararg{Any,N}; ndrange,
+                          workgroupsize=nothing, whole::Bool=true) where {N}
+    # `Vararg{Any,N}`, not `args...`: a method that only passes its arguments
+    # on is not specialized on a plain `args...`, and each launch would then
+    # dispatch dynamically (0.6 µs and 400 bytes on the boundary hooks).
+    #
     # A rank without blocks (M7) launches nothing.
     any(iszero, ndrange) && return nothing
     # Without a size the call is the one it always was, so a caller that
@@ -200,9 +217,10 @@ function launch_by_owner!(kernel, backend::Backend, args...; ndrange,
     return nothing
 end
 
-function launch_by_owner!(kernel, backend::CPU, args...; ndrange, workgroupsize=nothing)
+function launch_by_owner!(kernel, backend::CPU, args::Vararg{Any,N}; ndrange,
+                          workgroupsize=nothing, whole::Bool=true) where {N}
     any(iszero, ndrange) && return nothing
-    launch_by_slab!(kernel(backend), args...; ndrange=ndrange)
+    launch_by_slab!(kernel(backend), ndrange, args, whole)
     return nothing
 end
 
@@ -231,28 +249,26 @@ function owner_foreach(f, n::Integer)
     return nothing
 end
 
-# A CPU launch of the kernel object `k` over `ndrange` whose workgroup is
-# the leading slab of `front(ndrange)` that fits the kernel's cap
-# (`owner_workgroup`): a block per workgroup, for a launch by owner.
+# A CPU launch of the kernel object `k` over `ndrange` with the arguments
+# `args`, whose workgroup is a leading slab of `front(ndrange)` that fits the
+# kernel's cap, and divides it if `whole` (`owner_workgroup`): a block per
+# workgroup, or several workgroups per block, for a launch by owner.
 #
 # PoCL's cap is the kernel's own (lower where it estimates more stack, and
 # bounds-checked), which KernelAbstractions gives only through internal
 # functions; so a launch over it is retried with half as many work-items,
 # and the cap that worked is kept for the kernel's type.
-function launch_by_slab!(k, args...; ndrange)
-    cap = kernel_cap(k)
-    while true
-        wg = (owner_workgroup(Base.front(ndrange), cap)..., 1)
-        try
-            k(args...; ndrange=ndrange, workgroupsize=wg)
-            return nothing
-        catch err
-            (err isa ArgumentError && occursin("Work-group size", err.msg) && cap > 1) ||
-                rethrow()
-            cap = max(prod(wg) ÷ 2, 1)
-            remember_cap!(k, cap)
-        end
+function launch_by_slab!(k::K, ndrange::R, args::A, whole::Bool) where {K,R<:Tuple,A<:Tuple}
+    wg = (owner_workgroup(Base.front(ndrange), kernel_cap(k), whole)..., 1)
+    try
+        k(args...; ndrange=ndrange, workgroupsize=wg)
+    catch err
+        (err isa ArgumentError && occursin("Work-group size", err.msg) && prod(wg) > 1) ||
+            rethrow()
+        remember_cap!(k, prod(wg) ÷ 2)
+        launch_by_slab!(k, ndrange, args, whole)
     end
+    return nothing
 end
 
 # The caps PoCL refused a launch over, by kernel type: read without a lock
@@ -295,15 +311,46 @@ function remember_cap!(k, cap::Int)
     return nothing
 end
 
-# The largest leading slab of a block of extents `front` with at most
-# `cap` items: whole axes from the first while they fit, then as much of
-# the next as fits, then 1. The block itself whenever it fits.
-owner_workgroup(front::Tuple, cap::Integer) = _owner_workgroup(front, Int(cap))
-_owner_workgroup(::Tuple{}, room::Int) = ()
-function _owner_workgroup(front::Tuple, room::Int)
+# The leading slab of a block of extents `front` that one workgroup takes, of
+# at most `cap` items: whole axes from the first while they fit, then as much
+# of the next as fits, or if `whole` the largest *divisor* of it that fits,
+# then 1. The block itself whenever it fits.
+#
+# A divisor, for the kernels that call an application's function, so that
+# the slabs tile the block and no workgroup is partial.
+# KernelAbstractions compiles a kernel twice for PoCL, bounds-checked for
+# partial workgroups and unchecked for whole ones, and runs the first launch
+# that has a partial one checked throughout. The two may be vectorized
+# differently, and PoCL's vector `cos` is not its scalar one to the last bit,
+# so a kernel's first launch would differ from its later ones. The price is
+# a smaller workgroup where the extent has no large divisor (17 items for a
+# `17³` block, not 51), and single work-items for a first axis whose extent
+# is a prime over the cap.
+#
+# And never a slab whose last extent over 1 is 2, for the same kernels: PoCL
+# then has two copies of a heavy kernel's body side by side, on which LLVM's
+# SLP vectorizer does not finish (TreeGRRMHD's initial state from a tabulated
+# equation of state: not within a two-hour job at 20×2, in 2 to 3 minutes at
+# 20×1, 20×3 or 20×4). An extent of 2 before a longer one is harmless. "The CPU backend" in
+# `CODE.md` has the shapes measured.
+owner_workgroup(front::Tuple, cap::Integer, whole::Bool) =
+    _owner_workgroup(front, Int(cap), whole)
+_owner_workgroup(::Tuple{}, room::Int, whole::Bool) = ()
+function _owner_workgroup(front::Tuple, room::Int, whole::Bool)
     n = Int(first(front))
-    m = clamp(room, 1, n)
-    return (m, _owner_workgroup(Base.tail(front), m == n ? room ÷ m : 1)...)
+    m = whole ? largest_divisor(n, room) : min(n, room)
+    rest = _owner_workgroup(Base.tail(front), m == n ? room ÷ m : 1, whole)
+    whole && m == 2 && all(isone, rest) && (m = 1)
+    return (m, rest...)
+end
+
+# The largest divisor of `n ≥ 1` that is at most `room ≥ 1`.
+function largest_divisor(n::Int, room::Int)
+    m = min(n, room)
+    while n % m != 0
+        m -= 1
+    end
+    return m
 end
 
 # A launch flattened to one axis on a device, for the copy kernels.
@@ -387,10 +434,11 @@ launch_shape(flat::Bool, extents::Tuple) =
 # ndrange, block index last. A shaped launch goes by owner as it is; a flat
 # one on the CPU, which only the suite asks for, takes KernelAbstractions'
 # default workgroup, not by owner.
-function launch_positional!(kernel, backend::Backend, args...; extents::Tuple,
-                            flat::Bool=flatlaunch(backend))
+function launch_positional!(kernel, backend::Backend, args::Vararg{Any,N}; extents::Tuple,
+                            flat::Bool=flatlaunch(backend)) where {N}
     any(iszero, extents) && return nothing          # a rank without blocks (M7)
-    flat || return launch_by_owner!(kernel, backend, nothing, args...; ndrange=extents)
+    flat || return launch_by_owner!(kernel, backend, nothing, args...; ndrange=extents,
+                                     whole=false)
     # The flat launch's shape is `Int32` or `Int` by the launch's size, and
     # on the CPU the flat launch runs only in the suite: hidden from
     # inference, so that a call site is compiled for the launch it makes,

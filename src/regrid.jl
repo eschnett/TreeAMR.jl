@@ -127,6 +127,11 @@ end
     his[l, b] = hi
 end
 
+# The kernel takes its linear index, one for each lane of each block: flat on
+# a device, which would divide for a shaped one, and by block on the CPU.
+lanes_ndrange(::Backend, W, n) = W * n
+lanes_ndrange(::CPU, W, n) = (W, n)
+
 @kernel function firing_fold_kernel!(counts, los, his, @Const(lcounts), @Const(llos),
                                      @Const(lhis), ::Val{D}, ::Val{W}) where {D,W}
     b = @index(Global)
@@ -208,14 +213,16 @@ function firing_boxes(fires, fs::FieldSet{T,D}) where {T,D}
     counts = allocate(backend, Int32, (n,))
     los = allocate(backend, NTuple{D,Int32}, (n,))
     his = allocate(backend, NTuple{D,Int32}, (n,))
-    lows = todevice(backend, block_lows(forest, T))
+    lows = todevice(backend, block_lows(forest, floattype(T)))
     bases = todevice(backend, block_bases(forest))
-    spacings = todevice(backend, block_spacings(forest, T))
-    with_nodes(backend, T, fs.P) do nodes
-        firing_lanes_kernel!(backend)(lcounts, llos, lhis, fs.work, fires, lows, bases,
-                                      spacings, nodes, Val(D), Val(fs.G),
-                                      Val(staggers(fs)), Val(forest.N), Val(W);
-                                      ndrange=W * n)
+    spacings = todevice(backend, block_spacings(forest, floattype(T)))
+    with_nodes(backend, floattype(T), fs.P) do nodes
+        # `fires` is the application's, so on the CPU the lanes go in workgroups
+        # that depend on neither the thread count nor the number of blocks.
+        launch_by_owner!(firing_lanes_kernel!, backend, lcounts, llos, lhis, fs.work,
+                         fires, lows, bases, spacings, nodes, Val(D), Val(fs.G),
+                         Val(staggers(fs)), Val(forest.N), Val(W);
+                         ndrange=lanes_ndrange(backend, W, n))
     end
     firing_fold_kernel!(backend)(counts, los, his, lcounts, llos, lhis, Val(D), Val(W);
                                  ndrange=n)
@@ -763,24 +770,24 @@ function regrid_stage(::Type{T}, N::Int, G::NTuple{D,Int}, c::NTuple{D,Int},
     # prolongation makes, and the parent a point-value restriction
     # interpolates.
     bounded(key) = boundedmode(operators, key.kind, key.mirror, c)
-    build1(key) = ntuple(d -> kind_stencil(T, N, G[d], c[d], key.kind, 0, key.offset[d],
-                                           operators, bounded(key); P=P, regrid=true),
-                          D)
+    build1(key) = ntuple(d -> kind_stencil(floattype(T), N, G[d], c[d], key.kind, 0,
+                                           key.offset[d], operators, bounded(key);
+                                           P=P, regrid=true), D)
     built = Dict{GroupKey{D},Any}()
     stencils(key) = get!(() -> build1(key), built, key)
 
     serial = oldrange == 1:nold && newrange == 1:nnew
     local_, sent, received = serial ? (pairs, nothing, nothing) :
                              split_regrid(pairs, oldrange, newrange)
-    GRP = grouptype(backend, T, Val(D))
-    locals = GRP[todevice(backend, TransferGroup{T,D}(key.kind, stencils(key), targets,
-                                                      sources, 1, 0, identity_axes(Val(D)),
-                                                      bounded(key)))
+    GRP = grouptype(backend, floattype(T), Val(D))
+    locals = GRP[todevice(backend, TransferGroup{floattype(T),D}(
+                     key.kind, stencils(key), targets, sources, 1, 0,
+                     identity_axes(Val(D)), bounded(key)))
                  for (key, (targets, sources)) in local_]
     ST = stagetype(backend, T, Val(D))
     remote = serial ? nothing :
-             remote_stage(remotetype(ST), T, backend, sent, received, stencils, key -> 1;
-                          targetowner=newowner, sourceowner=oldowner,
+             remote_stage(remotetype(ST), floattype(T), backend, sent, received, stencils,
+                          key -> 1; targetowner=newowner, sourceowner=oldowner,
                           targetrange=newrange, sourcerange=oldrange, bounded=bounded)
     return ST(REGRID_TAG, locals, remote)
 end
@@ -912,7 +919,8 @@ function regrid_kept_stage(::Type{T}, view::Forest{D}, G::NTuple{D,Int},
                            newrange::UnitRange{Int}, nnew::Int, newowner) where {T,D}
     N = view.N
     built = Dict{GroupKey{D},Any}()
-    stencils(key) = get!(() -> ntuple(d -> copy_stencil(T, N, G[d], c[d], key.direction[d];
+    stencils(key) = get!(() -> ntuple(d -> copy_stencil(floattype(T), N, G[d], c[d],
+                                                        key.direction[d];
                                                         span=key.span[d]), D),
                          built, key)
     # Across a rotating seam, the turn's column and axis map (M12), the
@@ -922,16 +930,15 @@ function regrid_kept_stage(::Type{T}, view::Forest{D}, G::NTuple{D,Int},
     serial = newrange == 1:nnew
     local_, sent, received = serial ? (pairs, nothing, nothing) :
                              split_regrid(pairs, newrange, newrange)
-    GRP = grouptype(backend, T, Val(D))
-    locals = GRP[todevice(backend, TransferGroup{T,D}(:copy, stencils(key), targets,
-                                                      sources, mapcolof(key),
-                                                      key.orientation,
-                                                      group_axes(view, key), UNBOUNDED))
+    GRP = grouptype(backend, floattype(T), Val(D))
+    locals = GRP[todevice(backend, TransferGroup{floattype(T),D}(
+                     :copy, stencils(key), targets, sources, mapcolof(key),
+                     key.orientation, group_axes(view, key), UNBOUNDED))
                  for (key, (targets, sources)) in local_]
     ST = stagetype(backend, T, Val(D))
     remote = serial ? nothing :
-             remote_stage(remotetype(ST), T, backend, sent, received, stencils, mapcolof;
-                          targetowner=newowner, sourceowner=newowner,
+             remote_stage(remotetype(ST), floattype(T), backend, sent, received, stencils,
+                          mapcolof; targetowner=newowner, sourceowner=newowner,
                           targetrange=newrange, sourcerange=newrange,
                           axesof=key -> group_axes(view, key), bounded=key -> UNBOUNDED)
     return ST(REGRID_KEPT_TAG, locals, remote)
@@ -1256,8 +1263,8 @@ function check_regrid_set!(layout, forest::Forest, fs::FieldSet, sched)
     # What `fill_ghosts!` would refuse further down, refused here,
     # where the refusal is agreed between the ranks.
     eltype(fs.work) == scheduletype(sched) || throw(ArgumentError(
-        "the field set stores $(eltype(fs.work)) but its schedule carries " *
-        "$(scheduletype(sched)) weights; pair each field set with its own schedule"))
+        "the field set stores $(eltype(fs.work)) but its schedule was built for " *
+        "$(scheduletype(sched)); pair each field set with its own schedule"))
     samebackend(backend, sched.backend) || throw(ArgumentError(
         "the field set lives on $(nameof(typeof(backend))) but its schedule was " *
         "built for $(nameof(typeof(sched.backend))); pair each field set with its " *
@@ -1919,6 +1926,8 @@ The volume integral of one variable over the domain — `Σ hᴰ u` over
 every interior cell, with each block weighted by its own cell volume.
 For an element-centered set (M16) it is the Gauss–Lobatto quadrature,
 each node weighted by the tensor product of `(P+1)ŵᵢ/2` times `hᴰ`.
+It is a value of the set's own type: complex for a complex set, a vector
+for a set of vectors.
 
 What [`regrid!`](@ref) does to this depends on the operator family:
 
@@ -1941,25 +1950,25 @@ What [`regrid!`](@ref) does to this depends on the operator family:
 """
 function total_mass(fs::FieldSet{T,D}, var::Integer=1) where {T,D}
     forest = fs.forest
-    R = float(real(T))
+    S = sumtype(T)
     # A volume-weighted `mesh_mapreduce`: one value per block, scaled by
     # its cell volume and summed on the host, so on the CPU the answer
     # does not move when the thread count does (M5). That exactness is
     # how it is written, not what is promised: a sum is guaranteed to
     # roundoff only, and the suite asserts exactly that on a device,
     # where the lanes split the cells differently.
-    # `float(real(T))` inline, not the local `R`: see `volume_weighted_norm`.
-    cellvolume(key) = spacing(float(real(T)), forest, key)^D
+    # `realtype(T)` inline, not a local: see `volume_weighted_norm`.
+    cellvolume(key) = spacing(realtype(T), forest, key)^D
     # The trapezoid's weights along a vertex-like dimension (M22).
     any(==(:vertex), fs.centering) &&
-        return combine_blocks(+, zero(R), fs,
-                              trapezoid_quadrature_barrier(identity, R, fs.work, fs, fs.G,
+        return combine_blocks(+, zero(S), fs,
+                              trapezoid_quadrature_barrier(identity, S, fs.work, fs, fs.G,
                                                            _varrange(var, fs.nvars)),
                               cellvolume)
-    fs.P == 0 && return mesh_mapreduce(identity, +, zero(R), fs; vars=var,
+    fs.P == 0 && return mesh_mapreduce(identity, +, zero(S), fs; vars=var,
                                        weight=cellvolume)
     # An element set's nodes are weighted by the GLL quadrature (M16).
     vars = _varrange(var, fs.nvars)
-    values = element_quadrature_barrier(identity, R, fs.work, fs, fs.G, vars)
-    return combine_blocks(+, zero(R), fs, values, cellvolume)
+    values = element_quadrature_barrier(identity, S, fs.work, fs, fs.G, vars)
+    return combine_blocks(+, zero(S), fs, values, cellvolume)
 end

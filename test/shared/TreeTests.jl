@@ -325,14 +325,31 @@ const TIMES = Pair{String,Float64}[]
     timed(f, label)
 
 Run `f()` and record its wall time, compilation included, under `label`.
+In a process that `run_suite` started, the run's log says at once that
+`label` started and, when it ends, how long it took.
 """
 function timed(f, label::AbstractString)
     start = time()
+    report_progress("$label started")
     try
         return f()
     finally
-        push!(TIMES, String(label) => time() - start)
+        seconds = time() - start
+        push!(TIMES, String(label) => seconds)
+        report_progress("$label ended after $(round(Int, seconds)) s")
     end
+end
+
+# One line of progress from a process of the suite, under its group's
+# label, for the parent to copy into the log (`follow_progress`). The
+# process's own output reaches the log only when it ends, so a run killed
+# at its time limit would otherwise not say which file it was in. The
+# processes of a suite append to one file, each line in a single write.
+function report_progress(line)
+    path = get(ENV, "TREE_TEST_PROGRESS", "")
+    isempty(path) && return nothing
+    open(io -> write(io, "$(get(ENV, "TREE_TEST_GROUP", "")): $line\n"), path, "a")
+    return nothing
 end
 
 """
@@ -495,20 +512,65 @@ function pack_groups(files, n)
     return [[files[i].name for i in sort(m)] for m in members if !isempty(m)]
 end
 
+# The `k`th of `n` shares of `files`, by weight, packed as the groups are:
+# how a run that is too much for one CI job is split over several.
+function shard_files(files, (k, n))
+    1 <= k <= n || throw(ArgumentError("a shard is k/n with 1 ≤ k ≤ n, the kth of n " *
+                                       "shares of the test files; got $k/$n"))
+    order = sortperm([f.seconds for f in files]; rev=true, alg=MergeSort)
+    loads = zeros(Int, n)
+    owner = zeros(Int, length(files))
+    for i in order
+        owner[i] = argmin(loads)
+        loads[owner[i]] += files[i].seconds
+    end
+    return files[owner .== k]
+end
+
 # One process running `files`: `script <files…>` with this process's flags
 # (`Base.julia_cmd()` carries `--check-bounds` and `--code-coverage` but
 # not the threads), its project and `threads` threads. Its output goes to
 # a file the child writes directly, so that stdout and stderr interleave
 # as on a terminal. `TREE_TEST_GROUP` is its label, which `report_outcome`
-# prints in place of the package's prefix.
-function start_test_process(script, label, files, threads)
+# prints in place of the package's prefix, and `TREE_TEST_PROGRESS` the
+# file that `report_progress` appends to.
+function start_test_process(script, label, files, threads, progress)
     project = Base.active_project()
     path, io = mktemp()
     counts = "$threads,$(Threads.nthreads(:interactive))"
     julia = `$(Base.julia_cmd()) --threads=$counts --project=$project`
-    cmd = addenv(`$julia $script $files`, "TREE_TEST_GROUP" => label)
+    cmd = addenv(`$julia $script $files`, "TREE_TEST_GROUP" => label,
+                 "TREE_TEST_PROGRESS" => progress)
     proc = run(pipeline(cmd; stdout=io, stderr=io); wait=false)
     return (; label, files, proc, path, io, start=time())
+end
+
+# Held by whoever writes to the log, so that a line of progress does not
+# land inside a group's output.
+const LOG = ReentrantLock()
+
+# Runs `f()` while copying the lines that the suite's processes append to
+# `path` into the log, every `every` seconds and once more at the end.
+function follow_progress(f, path; every=5)
+    copied = 0
+    function copy_new()
+        lock(LOG) do
+            text = open(io -> (seek(io, copied); read(io, String)), path)
+            stop = findlast('\n', text)      # a line still being written waits
+            stop === nothing && return nothing
+            print(SubString(text, 1, stop))
+            flush(stdout)
+            copied += stop                    # in bytes, as `seek` counts
+            return nothing
+        end
+    end
+    timer = Timer(_ -> copy_new(), every; interval=every)
+    try
+        return f()
+    finally
+        close(timer)
+        copy_new()
+    end
 end
 
 # Waits for `jobs`, reporting each as it finishes: its files, its wall
@@ -523,9 +585,11 @@ function collect_test_processes(jobs)
         j = take!(finished)
         close(j.io)
         seconds = round(Int, time() - j.start)
-        println("\n── $(j.label), $seconds s: ", join(j.files, " "))
-        print(read(j.path, String))
-        flush(stdout)          # before the summary's stderr, under `Pkg.test`
+        lock(LOG) do
+            println("\n── $(j.label), $seconds s: ", join(j.files, " "))
+            print(read(j.path, String))
+            flush(stdout)          # before the summary's stderr, under `Pkg.test`
+        end
         rm(j.path; force=true)
         @test success(j.proc)
     end
@@ -539,7 +603,8 @@ Run the suite as `plan` lays it out, each process as `script <files…>`,
 where `script` is the suite's `runtests.jl`, and record in the current
 testset whether each passed. The calling process only starts the others
 and waits: it has loaded neither the package nor the helpers, so it does
-not count against the budget.
+not count against the budget. A process's output is printed when it ends;
+until then the log has a line as each test file starts and ends.
 """
 function run_suite(plan, script::AbstractString)
     (; groups, spawning, beside, threads) = plan
@@ -549,15 +614,21 @@ function run_suite(plan, script::AbstractString)
             process_running(j.proc) && kill(j.proc)
         end
     end
+    progress, io = mktemp()
+    close(io)
     start(label, files) =
-        (push!(running, start_test_process(script, label, files, threads));
+        (push!(running, start_test_process(script, label, files, threads, progress));
          last(running))
-    jobs = [start("Group $i of $(length(groups))", files)
-            for (i, files) in enumerate(groups)]
     label = "The files with subprocesses"
-    beside && push!(jobs, start(label, spawning))
-    collect_test_processes(jobs)
-    !beside && !isempty(spawning) && collect_test_processes([start(label, spawning)])
+    follow_progress(progress) do
+        jobs = [start("Group $i of $(length(groups))", files)
+                for (i, files) in enumerate(groups)]
+        beside && push!(jobs, start(label, spawning))
+        collect_test_processes(jobs)
+        !beside && !isempty(spawning) &&
+            collect_test_processes([start(label, spawning)])
+    end
+    rm(progress; force=true)
     return nothing
 end
 

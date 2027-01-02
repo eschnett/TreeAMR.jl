@@ -238,16 +238,23 @@ finer neighbor spans only `N/2` of this block's cells.
 
 Element type `T` is generic: `Float32` for GPUs, `Float64` on a host,
 or a software type such as a double-`Float32` where no hardware fp64
-exists. It defaults to the forest's own [`floattype`](@ref) `R`, which is
-also the type the geometry is computed in; the two are separate
-parameters only so that a field set may deliberately store something
+exists. It may also be complex, or an `isbits` array of numbers such as
+StaticArrays' `SVector{3,Float64}` (M28): the values are then in `T`, and
+the weights and positions in its real type, [`floattype`](@ref)`(T)`.
+Two things need more than that. Bounded [`Operators`](@ref) compare
+values and are refused unless `T` is real; and a map of the forest, a
+mirror or a turn, multiplies a whole value by one sign, so the components
+of a value must be scalars under it. Store a physical vector as `D`
+variables, declared by `components`. The type defaults to the forest's
+own [`floattype`](@ref) `R`, which is also the type the geometry is
+computed in; the two are separate parameters only so that a field set may deliberately store something
 narrower than its coordinates.
 
 `backend` says where the storage lives, and thereby where every kernel
 over it runs (M6): each one takes its backend from `get_backend(fs.work)`,
 so this one keyword is the whole switch. A [`GhostSchedule`](@ref) used
 with this field set must be built for the same backend. On a device with
-no hardware fp64 a `Float64` field set is rejected here, with a message,
+no hardware fp64 a field set holding `Float64` is rejected here, with a message,
 rather than failing later inside a kernel compilation.
 
 `P` is the polynomial order of an element-centered set (M16;
@@ -794,7 +801,8 @@ function component_tables(::Type{T}, forest::Forest, members::Vector{Vector{Tens
     nvars = length(cs)
     where_ = Dict(c => (m, v) for (m, mc) in enumerate(members) for (v, c) in enumerate(mc))
     haschart = any(ischart, cs)
-    factors = Matrix{T}(undef, nvars, ncol)
+    W = floattype(T)                 # the factors are real (M28)
+    factors = Matrix{W}(undef, nvars, ncol)
     vars = Matrix{Int32}(undef, nvars, ncol)
     member = Vector{Int8}(undef, ncol)
     scaled = Vector{Bool}(undef, ncol)
@@ -806,7 +814,7 @@ function component_tables(::Type{T}, forest::Forest, members::Vector{Vector{Tens
         if length(holders) != 1 || holders[1] == 0
             member[col] = 0
             vars[:, col] .= Int32.(1:nvars)
-            factors[:, col] .= zero(T)
+            factors[:, col] .= zero(W)
             continue
         end
         member[col] = Int8(holders[1])
@@ -817,7 +825,7 @@ function component_tables(::Type{T}, forest::Forest, members::Vector{Vector{Tens
                 σ = act(MapPair(mirror_map(d), mirror_map(m.proj[d])), cs[v])[2]
                 f *= (1 + σ) ÷ 2
             end
-            factors[v, col] = T(f)
+            factors[v, col] = W(f)
             vars[v, col] = Int32(where_[c′][2])
         end
     end
@@ -838,7 +846,8 @@ function keyword_tables(::Type{T}, forest::Forest{D}, parities, nvars::Int, turn
     cat = map_catalogue(forest)
     ncol = length(cat)
     ncol == 1 && return nothing
-    factors = Matrix{T}(undef, nvars, ncol)
+    W = floattype(T)                 # the factors are real (M28)
+    factors = Matrix{W}(undef, nvars, ncol)
     vars = Matrix{Int32}(undef, nvars, ncol)
     member = Vector{Int8}(undef, ncol)
     scaled = Vector{Bool}(undef, ncol)
@@ -850,7 +859,7 @@ function keyword_tables(::Type{T}, forest::Forest{D}, parities, nvars::Int, turn
         if t === nothing
             member[col] = 0
             vars[:, col] .= Int32.(1:nvars)
-            factors[:, col] .= zero(T)
+            factors[:, col] .= zero(W)
             continue
         end
         σ, s, mem = t
@@ -863,7 +872,7 @@ function keyword_tables(::Type{T}, forest::Forest{D}, parities, nvars::Int, turn
                 f *= (mask >> (k - 1)) & 1 == 1 ? σk :
                      (proj >> (k - 1)) & 1 == 1 ? (1 + σk) ÷ 2 : 1
             end
-            factors[v, col] = T(f * s[v])
+            factors[v, col] = W(f * s[v])
             vars[v, col] = Int32(σ[v])
         end
     end
@@ -1522,8 +1531,9 @@ assumed the forest carried `G` and that every dimension was
 cell-centered).
 
 The optional leading `S` is the type the arithmetic is done in, as
-everywhere in `geometry.jl`; it defaults to the field set's own element
-type `T`, which is what [`fill_by_coordinates!`](@ref) and
+everywhere in `geometry.jl`; it defaults to [`floattype`](@ref)`(T)` of
+the field set's own element type `T` — `T` itself where that is real —
+which is what [`fill_by_coordinates!`](@ref) and
 [`boundary_by_coordinates`](@ref) hand their callbacks.
 """
 function coordinates(::Type{S}, fs::FieldSet{T,D}, b::Integer,
@@ -1537,7 +1547,7 @@ function coordinates(::Type{S}, fs::FieldSet{T,D}, b::Integer,
     return ntuple(d -> nodeposition(lo[d], h, B[d], Int(idx[d]) - fs.G[d], c[d], nodes), D)
 end
 coordinates(fs::FieldSet{T,D}, b::Integer, idx::NTuple{D,<:Integer}) where {T,D} =
-    coordinates(T, fs, b, idx)
+    coordinates(floattype(T), fs, b, idx)
 
 """
     AllVariables(f)
@@ -1733,7 +1743,8 @@ Set every **own** point of every block from the callback
 `f(x, v) -> value`, where `x` is that point's position — a cell center,
 a face center, a vertex, an element's Gauss–Lobatto node, whatever this
 field set's centering says (an
-`NTuple{D,T}` in its own element type, see [`coordinates`](@ref)) — and
+`NTuple{D}` in the [`floattype`](@ref) of its element type, see
+[`coordinates`](@ref)) — and
 `v` the variable index — both face planes of a vertex-like dimension
 included, every copy of a shared point at one position bit for bit, so
 that every copy gets the same value. The ghosts are left untouched: they
@@ -1777,10 +1788,10 @@ function fill_by_coordinates!(f, fs::FieldSet{T,D}) where {T,D}
     # runs. This is a setup-frequency call (initial data, and one pass of
     # `adapt_to_initial_data!`), not part of the per-evaluation path, so
     # the upload is not worth caching.
-    lows = todevice(backend, block_lows(forest, T))
+    lows = todevice(backend, block_lows(forest, floattype(T)))
     bases = todevice(backend, block_bases(forest))
-    spacings = todevice(backend, block_spacings(forest, T))
-    with_nodes(backend, T, fs.P) do nodes
+    spacings = todevice(backend, block_spacings(forest, floattype(T)))
+    with_nodes(backend, floattype(T), fs.P) do nodes
         launch_by_owner!(coordinates_kernel!, backend, fs.work, f, lows, bases,
                          spacings, nodes, Val(D), Val(fs.G), Val(staggers(fs));
                          ndrange=(ownextents(fs)..., fs.nvars, nblocks(fs)))
@@ -1796,10 +1807,10 @@ function fill_by_coordinates!(w::AllVariables, fs::FieldSet{T,D}) where {T,D}
     # nothing to fill.
     nblocks(fs) == 0 && return fs
     check_allvariables(w.f(allvariables_sample(fs)), fs, "fill callback")
-    lows = todevice(backend, block_lows(forest, T))
+    lows = todevice(backend, block_lows(forest, floattype(T)))
     bases = todevice(backend, block_bases(forest))
-    spacings = todevice(backend, block_spacings(forest, T))
-    with_nodes(backend, T, fs.P) do nodes
+    spacings = todevice(backend, block_spacings(forest, floattype(T)))
+    with_nodes(backend, floattype(T), fs.P) do nodes
         launch_by_owner!(coordinates_all_kernel!, backend, fs.work, w.f, lows, bases,
                          spacings, nodes, Val(D), Val(fs.G), Val(staggers(fs)),
                          Val(fs.nvars); ndrange=(ownextents(fs)..., nblocks(fs)))
@@ -1811,11 +1822,11 @@ end
 function fill_by_coordinates!(w::WithPatch, fs::FieldSet{T,D}) where {T,D}
     forest = fs.forest
     backend = get_backend(fs.work)
-    lows = todevice(backend, block_lows(forest, T))
+    lows = todevice(backend, block_lows(forest, floattype(T)))
     bases = todevice(backend, block_bases(forest))
-    spacings = todevice(backend, block_spacings(forest, T))
+    spacings = todevice(backend, block_spacings(forest, floattype(T)))
     patches = todevice(backend, block_patches(forest))
-    with_nodes(backend, T, fs.P) do nodes
+    with_nodes(backend, floattype(T), fs.P) do nodes
         launch_by_owner!(coordinates_patch_kernel!, backend, fs.work, w.f, lows, bases,
                          spacings, patches, nodes, Val(D), Val(fs.G), Val(staggers(fs));
                          ndrange=(ownextents(fs)..., fs.nvars, nblocks(fs)))
@@ -1831,11 +1842,11 @@ function fill_by_coordinates!(w::WithPatch{<:AllVariables}, fs::FieldSet{T,D}) w
     f = w.f.f
     check_allvariables(f(allvariables_sample(fs), allvariables_sample_patch(fs)), fs,
                        "fill callback")
-    lows = todevice(backend, block_lows(forest, T))
+    lows = todevice(backend, block_lows(forest, floattype(T)))
     bases = todevice(backend, block_bases(forest))
-    spacings = todevice(backend, block_spacings(forest, T))
+    spacings = todevice(backend, block_spacings(forest, floattype(T)))
     patches = todevice(backend, block_patches(forest))
-    with_nodes(backend, T, fs.P) do nodes
+    with_nodes(backend, floattype(T), fs.P) do nodes
         launch_by_owner!(coordinates_patch_all_kernel!, backend, fs.work, f, lows, bases,
                          spacings, patches, nodes, Val(D), Val(fs.G), Val(staggers(fs)),
                          Val(fs.nvars); ndrange=(ownextents(fs)..., nblocks(fs)))
@@ -1858,7 +1869,7 @@ end
 # will compute on it — which is what makes first-touch placement
 # domain-local without `numactl` (`CODE.md`, "What one process loses").
 function zerofill!(work, backend)
-    launch_by_owner!(zero_kernel!, backend, work; ndrange=size(work))
+    launch_by_owner!(zero_kernel!, backend, work; ndrange=size(work), whole=false)
     synchronize(backend)
     return work
 end

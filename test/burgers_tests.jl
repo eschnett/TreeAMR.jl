@@ -46,7 +46,7 @@
     end
 end
 
-@testset "The fixup is what conserves at a coarse-fine face: D=$D" for D in (1, 2, 3)
+@tier_each (D == 3 ? :gate : :quick) @testset "The fixup is what conserves at a coarse-fine face: D=$D" for D in (1, 2, 3)
     # The claim in its cheapest, most direct form, and the only one that
     # runs in 3D: the M3 static two-level mesh, a smooth solution short
     # of the breaking time, no regridding and no limiter — so the fixup

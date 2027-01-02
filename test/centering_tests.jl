@@ -227,7 +227,7 @@ end
     end
 end
 
-@testset "The exchange is exact to degree p-1 for every centering: D=$D" for
+@tier_each (D == 3 ? :gate : :quick) @testset "The exchange is exact to degree p-1 for every centering: D=$D" for
         D in (1, 2, 3)
     # The M2 claim, now for all 2^D centerings: face, edge, corner and
     # three-level transfers all reproduce a polynomial of degree p-1
@@ -255,7 +255,7 @@ end
     end
 end
 
-@testset "The exchange partitions the stored points for every centering: D=$D" for
+@tier_each (D == 3 ? :gate : :quick) @testset "The exchange partitions the stored points for every centering: D=$D" for
         D in (1, 2, 3)
     # Every point outside the owned range -- ghosts *and* the shared
     # boundary plane -- is written exactly once, and no owned point is
@@ -284,7 +284,7 @@ end
     end
 end
 
-@testset "Vertex restriction is injection: D=$D" for D in (1, 2, 3)
+@tier_each (D == 3 ? :gate : :quick) @testset "Vertex restriction is injection: D=$D" for D in (1, 2, 3)
     # Injection is exact for *any* data, which is what tells it apart
     # from an averaging or interpolating restriction. So the blocks are
     # filled with values that depend on nothing but a point's exact
@@ -488,7 +488,7 @@ end
     @test isempty(flux.boundaries)
 end
 
-@testset "The regrid transfer is exact for every centering: D=$D" for D in (1, 2, 3)
+@tier_each (D == 3 ? :gate : :quick) @testset "The regrid transfer is exact for every centering: D=$D" for D in (1, 2, 3)
     # Refine, coarsen and copy all move a polynomial of degree p-1 onto
     # the new mesh exactly, whatever the centering -- coarsening a
     # vertex-like dimension by injection from the children's even points,

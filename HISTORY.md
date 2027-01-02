@@ -7,15 +7,16 @@ milestone records, the downstream checks and the release history. The
 current design, with the reasons for it, is in [CODE.md](CODE.md), and
 the plan in [PLAN.md](PLAN.md). The sections follow CODE.md's.
 
-**Step numbers.** The milestones M0–M26 are those of
+**Step numbers.** The milestones M0–M26 and M28 are those of
 [PLAN.md](PLAN.md), numbered in the order they were planned and done in
 the order M0–M6, M8, M10, M11, M9a, M7, M12, M13, M14, M15, M16, M17,
-M22 (released, two items open) and M21, then M23–M25, M18 and M26; M19 and
+M22 (released, two items open) and M21, then M23–M25, M18, M26 and M28; M19 and
 M20 have TreeAMR's steps done and a downstream's left. Several were built in
 numbered steps — M8a steps 1–3 and M8b steps 4–5, M7 steps 0–9 with a
 step 6b, M12 steps 0–10, M13 steps 1–4, M14 steps 0–8, M16 steps 1–8,
 M17 steps 1–8, M19 steps 1–9, M20 steps 1–6 with a step 3b, M21 steps
-1–7, M22 steps 1–11 with steps 9a and 10b–10f, M26 steps 1–9 — and a reference
+1–7, M22 steps 1–11 with steps 9a and 10b–10f, M26 steps 1–9, M28 steps
+1–5 — and a reference
 such as "M7 step 6b", or "step 8" inside a milestone's record, names one
 of them. Each milestone's steps are listed in its record under
 [Milestones](#milestones).
@@ -73,6 +74,7 @@ of them. Each milestone's steps are listed in its record under
   - [M24 — Variables as tensor components](#m24--variables-as-tensor-components)
   - [M25 — Chart components across sets and glues](#m25--chart-components-across-sets-and-glues)
   - [M26 — Checkpoints back in TreeAMR](#m26--checkpoints-back-in-treeamr)
+  - [M28 — Complex and vector-valued fields](#m28--complex-and-vector-valued-fields)
 - [Downstream checks](#downstream-checks)
 - [Development environment and CI](#development-environment-and-ci)
   - [TreeIOHDF5's CI](#treeiohdf5s-ci)
@@ -224,6 +226,11 @@ once, as the proposal of 2026-10-15 already said; the `Rational`
 builders were left alone. The algorithm and the precision are
 TreeWaveOLDG's, so that the two packages agree on every node bit for
 bit, which step 1 checked for `P = 1 … 8` in `Float64` and `Float32`.
+
+Until M28 a field set's element type was also the type of its weights and
+positions. Complex sets were filled and regridded that way, by accident and
+untested, and the rest failed; what was found and decided is under
+[M28](#m28--complex-and-vector-valued-fields).
 
 ## Operations
 
@@ -428,6 +435,8 @@ Erik then objected, the same day and before the branch was pushed, to hard-codin
 
 
 Bounded point values are TreeGRRMHD's AMR-10, requested on 2026-10-15 after Erik decided its ghost fill: primitives prolongated in the fill, bounded, and the conserved ghosts built from them, with the conservative bounded operator kept for the regrid of the conserved variables. The request, `bounded = true` with `PointValue` at every even width and every centering, in the fill and the regrid, specified the value as `u_lin + φ(u_w − u_lin)` with the largest `φ ∈ [0, 1]` in the bracket's range, and left the construction to TreeAMR, and it was implemented the same day. The formula turned out to be a clamp, since `u_lin` lies in the range, so no multilinear value is formed at all: what the kernel needs is only which points are the bracket. The bracket's position in the window varies by column (shifted restriction windows, clamped prolongation windows), so it could not be read off the order-`p` weights as the conservative bound reads the child's side. Three carriers were weighed: a second stencil tuple on the group (a second set of arrays in every kernel launch, whose argument tuple is heap-allocated per launch), a new field of `Stencil1D` (five places rebuild a stencil from its fields and would have had to carry it), and the multilinear weights stacked below the order-`p` ones in the same matrix, which was taken: nothing that remaps rows needed to change, and the launch carries what it did. The `bounded` field of a group became a mode, an `Int8` in the byte the `Bool` had. That the derived wall row of a reflecting vertex-like face is an interpolation at the prolongation order, and so bounded too even in a copy group, was found while writing the oracle: unbounded, an even surface at the wall derives a negative wall point. The launch-path check, for AMR-7 to AMR-10 together (laptop, 2026-10-15, `main` and this tree interleaved, two runs each): `test/mpi_workload.jl` compiles 971 methods in 45.2 s against `main`'s (0f260c5) 931 in 42.8 s, its four new cases (bounded point values, symmetric walls, the relative hook, a staggered conservative set) included. A first comparison, before the stage builders took the bound rule under `@nospecialize`, found them compiled once per caller's closure: 28 methods more than `main` with the new cases left out.
+
+The scaling's guard `S > eps(zero(S))` is of 2027-01-01. It was `S > 0`, and eschnett/TreeAMR.jl#84, an outside evaluation of 0.3.11 with ForwardDiff, found `NaN`s, values included, in ghosts of a field flat to rounding: dual numbers compare by their derivatives where their values are equal, so `0/0` was formed. The report proposed the guard. It gave the results of `S > 0` bit for bit on nine million random and nearly flat stencils (`Float64`, `Float32` and `Float32x2`, `D = 1, 2, 3`). `minmod`, which the report suspected too, compares and selects but never divides, and was left. The report also noted that a forest whose geometry type is a dual number is refused (the extents are converted to `Rational{BigInt}`); nothing was done about that.
 
 The conservative family on staggered sets is TreeGRRMHD's AMR-9 (2026-10-15). Its vector potential lives on edges and was transferred with the point-value family, which interpolates along each edge, so the flux through a plane drifted across levels while every rate stayed consistent to rounding. Until then the conservative family was refused along a vertex-like dimension, with order-`(p+1)` Lagrange recorded as the candidate for the operator there, since nothing needed it. The request offered a keyword or a family of its own and left the shape to TreeAMR; Erik chose the keyword, `vertex_prolongation`, with no default. The candidate width `p + 1` was not adopted as a default for the same reason no order has one. Whether `bounded = true` should be accepted with it was left to TreeAMR, since TreeGRRMHD does not need it; it is refused as not implemented rather than generalising `bounded_sum` to a mixed group.
 
@@ -5662,6 +5671,75 @@ M12 was decided with Erik, after M7 and before M9b.
     unchecked and with DD2, passed (310 tests, 1005 s at four threads,
     Symmetry cn085). The control at a cap of 4096 did not reach the
     crashing testset within its hour.
+  - *A hook's `cos` that depended on the launch (2026-12-28).* The gate of
+    eschnett/TreeAMR.jl#104, which changed nothing in `src/`, failed on
+    Trillium (EPYC 9655, Zen 5) at four threads in "A grouped fill is the
+    same in any order within the group: D=3": the first fill of a process
+    differed from every later one in the same 47 values, by an ulp. It had
+    been possible since 0.4.0; the gates before it had run on Symmetry's
+    Zen 2 and 3. Found by tracing the input and output of each launch
+    (job 3246003): `relative_kernel!`'s launch over `(9, 9, 2, 10)` alone
+    differed on equal input. Shown by forcing KernelAbstractions'
+    choice of variant: bounds-checked throughout, every fill was the
+    first fill; split from the start, every fill was the later one. The
+    kept object files say why: the checked kernel calls `cos`, the
+    unchecked one `_ZGVdN4v_cos`. With PoCL's vector width held at 1 the
+    two agreed. `transfer_kernel!` never differed, nor did any kernel
+    of arithmetic alone. The same job showed more than the first launch:
+    the later fills at four threads differed from those at 1, 2, 8 and 16,
+    since the default workgroup follows the thread count; and that it is
+    no matter of AVX-512, since kernels of one `cos`, `sin` or `exp`
+    depended on their workgroup's size with PoCL held to AVX2 too. With
+    workgroups that tile the block (job 3246076) the hooks, the initial
+    data and `map_blocks!`-like kernels gave one result at 1, 2, 3, 4, 8
+    and 16 threads, in both.
+    Erik chose to change every launch that calls an application's function
+    rather than the hooks and initial data alone, over a light kernel's cost
+    on `17³` points. Rejected: warming the test up, which hides it, and a
+    weaker claim. The cost, from a prototype
+    (job 3246332, alone on a node, 512 blocks, two variables, medians at
+    1, 8, 48 and 96 threads, new over old): the ghost fill with either
+    hook 0.99–1.01 on `16³` and `17³`; a hook alone 0.89–1.20;
+    `fill_by_coordinates!` 0.99–1.02; a seven-point stencil on `17³` 1.05,
+    1.02, 1.22 and 1.13, on `16³` unchanged. `launch_by_owner!` passed its
+    arguments on as a plain `args...`, on which Julia does not specialize,
+    and dispatched dynamically at 0.6 µs and 400 bytes a launch, which the
+    hooks, now launched through it, would have paid; it no longer does.
+    On Zen 5 the tests added with it fail without it (job 3246499):
+    `ghost_tests.jl`'s "A hook gives the same bits from its first launch on"
+    for two of its three hooks, and the `H3v` lines of
+    `thread_workload.jl` at four threads against one, two and eight.
+    Compile time in a fresh process, `bench/firstcall.jl` in three rounds
+    each (job 3246608): 6.86–6.99 s against 6.69–6.80 s before, the first
+    ghost fill the same (2.13–2.16 s against 2.11–2.14).
+  - *A kernel PoCL did not finish compiling (2026-12-30).* 0.4.4's
+    dividing slabs cut a `20³` block into `20×2` where 0.4.3 took `20×3`,
+    and TreeGRRMHD's coupled suite hung in the set-up of its tabulated
+    star (jobs 659442 and 659583 on Symmetry), in LLVM's SLP vectorizer.
+    TreeGRRMHD's request, AMR-25, asked for a keyword that bounds a
+    launch's workgroup, or a default rule that avoids the case. Two scans
+    of that one kernel, each shape from an empty cache (jobs 659732 and
+    659736, Zen 2), showed that the size is not what matters: exactly the
+    shapes whose last extent over 1 is 2 did not finish (stopped after
+    10 to 16 minutes), from `2×1` to `32×2`, and the others took 109 to
+    175 s, up to `20×4`, over the cap. Bounds checks, which 0.4.3's first
+    launch had and 0.4.4's has not, were suspected and are not the cause:
+    `20×3` compiles unchecked. So the rule changed and no keyword was
+    added: a bound would have moved the hang to other block sizes (32 for
+    `16³`), and would have left it to each application to know. Every
+    shape gave the kernel's result bit for bit. Turning the SLP vectorizer
+    off (`POCL_DEBUG_LLVM_OPTS`) also ends the hang, but takes 376 s and
+    is a debugging option of PoCL's, for the whole process. With the rule
+    the star's set-up at `N = 20` takes 142 to 221 s from an empty cache
+    (job 659744), and TreeGRRMHD's four tabulated testsets of the coupled
+    suite pass at one thread, at four, and bounds-checked, each from an
+    empty cache, side by side with 0.4.3 on one node (jobs 659760 and
+    659797, Zen 3), and no slower: the one that hung in 540–583 s against
+    560–615 s unchecked, three runs each, the others in 592–917 s against
+    597–1066 s, and bounds-checked in 1391–2042 s against 1544–2192 s. An
+    empty cache is what makes them long: a first check, limited to 30
+    minutes, ran out of time in all three modes and looked like a second
+    hang. The cost to a light kernel (job 659745) is in `CODE.md`.
 
 ### M19 — Interpolation on element sets and patches
 
@@ -8939,6 +9017,56 @@ own first, so that the next commit is the adaptation.
   more, and Erik archived its repository the same day. Its releases stay
   in the registry, for TreeAMR 0.4 only.
 
+### M28 — Complex and vector-valued fields
+
+*(Proposed and built on 2027-01-01. Erik asked which payload types
+TreeAMR supports, and accepted the plan with its proposed answers to the
+open questions.)*
+
+- *What was found first*, by running each type through the operations
+  beside its components stored as separate variables (2D, serial, the
+  laptop's CPU). Real types and dual numbers did everything. `ComplexF64`
+  and `QuaternionF64` were filled, unified, regridded, normed and
+  checkpointed correctly, with complex weights; `total_mass` and
+  `interpolate` failed, and so did the bounded operators, in the kernel's
+  compilation. `SVector{3,Float64}` could be stored and checkpointed only.
+  `check_floattype` asked for `T === Float64`, so a `ComplexF64` set
+  passed it on a device without fp64.
+- *Erik's decisions*, each as proposed: the norm of a static vector is its
+  Euclidean length, not its components'; an `SVector` holds scalars, and a
+  physical vector stays `D` variables with `components`; and the change
+  goes into a `0.4.x` release, since nothing documented promised complex
+  sets, whose callbacks now get real positions.
+- *`floattype` rather than a new name.* A prototype called the real type
+  `weighttype`, `float(real(T))`. As a method of `floattype` it is `T` for
+  every real `T`, `Int` and `Rational` included, so that no real set
+  changes in any way.
+- *What the prototype missed*, found by the tests or while reading the
+  code: the points of a distributed `interpolate`, built as tuples of `T`;
+  `FoldPoint`, whose position shared the values' type parameter; the chain
+  rule's factors through an atlas; and the stand-in for the factors in
+  stage A, the means buffer, which an `SVector` set could not multiply by.
+- *Steps 1–4* were built together: `src/` first, then `payload_tests.jl`.
+  For real types the serial output of `test/mpi_workload.jl` is that of
+  `main` in every line but the list of packages, which StaticArrays
+  joined. At three ranks every line but the sums equals the serial one,
+  the new cases of a complex and a vector-valued set included; the complex
+  one was then dropped, since the two added 70 s to the gate's MPI run and
+  a complex number crosses MPI as a native type. `gpu_tests.jl` passed on Metal
+  (1079 tests). `main`'s workload under `--trace-compile-timing` compiles
+  the same 220 kernels, with 2276 roots against 2274.
+- *Step 5, the gate* on Symmetry, from the working tree, passed: bounds
+  618 s, threads 670 s and MPI 714 s on an EPYC 7532 (job 662340), and on
+  an H200 `gpu_tests.jl` and the rest in Float64 456 s and Float32 482 s,
+  and the device MPI run 175 s (job 662361). `payload_tests.jl` takes
+  215 s of the bounds-checked run. Its third type was then taken out of
+  the walls, seams and glues, and the complex case out of the MPI
+  workload, to win back some of the time.
+- *`FoldPoint` is built with every parameter given.* With the position in a
+  type of its own, a fold over no variables (`vars = 1:0`) has nothing to
+  infer the values' type from, and the kernel did not compile;
+  `fold_tests.jl` found it.
+
 ## Downstream checks
 
 **TreeWave.** The `[sources]` pins to `main` went when 0.1.1 was
@@ -9106,6 +9234,48 @@ and TreeWaveGR (e3c3ee2) 46,606 in 147 s (job 650049). None of them
 passes `glue_positive`, so what this checks is that the default is
 unchanged; TreeGRRMHD's optical depth takes the keyword up after the
 release.
+
+**Against the whole-workgroup launches (0.4.4, 2026-12-29).** Five
+downstreams from their GitHub `main`, each a scratch copy whose
+`[sources]` named 1de616d, the merge of eschnett/TreeAMR.jl#106, at the
+version 0.4.4, their gate tiers on Symmetry (`jobs/downstream.toml`), all
+passing: TreeWave (2bacf8d) 422 tests in 108 s (job 657244), TreeHydro
+(2beee3e) 12,725 in 277 s (job 657246), TreeGeneralizedHarmonic (a12a5da)
+8,614 (15 broken) in 708 s (job 657249), TreeGRRMHD (f180eee) 103,982 (41
+broken) in 1337 s (job 657263) and TreeWaveGR (f4fafb0) 46,606 in 159 s
+(job 657250). No name of the API changed; they were run because the
+release changes how each of their hooks, initial data and `map_blocks!`
+kernels is launched.
+
+**Against the slabs that never end in two rows (0.4.5, 2026-12-30).** The
+same five from their GitHub `main`, each a scratch copy whose `[sources]`
+named f4f9098, the head of eschnett/TreeAMR.jl#109, whose tree is the
+merge's (6ced7a8), at the version 0.4.5, their gate tiers on Symmetry
+(`jobs/downstream.toml`), all passing: TreeWave (da26e32) 422 tests in
+131 s (job 659913), TreeHydro (700c9ef) 12,725 in 277 s (job 659905),
+TreeGeneralizedHarmonic (697b973) 8,695 (15 broken) in 1026 s (job
+659898), TreeGRRMHD (b60e02a) 103,982 (41 broken) in 1041 s (job 659895)
+and TreeWaveGR (6d17a58) 46,606 in 148 s (job 659916). No name of the API
+changed; they were run because the release changes the workgroups of
+their kernels again. What hung is not in TreeGRRMHD's gate tier but in
+its coupled suite ([M18](#m18--kernelabstractions-010) has its runs).
+
+**Against the program compiled ahead of time (0.4.6, 2027-01-01).** TreeWave
+and TreeHydro from their GitHub `main`, as before, against 873ede4, the
+merge of eschnett/TreeAMR.jl#114, at the version 0.4.6, their gate tiers on
+Symmetry (`jobs/downstream.toml`), both passing: TreeWave (da26e32) 422
+tests in 133 s (job 662364) and TreeHydro (700c9ef) 12,725 in 353 s (job
+662374). No name of the API changed; these two were run because the release
+changes how a transfer is launched, which TreeHydro's conservation at
+coarse-fine faces tests, and the other three were not.
+
+**Against M28 (2027-01-01, before its pull request).** Three downstreams
+from their GitHub `main`, each a scratch copy whose `[sources]` named the
+working tree on d45aafe, their gate tiers on Symmetry
+(`jobs/downstream.toml`), all passing: TreeWave (da26e32) in 134 s (job
+662369), TreeHydro (700c9ef) in 350 s (job 662362) and
+TreeGeneralizedHarmonic (0f6d6f2) in 734 s (job 662352). All their sets
+are real, so what this checks is that nothing changed for them.
 
 ## Development environment and CI
 
@@ -9925,6 +10095,91 @@ node-pair ping-pong on cn091–cn095 and the ports' error counters
 would say. Benchmarks on more than one node avoid these nodes until
 then.
 
+**The scheduled runs moved, and macOS split** (2026-12-28, Erik asked why
+so many of the Tree* repositories' CI runs failed). Of the 99 jobs of
+scheduled runs in the nine repositories that did not pass between
+2026-12-08 and 2026-12-28, 74 were macOS cells that GitHub never
+assigned a runner ("The job was not acquired by Runner of type hosted
+even after multiple attempts"), and in 29 of the 47 runs that were not
+green nothing else was wrong. How many of the account's own macOS jobs
+ran at the time made no difference; the hour did: 70 of 131 macOS jobs
+created between 10:00 and 19:00 UTC got no runner, against 4 of 42 at
+other hours. The crons said 05:00 to 08:00 UTC, but GitHub starts a
+scheduled run late, 5 to 11 hours from 2026-12-17 on and up to 20 before
+that, which put them into those hours. They moved by twelve hours in
+every repository, and the weekly run got a cron line of its own: the
+check whether it was Monday had looked at the date on which the run
+started. On the other days the runs had asked for a commit of the last 25
+hours, which misses one when the delay grows by more than an hour from
+one day to the next (it grew by 2.3 h from 2026-12-27 to 28); they now
+compare `main` with the commit of the scheduled run before.
+
+Five of the other failures were TreeAMR's macOS cell. It passed in
+37 min on 2026-12-14 (1fbbcd1), and all five times it had a runner after
+that (from 29fbce3 on) it ran into its limit of 90 min, with not a line
+in the log between the start of the tests and the end. In between came
+KernelAbstractions 0.10 (M18), with which the peak of a test process in
+the one-thread Linux cell went from 1.7–2.3 GB to 3.2–4.3 GB, and a macOS
+runner has 7 GB for two processes and what they start. Whether memory is
+the cause or a test hangs there is not known **(open)**: the other
+repositories' macOS cells pass on the same KernelAbstractions, with
+peaks up to 4.5 GB. So the cell became four, three shares of the plain
+files and the files with subprocesses, as TreeGeneralizedHarmonic had
+it, and the shared runner now logs each file as it starts and ends.
+`TESTING.md` had said "One macOS cell" since 2026-12-02, without a reason,
+while three downstreams split theirs over three to five jobs; Erik had it
+reworded to one macOS configuration, split only as needed.
+
+**The quick tier back under its budget** (2026-12-29). GitHub's plain job
+had taken 8.3 to 14.5 minutes on the runs it finished since 2026-12-17,
+against a budget of ten, and 4 of its last 12 runs had been cut off at
+fifteen, three of them after rebuilding some 165 packages (290 to 313 s).
+Half of the excess was the layout: the files were weighted by the gate's
+seconds in both tiers, and the three groups took 307, 309 and 533 s on an
+EPYC 9V74. With weights of its own for the quick tier the laptop's plain
+half went from 390 to 247 s, no test moved. The rest is instances: 16
+claims made in `D = 1, 2, 3` left their `D = 3` to the gate, and the
+interpolation's exactness its orders 5 and 6, which took the test files
+from 664 to 575 s summed over the processes on the laptop. Two testsets of
+16 and 18 s stayed: "Locating on patches compiles no read of a fold a
+table lacks" and "A group regridded with its members' hooks holds the
+brick's values" pay a compilation that the next of their kind would pay
+instead. The local run then took 307 s on the CPU, against 484 s the day
+before, and its Metal half 305 s.
+
+**No macOS on GitHub** (2026-12-30, Erik). The first scheduled runs at the
+new hour (2026-12-29) left 6 of 21 macOS jobs without a runner, against 74
+of 172 before: better, and still a red run in five of nine repositories,
+four of them for nothing else. TreeAMR's own four macOS jobs passed, in 21
+to 30 minutes each, so what had held its one job to the time limit was
+never found. Of the 23 macOS jobs since 2026-11-15 that ran and did not
+pass, one had found a fault of macOS's, a stack overflow in
+TreeGeneralizedHarmonic's fitted hole (2026-12-16); the others were time
+limits, MPI comparisons too slow for three vCPUs, and cancelled runs. The
+macOS jobs left the scheduled runs of every repository, and with them went
+the rules that only they needed: that a job without a runner is rerun and
+is not a failure, that it does not count against a release, and the limit
+on how many jobs macOS may take. What is lost is the gate tier on macOS.
+Weighed and dropped: the gate tier on the laptop before a release, too
+long there (guessed at 30 minutes for TreeAMR); a weekly macOS workflow of
+its own, a sixth run with rules of its own; and Intel macOS runners, which
+GitHub means to end in August 2027 and which add to Linux's x86-64 and the
+laptop's macOS only their combination. The crons stay where they are, and
+`runtests.jl --shard=k/n` stays for a run that has to be split.
+
+**A crash in `MPI.Init()` on Trillium** (2026-12-30). The gate of
+eschnett/TreeAMR.jl#109 ran its GPU half on Trillium, and `device-mpi`
+failed in 87 s (job 1722919, trig0020): rank 0 of 2 died of a
+segmentation fault in `MPI.Init()` (`mpi_device_workload.jl:80`), before
+any of TreeAMR's launches. The same commit passed there on the second run
+(job 1723021, 159 s). It is the second such crash: the first, on
+2026-12-14 on trig0049, passed on a rerun as well. The cause is not known
+**(open)**. The same day the weekly full run counted as red for TreeAMR
+because it had submitted TreeGRRMHD's `gate-gpu.toml` for it (Symmetry
+job 659129, "device_tests is not a test file of this suite"), so no
+device test had run; that gate's device runs, on newer code, stand in
+for it.
+
 ### TreeIOHDF5's CI
 
 *(TreeIOHDF5's, from 2026-10-08 to M26. The paths are its repository's;
@@ -10173,6 +10428,48 @@ scripts differ only in those lines, in code for chains of jobs, which
 these specs do not use, and in the `[after]` command that no longer
 deletes the last saves.
 
+**TreeAMR as a WebAssembly module** (2027-01-01,
+[#86](https://github.com/eschnett/TreeAMR.jl/issues/86), which asked
+whether TreeAMR can run in a browser without PoCL). Erik asked for the
+better approach, a pure-Julia backend or one for WebAssembly. Nothing has
+to be special to WebAssembly: the compilers that exist,
+[Whisk](https://github.com/SimonDanisch/Whisk.jl) and
+[WasmTarget](https://github.com/GroupTherapyOrg/WasmTarget.jl), compile
+ordinary Julia loops, and have one thread. Whisk was taken, because
+WasmTarget refuses a program with calls it cannot resolve, and TreeAMR
+has such calls on purpose. PoCL, GPUCompiler and LLVM stay among the
+dependencies and do no harm as long as nothing calls them. A browser demo
+with TreeWave came first, and lives there by Erik's choice; it replaced
+two functions of TreeAMR, and he asked for the fixes here, with a test in
+a CI job of its own.
+
+- *What had to change.* `launch_transfer!` passed on a plain `args...`.
+  `check_fold` asked `Base.promote_op` about a function it was not
+  specialized on; a type parameter alone did not help, since the check
+  was inlined into `_block_fold`, which is not specialized either, so it
+  is `@noinline`, which compiles one small method per callback where
+  specializing the fold would compile the fold. `fold_tags` had the same
+  fault and was changed with it. The test then found a third place:
+  interpolation in three dimensions ended the module in Base's fold of
+  a tuple (`afoldl`), for `maximum(m -> maximum(m), ms)` and for
+  `maximum(Iterators.flatten(ms))` alike, and became a loop
+  (`highest_derivative`).
+- *The launch path's compile time* is the same: `bench/firstcall.jl`
+  compiles 239 methods in 9.99–10.03 s against `main`'s 240 in
+  10.13–10.14 (Symmetry, one thread, three alternating runs each, job
+  662203; taken before `highest_derivative`, which it does not reach).
+- *Left as it is:* `flag_blocks` returns a vector whose element type
+  follows its values, which ended the demo on a mesh where every block was
+  marked; the demo fills a vector of one type itself **(open)**.
+- *The job's steps* ran on Symmetry's login node before they were put on
+  GitHub (Julia 1.13.5, four threads): 93 s to precompile, 2 min 8 s for
+  the test, a module of 10.2 MB.
+- *Without PoCL on threads.* Erik asked whether the same launcher would
+  run TreeAMR natively on threads, as a demonstration or its opposite. It
+  does, and is slower than PoCL up to 32 threads and faster at 64
+  (`jobs/julia-kernels.toml`, job 662213; [CODE.md](CODE.md#the-cpu-backend)
+  has the numbers).
+
 ## Releases
 
 TreeAMR was registered in General on 2026-09-21; 0.1.1 was the first
@@ -10261,5 +10558,22 @@ migration note; it adds five exports and changes none, and so is a patch
 release. TreeIOHDF5 0.2.15 (2026-12-22), its last, re-exports them.
 0.4.3 (2026-12-24) carries `glue_positive`, interpolation across a glue
 without negative weights (TreeGRRMHD's AMR-18, [Operators](#operators)),
-opt-in and so a patch release. The repository keeps no changelog;
-the release commit says what changed.
+opt-in and so a patch release.
+0.4.4 (2026-12-29) launches every function of an application in whole
+workgroups that follow from the block's shape, so that a boundary hook, an
+initial condition or a `map_blocks!` kernel that calls `cos` or `exp`
+gives the same bits from its first launch on and at every thread count
+([M18](#m18--kernelabstractions-010)); a fix of what 0.4.0 to 0.4.3 got
+wrong on Linux, and so a patch release.
+0.4.5 (2026-12-30) launches no application's kernel in a workgroup two
+rows deep, in which PoCL did not finish compiling TreeGRRMHD's tabulated
+initial state (AMR-25, [M18](#m18--kernelabstractions-010)); a fix of what
+0.4.4 brought on, and so a patch release.
+0.4.6 (2027-01-01) lets a program that uses TreeAMR be compiled ahead of
+time, to WebAssembly for one
+([Development environment and CI](#development-environment-and-ci),
+*TreeAMR as a WebAssembly module*), and keeps the bounded conservative
+prolongation finite for ForwardDiff's dual numbers on flat data
+(eschnett/TreeAMR.jl#84); no name and no floating-point result changes,
+and so a patch release. The repository keeps no
+changelog; the release commit says what changed.

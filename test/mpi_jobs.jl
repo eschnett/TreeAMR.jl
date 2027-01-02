@@ -43,7 +43,7 @@ concurrent_launches() = something(launch_choice(), core_budget() >= 6)
 early_launches() = something(launch_choice(), core_budget() >= SPAWNING_CORES)
 
 # Whether the three-rank job runs at all: only on a budget with a core
-# beyond its three ranks. On CI's macOS runners (3 vCPUs of an M1) three
+# beyond its three ranks. On the macOS runners CI had (3 vCPUs of an M1) three
 # ranks compiling at once got less than one core between them — 730 s
 # against 222 s for two ranks, and past the 900 s deadline under coverage
 # — while Ubuntu's 4 vCPUs ran them in about 240 s (2026-11-16). There the

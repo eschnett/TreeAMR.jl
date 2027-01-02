@@ -36,6 +36,8 @@ milestones were planned in, and the list below is in execution order.
   - [M24 — Variables as tensor components](#m24--variables-as-tensor-components)
   - [M25 — Chart components across sets and glues](#m25--chart-components-across-sets-and-glues)
   - [M26 — Checkpoints back in TreeAMR](#m26--checkpoints-back-in-treeamr)
+  - [M27 — Time subcycling for finite differences and hydro](#m27--time-subcycling-for-finite-differences-and-hydro)
+  - [M28 — Complex and vector-valued fields](#m28--complex-and-vector-valued-fields)
 
 ## Milestones
 
@@ -648,3 +650,92 @@ instead since then, and TreeIOHDF5's repository is archived. The design is
 under "Checkpoint and restart" and "Checkpoints over MPI" in
 [CODE.md](CODE.md#checkpoint-and-restart); the record is in
 [HISTORY.md](HISTORY.md#m26--checkpoints-back-in-treeamr).
+
+### M27 — Time subcycling for finite differences and hydro
+
+*(Proposed.)* Start in serial on a fixed Cartesian forest with two
+levels and 2:1 refinement. Keep [global stepping](CODE.md#time-integration)
+as the default and reference. Let the step size change at the spatial
+interface. Use temporary overlap on the existing leaves so that each
+Runge–Kutta stage has all its inputs. See the [numerical proposal](SUBCYCLING.md)
+and [boundary cost estimates](SUBCYCLING-COSTS.md).
+
+TreeAMR schedules the work, transfers data, resolves shared vertices
+and accounts for shared face integrals. Applications supply the time
+integrator, spatial operator and physics, including admissibility checks,
+limiting and atmosphere resets. The integrators below are the first
+test cases.
+
+1. **Establish a two-rate reference.** From the same synchronized state
+   compute a slow candidate with one step of length $H$ and a fast
+   candidate with two steps of length $H/2$. On small smooth problems
+   compute both over the whole mesh at a step size safe for both.
+   Then work backwards from the retained points or faces through all
+   stages, including the fast midpoint, to restrict each calculation
+   to its required region. Include corners, restriction feeding
+   prolongation, transverse reconstruction and limiter stencils.
+   *Done when* one clock reproduces global stepping and the restricted
+   calculation matches the selected reference results to roundoff with
+   unused inputs poisoned. Test both a uniform mesh with two clocks
+   and a clock change at a refinement boundary.
+
+2. **Finite-difference waves.** Start with [the wave test](test/wave.jl),
+   its second-order Laplacian, fourth-order interpolation, vertex
+   injection and classical RK4. Use the finest incident primary at
+   each stage of each candidate via `unify!`. Take both $u$ and $v$
+   from the fast candidate at fast and shared interface vertices and
+   from the slow candidate elsewhere. Synchronize all copies.
+   *Done when* copies agree, time refinement on a fixed mesh gives
+   fourth order against an accurate solution of the same semidiscrete
+   equations, and joint refinement at fixed CFL gives second order
+   for waves crossing the interface in both directions.
+
+3. **Conservative finite volumes on smooth data.** Start with
+   [Burgers](test/burgers.jl) and SSPRK(3,3), then a periodic Euler
+   entropy wave in TreeHydro with resets off. Keep spatial flux
+   agreement at every stage of each candidate. Select one oriented
+   area- and time-integrated flux per subface. Use both fast half
+   steps on faces touching a fast cell and the slow step elsewhere.
+   Apply opposite contributions to the adjacent extensive quantities
+   before dividing by cell volumes. Use identical quadrature on all
+   faces for a known spatially uniform flux component. *Done when*
+   the periodic balance closes to accumulated roundoff, the prescribed
+   $t^4$ flux preserves a constant state, and smooth tests give third
+   order in time on a fixed mesh and second order overall with
+   piecewise linear reconstruction.
+
+4. **Admissibility and retries.** Before running shocks, specify the
+   checks before primitive recovery at every trial stage, the admissible
+   low-order fallback, and the weights and safety margin for a shared
+   conservative limiter. Define how accepted midpoint and endpoint
+   resets enter the budget. Commit fluxes and resets only for retained
+   updates. On a failed stage or CFL check roll back both clocks and
+   retry from the synchronized state. *Done when* the unguarded
+   [impulse test](SUBCYCLING.md#a-positivity-failure-and-a-repair)
+   reproduces the negative value and the guarded update stays
+   nonnegative. Test contacts, shocks and rarefactions crossing both
+   ways and a near-vacuum Euler case. Require positive density and
+   internal energy, a closed balance including sources and resets,
+   and an empty flux register at synchronization. A forced retry must
+   match a clean run with the smaller steps.
+
+5. **Establish the operating range and cost.** Scan CFL numbers and
+   block sizes. Check amplification and long-time growth, measure
+   wave reflection and phase error at normal and oblique incidence,
+   and include corners and thin refined regions. Compare with global
+   fine stepping on the same mesh. Count stage work, face evaluations,
+   overlap storage, limiting and retries. Measure elapsed time at
+   comparable error as the refined fraction varies. *Done when*
+   [CODE.md](CODE.md) records the tested stable range, accuracy and
+   where subcycling saves work. Exclude configurations with reproducible
+   unstable modes.
+
+*Done when* steps 1–5 pass and the existing global-step tests still
+pass. More clocks, regridding and [OLDG coupling](OLDG-SUBCYCLING.md)
+are follow-up work.
+
+### M28 — Complex and vector-valued fields
+
+Done (2027-01-01), not yet released. The design is *Complex and
+vector-valued sets* under "Precision" in [CODE.md](CODE.md#precision); the
+record is in [HISTORY.md](HISTORY.md#m28--complex-and-vector-valued-fields).

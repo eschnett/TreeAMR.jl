@@ -625,6 +625,43 @@ end
 
 group_workload("C2")
 
+# --- hooks that call `cos` and `exp` -----------------------------------------
+
+# Under PoCL the last bit of a `cos` depends on whether the kernel was
+# vectorized, and so on its workgroup, which must not follow the thread count
+# ("The CPU backend" in `CODE.md`). On Zen 5 the relative hook's fills at
+# four threads differed from those at one, two and eight. The mesh of
+# `ghost_tests.jl`'s failing case: outer faces, two levels at two corners.
+# Two fills, since a kernel's first launch may be the odd one.
+function hook_workload(tag)
+    D = 3
+    forest = Forest((2, 2, 2); N=8, extents=ntuple(_ -> (0.0, 2.0), D),
+                    reflecting=((true, false), (false, false), (false, false)),
+                    outflow=((false, false), (false, false), (false, true)))
+    for (l, r) in ((0, 1.0), (1, 0.5))
+        refine!(forest, filter(forest.leaves) do k
+            c = map(e -> (e[1] + e[2]) / 2, block_extent(forest, k))
+            level(k) == l && (all(<(r), c) || all(>(2 - r), c))
+        end)
+        balance!(forest)
+    end
+    fs = FieldSet(forest, 2; G=2, centering=vertexcentered(D),
+                  parity=[ntuple(_ -> EvenParity, D) for _ in 1:2])
+    schedule = GhostSchedule(fs, Operators(prolongation=4, restriction=4))
+    f = x -> (cos(sum(x)), exp(x[1]) * sin(x[2]))
+    for (name, hook) in (("point", CellBoundary(AllVariables((x, δ) -> f(x)))),
+                         ("relative", CellBoundary(Relative(AllVariables(f)))))
+        for n in 1:2
+            fill_by_coordinates!((x, v) -> sum(x)^2 + cos(v * x[1]), fs)
+            fill_ghosts!(fs, schedule; boundary=hook)
+            println(tag, " ", name, " ", n, " ", digest(vec(fs.work)))
+        end
+    end
+    return nothing
+end
+
+hook_workload("H3v")
+
 # --- the conservative cycle (M8b) ----------------------------------------
 #
 # Burgers' equation, which brings in everything the wave cycle above does

@@ -68,7 +68,7 @@ patches that stage 0 does not join. Building it is collective over a distributed
 forest, and the schedule is tied to the forest's leaves and to the set's
 layout as they were: `unify!` refuses a stale or mismatched one.
 """
-struct UnifySchedule{T,D,R,BK<:Backend,GRP<:TransferGroup{T,D},ST<:ExchangeStage{GRP}}
+struct UnifySchedule{T,D,R,BK<:Backend,GRP<:TransferGroup{<:Any,D},ST<:ExchangeStage{GRP}}
     forest::Forest{D,R}
     generation::Int                              # forest generation it was built for
     G::NTuple{D,Int}                             # ghost width it was built for
@@ -97,6 +97,8 @@ function UnifySchedule(fs::FieldSet{T,D}; grouped::Bool=false,
                        action::UInt=actionhash(fs)) where {T,D}
     forest = fs.forest
     N = forest.N
+    # The weights are in the real type `W`, the buffers in `T` (M28).
+    W = floattype(T)
     ghosts = fs.G
     stags = staggers(fs)
     backend = get_backend(fs.work)
@@ -164,8 +166,8 @@ function UnifySchedule(fs::FieldSet{T,D}; grouped::Bool=false,
 
     # The restriction the geometry fixes: injection along a vertex-like
     # dimension, the exact two-cell average, order 2, along a cell-like one.
-    build(key) = ntuple(d -> unify_stencil(T, N, ghosts[d], stags[d], key, d, 2, UNBOUNDED),
-                        D)
+    build(key) = ntuple(d -> unify_stencil(floattype(T), N, ghosts[d], stags[d], key, d, 2,
+                                           UNBOUNDED), D)
     # Stage P's groups take the parity projection's column, and a transfer
     # across a rotating seam the turn's (M12), each the catalogue's column
     # of its map pair (M25); every other is a plain copy or restriction.
@@ -174,14 +176,14 @@ function UnifySchedule(fs::FieldSet{T,D}; grouped::Bool=false,
     axesof(key) = group_axes(forest, key)
     bounded(key) = UNBOUNDED
     stageof(key) = UNIFY_TAG
-    GRP = grouptype(backend, T, Val(D))
-    unify, _, _ = local_groups(GRP, T, Val(D), backend, pairs, build, mapcolof, axesof,
+    GRP = grouptype(backend, W, Val(D))
+    unify, _, _ = local_groups(GRP, W, Val(D), backend, pairs, build, mapcolof, axesof,
                                bounded, stageof)
     ST = stagetype(backend, T, Val(D))
-    stages = build_stages(ST, T, backend, [UNIFY_TAG], tag -> unify, bystage(stageof, sent),
+    stages = build_stages(ST, W, backend, [UNIFY_TAG], tag -> unify, bystage(stageof, sent),
                           bystage(stageof, received), build, mapcolof, forest;
                           required=[UNIFY_TAG], axesof=axesof, bounded=bounded)
-    stateunify = state_unify_stages(ST, GRP, T, backend, forest, owned, ghosts, pairs, sent,
+    stateunify = state_unify_stages(ST, GRP, W, backend, forest, owned, ghosts, pairs, sent,
                                     received, build, mapcolof, axesof, bounded, stageof)
     # Stage P (M22): a reflecting wall plane projected onto each variable's
     # parity, at the primaries, before stage 0; a flux normal to the wall
@@ -192,8 +194,8 @@ function UnifySchedule(fs::FieldSet{T,D}; grouped::Bool=false,
         selfimage_sources!(ppairs, forest, stags, offset + b, b, parities;
                            acrossglue=across)
     end
-    selfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, mapcolof, axesof)
-    stateselfimage = selfimage_groups(GRP, T, Val(D), backend, ppairs, build, mapcolof,
+    selfimage = selfimage_groups(GRP, W, Val(D), backend, ppairs, build, mapcolof, axesof)
+    stateselfimage = selfimage_groups(GRP, W, Val(D), backend, ppairs, build, mapcolof,
                                       axesof; ghosts=ghosts)
     # And on a rotating seam's axis (M22 rule 3).
     axis = hasrotating(forest) ?
@@ -269,7 +271,8 @@ isunified(v::AbstractVector, x, schedules) = unified_check(v, x, schedules)[1] =
 The largest `|v[i] − (U v)[i]|` over the state's entries, `U v` what
 [`unify!`](@ref) makes of `v`: how far the copies of a shared point stray
 from the values the fill gives them, `NaN` if one of them is a `NaN` that
-its unified value is not. Zero for a unified state, and for one whose
+its unified value is not; for a vector-valued entry `|·|` is the
+Euclidean length. Zero for a unified state, and for one whose
 copies differ only in the sign of a zero, which [`isunified`](@ref)
 reports as not unified. Read-only, collective and allocation-free but for
 the buffers it keeps, as `isunified` is, with which it shares its
@@ -315,7 +318,7 @@ function unified_check(apply!, arrays::Tuple, sets::Tuple)
     planes = map(shared_planes, arrays, sets)
     buffers = map(plane_buffers!, sets, planes)
     foreach(save_planes!, buffers, planes)
-    R = typeof(abs(zero(eltype(first(arrays)))))
+    R = typeof(magnitude(zero(eltype(first(arrays)))))
     partial = (0, zero(R))
     try
         apply!()
@@ -337,7 +340,7 @@ end
 # apart by `isequal`, and by how much.
 @inline function unified_entry(a, b)
     same = isequal(a, b)
-    return (same ? 0 : 1, same ? zero(abs(a - b)) : abs(a - b))
+    return (same ? 0 : 1, same ? zero(magnitude(a - b)) : magnitude(a - b))
 end
 
 @inline unified_combine(x, y) = (x[1] + y[1], max(x[2], y[2]))

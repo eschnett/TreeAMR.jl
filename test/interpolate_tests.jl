@@ -72,7 +72,7 @@ using InteractiveUtils: code_llvm
     @test_throws "has 2 coordinates" locate_point(Forest((1, 1); N=4), (0.5,))
 end
 
-@testset "Interpolation is exact on polynomials of degree n − 1: D=$D, n=$n, C=$C" for
+@tier_each (D == 3 || n > 4 ? :gate : :quick) @testset "Interpolation is exact on polynomials of degree n − 1: D=$D, n=$n, C=$C" for
         (D, ns, Cs) in ((1, 2:6, (cellcentered(1), vertexcentered(1))),
                         (2, 2:6, (cellcentered(2), vertexcentered(2), facecentered(2, 1))),
                         (3, (3, 4), (cellcentered(3), vertexcentered(3)))),
@@ -600,7 +600,7 @@ end
     @test sprint(show, Lagrange(4)) == "Lagrange(4)"
 end
 
-@testset "Interpolation mirrors with the data, near a high face as near a low one: D=$D" for
+@tier_each (D == 3 ? :gate : :quick) @testset "Interpolation mirrors with the data, near a high face as near a low one: D=$D" for
         D in (1, 2, 3)
     # Guards the windows on closed blocks (M22): a vertex-like block's
     # stored array, `G | N + 1 | G`, is symmetric under reversal, so a
@@ -643,5 +643,17 @@ end
             scale = maximum(abs, a)
             @test maximum(abs, a .- b) <= 16 * eps() * scale
         end
+    end
+end
+
+@testset "The highest derivative of a request is a loop, not a tuple fold" begin
+    # Guards a program compiled ahead of time: Base folds a tuple through a
+    # varargs method, and a WebAssembly module without the one for three
+    # dimensions ended at its first interpolation (`test/wasm/`).
+    for ms in (((0,),), ((2,), (1,)), ((0, 0), (1, 0), (0, 2)),
+               ((0, 0, 0),), ((1, 1, 0), (0, 0, 3)))
+        @test TreeAMR.highest_derivative(ms) == maximum(maximum, ms)
+        code = string(only(code_typed(TreeAMR.highest_derivative, (typeof(ms),))))
+        @test !occursin("afoldl", code)
     end
 end

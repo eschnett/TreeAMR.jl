@@ -101,7 +101,7 @@ end
     end
 end
 
-@testset "A linear case is reproduced exactly by the relative hook: D=$D" for
+@tier_each (D == 3 ? :gate : :quick) @testset "A linear case is reproduced exactly by the relative hook: D=$D" for
         D in (1, 2, 3)
     # With `u = f` linear the condition returns `f(x_g)`: exactly at a
     # hook ghost, since `u(x_r) − f(x_r)` is zero, and to rounding where

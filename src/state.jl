@@ -785,10 +785,10 @@ of `block_mapreduce`; `init` is returned for a mesh with no blocks and
 must be a neutral element for `op`.
 
 `weight` is a function of a block's [`MortonKey`](@ref), evaluated on the
-host and converted to the type of `init` before it multiplies each
-block's value — so `init` has to be a floating-point value when a
-weight is given. It scales a block's contribution by its geometry: a
-cell volume, `spacing(T, forest, key)^D`, is what
+host and converted to the [`floattype`](@ref) of `init`'s type before it
+multiplies each block's value — so `init` has to be a floating-point
+value, or one made of them, when a weight is given. It scales a block's
+contribution by its geometry: a cell volume, `spacing(T, forest, key)^D`, is what
 [`volume_weighted_norm`](@ref) and [`total_mass`](@ref) pass to `+`,
 and a positive weight is equally meaningful under `max` or `min`, where
 `max |v| / h` is a CFL rate.
@@ -840,7 +840,7 @@ end
 function combine_blocks(op, init::R, fs::FieldSet, values::Vector{R}, weight) where {R}
     if weight !== nothing
         for b in eachindex(values)
-            values[b] *= oftype(init, weight(blockkey(fs, b)))
+            values[b] *= floattype(R)(weight(blockkey(fs, b)))
         end
     end
     comm = fs.forest.comm
@@ -968,7 +968,8 @@ What a fold's `rf` is handed for each owned point (see
 
 - `p.u`: the selected variables at this point, an `NTuple` in the field
   set's element type, `p.u[1]` being variable `first(vars)`;
-- `p.x`: the point's position, an `NTuple{D}`, bit for bit what
+- `p.x`: the point's position, an `NTuple{D}` in the set's
+  [`floattype`](@ref), bit for bit what
   [`coordinates`](@ref) returns, so a cell center, a vertex or a face
   center as the field set's centering says;
 - `p.h`: the block's spacing, so `p.h^D` is the point's volume weight;
@@ -979,10 +980,10 @@ What a fold's `rf` is handed for each owned point (see
   [`map_blocks!`](@ref));
 - `p.b`: the local block index.
 """
-struct FoldPoint{D,NV,T,TG}
+struct FoldPoint{D,NV,T,TG,W}
     u::NTuple{NV,T}
-    x::NTuple{D,T}
-    h::T
+    x::NTuple{D,W}
+    h::W
     level::Int
     tag::TG
     I::NTuple{D,Int}
@@ -1038,7 +1039,9 @@ fold_lanes(::CPU, ::Type) = 1
         x = ntuple(d -> nodeposition(lo[d], h, B[d], I[d], C[d], nodes), Val(D))
         c = ntuple(d -> I[d] + G[d], Val(D))
         u = ntuple(v -> array[c..., firstvar + v - 1, b], Val(NV))
-        acc = rf(acc, FoldPoint(u, x, h, lev, tag, I, b))
+        # Every parameter given: no variables, no `T` to infer.
+        acc = rf(acc, FoldPoint{D,NV,eltype(array),typeof(tag),typeof(h)}(u, x, h, lev,
+                                                                          tag, I, b))
     end
     partials[l, b] = acc
 end
@@ -1048,8 +1051,14 @@ end
 # refusal that fired on some ranks only would leave the others waiting in
 # the allgather — and a rank with no blocks gets the same type as the
 # rest.
+#
+# `tag::F` and `@noinline`, as for `check_fold`'s `rf`: Julia does not
+# specialize a method on a function it only passes on, `_block_fold` among
+# them, and `promote_op` would then ask inference at every call. Out of line
+# and specialized, the answer is a constant of the compiled method, which a
+# program compiled ahead of time needs: it has no compiler to ask.
 fold_tags(::Backend, ::Nothing, forest::Forest) = NoTags()
-function fold_tags(backend::Backend, tag, forest::Forest{D}) where {D}
+@noinline function fold_tags(backend::Backend, tag::F, forest::Forest{D}) where {F,D}
     TG = Base.promote_op(tag, MortonKey{D})
     isconcretetype(TG) && isbitstype(TG) || throw(ArgumentError(
         "a fold's tag function must return one isbits type for every block, " *
@@ -1060,8 +1069,9 @@ function fold_tags(backend::Backend, tag, forest::Forest{D}) where {D}
 end
 
 # The checks a fold can make before launching, on the types alone so that
-# every rank makes the same decision.
-function check_fold(rf, ::Type{R}, ::Type{P}) where {R,P}
+# every rank makes the same decision. `rf::F` and `@noinline` for the reason
+# at `fold_tags`.
+@noinline function check_fold(rf::F, ::Type{R}, ::Type{P}) where {F,R,P}
     isbitstype(R) || throw(ArgumentError(
         "a fold's accumulator must be an isbits value — a number, a tuple, a " *
         "NamedTuple or a plain struct of them — but init is a $R: a device " *
@@ -1090,13 +1100,13 @@ function _block_fold(rf, op, init::R, array, fs::FieldSet{T,D}, g::NTuple{D,Int}
     backend = get_backend(array)
     tags = fold_tags(backend, tag, forest)
     NV = length(vars)
-    check_fold(rf, R, FoldPoint{D,NV,T,tagtype(tags)})
+    check_fold(rf, R, FoldPoint{D,NV,T,tagtype(tags),floattype(T)})
     n = nblocks(fs)
     n == 0 && return R[]
     W = lanes !== nothing ? Int(lanes) : fold_lanes(backend, R)
-    lows = todevice(backend, block_lows(forest, T))
+    lows = todevice(backend, block_lows(forest, floattype(T)))
     bases = todevice(backend, block_bases(forest))
-    spacings = todevice(backend, block_spacings(forest, T))
+    spacings = todevice(backend, block_spacings(forest, floattype(T)))
     levels = todevice(backend, Int[level(k) for k in localleaves(forest)])
     partials = allocate(backend, R, (W, n))
     launch_fold!(backend, partials, array, rf, init, lows, bases, spacings, levels, tags,
@@ -1115,7 +1125,7 @@ function launch_fold!(backend, partials, array, rf, init, lows, bases, spacings,
                       levels, tags, mask, fs::FieldSet{T,D}, firstvar::Int,
                       g::NTuple{D,Int},
                       nv::Val, w::Val{W}) where {T,D,W}
-    with_nodes(backend, T, fs.P) do nodes
+    with_nodes(backend, floattype(T), fs.P) do nodes
         launch_by_owner!(fold_points_kernel!, backend, partials, array, rf, init, lows,
                          bases, spacings, nodes, levels, tags, mask, firstvar, Val(D),
                          Val(g), Val(staggers(fs)), Val(ownextents(fs)), nv, w;
@@ -1247,7 +1257,11 @@ end
 
 The `p`-norm of a state vector with each cell weighted by its volume,
 normalized by the domain volume — so the result is a resolution
-independent RMS (or, for `p = Inf`, the plain maximum).
+independent RMS (or, for `p = Inf`, the plain maximum). The result is
+real: a complex entry counts by its modulus, and an entry that is a
+vector by its Euclidean length, as one entry. Three variables and one
+variable of three components therefore have norms that differ by the
+normalization, `√3` at `p = 2`, and at any other `p` by more.
 
 Weighting matters on an adaptive mesh: refined regions contribute more
 *entries* per unit volume simply for being refined, so an unweighted
@@ -1266,8 +1280,8 @@ CPU, where the partials are combined in block order, it is exact across
 thread counts as well.
 """
 function volume_weighted_norm(fs::FieldSet{T,D}, u::AbstractVector; p::Real=2) where {T,D}
-    R = float(real(T))
-    isinf(p) && return mesh_mapreduce(abs, max, zero(R), fs, u; primaries=false)
+    R = realtype(T)
+    isinf(p) && return mesh_mapreduce(magnitude, max, zero(R), fs, u; primaries=false)
     total, volume = norm_parts(fs, u, p)
     volume == 0 && return zero(R)
     # `inv(R(p))`, not `1 / p`: the latter is a Float64 exponent, which
@@ -1289,7 +1303,7 @@ the `internalnorm` an adaptive integrator wants for such a vector.
 function volume_weighted_norm(sets::Tuple{Vararg{FieldSet}}, u::AbstractVector;
                               p::Real=2)
     check_statelength(u, sets)
-    R = float(real(eltype(first(sets).work)))
+    R = realtype(eltype(first(sets).work))
     if isinf(p)
         return mapreduce(i -> volume_weighted_norm(sets[i], stateview(u, sets, i); p=p),
                          max, eachindex(sets))
@@ -1314,7 +1328,7 @@ end
 # kernel argument is adapted to the device, closures included.
 function element_quadrature(f, ::Type{R}, array, fs::FieldSet{T,D}, g::NTuple{D,Int},
                             vars::UnitRange{Int}) where {R,T,D}
-    w = todevice(get_backend(array), element_tables(T, fs.P).quadrature)
+    w = todevice(get_backend(array), element_tables(floattype(T), fs.P).quadrature)
     function rf(acc, p)
         P1 = length(w)
         weight = prod(ntuple(d -> @inbounds(w[(p.I[d] - 1) % P1 + 1]), Val(D)))
@@ -1334,9 +1348,9 @@ function trapezoid_quadrature(f, ::Type{R}, array, fs::FieldSet{T,D}, g::NTuple{
                               vars::UnitRange{Int}) where {R,T,D}
     c, N = staggers(fs), fs.forest.N
     function rf(acc, p)
-        half = one(acc) / 2
+        half = one(floattype(typeof(acc))) / 2
         w = prod(ntuple(d -> c[d] == 1 && (p.I[d] == 1 || p.I[d] == N + 1) ? half :
-                             one(acc), Val(D)))
+                             one(half), Val(D)))
         return acc + w * sum(f, p.u)
     end
     return _block_fold(rf, +, zero(R), array, fs, g, vars, nothing)
@@ -1356,29 +1370,29 @@ element_quadrature_barrier(f, ::Type{R}, args...) where {R} =
 # and its domain volume times `nvars`.
 function norm_parts(fs::FieldSet{T,D}, u::AbstractVector, p::Real) where {T,D}
     forest = fs.forest
-    R = float(real(T))
+    R = realtype(T)
 
     # An integer exponent stays an integer: `abs(x)^2` is a squaring,
     # while `abs(x)^2.0` would drag a `Float64` operand into the
     # innermost loop — fatal on a device with no hardware fp64, and the
     # exact leak the type-genericity work went after.
     q = p isa Integer ? Int(p) : R(p)
-    # `float(real(T))` inline rather than the local `R`: a closure over a
+    # `realtype(T)` inline rather than the local `R`: a closure over a
     # local holding a type stores it as a `DataType` on Julia 1.10 and
     # returns `Any`, which cost the norm a dynamic dispatch per block
     # (found in review, measured at 2x the host time on 1.10.12).
-    cellvolume(key) = spacing(float(real(T)), forest, key)^D
+    cellvolume(key) = spacing(realtype(T), forest, key)^D
     total = if any(==(:vertex), fs.centering)
         # The trapezoid's weights along a vertex-like dimension (M22).
-        values = trapezoid_quadrature_barrier(x -> abs(x)^q, R, statearray(u, fs), fs,
+        values = trapezoid_quadrature_barrier(x -> magnitude(x)^q, R, statearray(u, fs), fs,
                                               ntuple(_ -> 0, D), 1:(fs.nvars))
         combine_blocks(+, zero(R), fs, values, cellvolume)
     elseif fs.P == 0
-        mesh_mapreduce(x -> abs(x)^q, +, zero(R), fs, u; weight=cellvolume)
+        mesh_mapreduce(x -> magnitude(x)^q, +, zero(R), fs, u; weight=cellvolume)
     else
         # The nodes are not equally spaced, so each gets its quadrature
         # weight: the norm the summation-by-parts property holds in.
-        values = element_quadrature_barrier(x -> abs(x)^q, R, statearray(u, fs), fs,
+        values = element_quadrature_barrier(x -> magnitude(x)^q, R, statearray(u, fs), fs,
                                             ntuple(_ -> 0, D), 1:(fs.nvars))
         combine_blocks(+, zero(R), fs, values, cellvolume)
     end

@@ -1,0 +1,12 @@
+# The environment of the WebAssembly test (CODE.md, "Tests"). Whisk is not
+# registered and changes quickly, so it is taken at one commit; a newer one is
+# a change to this file, tested like any other.
+[deps]
+KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+TreeAMR = "91bc416d-811c-44c1-9bc4-b9c8bbdbbd08"
+Whisk = "5b8e3c11-c6c3-4a7d-9b5d-6f1d2c8e7a01"
+
+[sources]
+TreeAMR = {path = "../.."}
+Whisk = {url = "https://github.com/SimonDanisch/Whisk.jl", rev = "f081f08ca088936b747aecd7e3ae340d90c9f867"}
