@@ -28,6 +28,7 @@ mesh, what the application writes, and in which steps to build it. Hydro
   - [Accuracy](#accuracy)
   - [Stability](#stability)
 - [Alternatives](#alternatives)
+  - [Three couplings compared](#three-couplings-compared)
 - [Milestones](#milestones)
 - [Open questions](#open-questions)
 
@@ -398,22 +399,53 @@ faces that are not periodic, several levels in 3D.
   give the fast calculation its slow neighbors from `C`'s four
   derivatives, by the stage expansions that
   [SUBCYCLING.md](SUBCYCLING.md#why-a-value-at-the-right-time-can-still-be-wrong)
-  cites. The slow side of the overlap disappears, and the nested mesh
-  needs 0.66 instead of 0.70. But the order drops: with the fourth-order
-  Laplacian the maximum error in `v` converges at 3.1 in 1D and 3.2 in 2D,
-  where the overlap keeps 4.0. So the overlap comes first. The same plan
-  could run this variant, which differs only in how slow points get their
-  stage values, if FD5 shows that the overlap is too expensive.
+  cites. Nothing is evaluated outward from the fast region, so bands never
+  meet, and the memory stays near that of one clock. **(proposed)** for
+  many clocks; see [the comparison](#three-couplings-compared).
 - **Sharing powers of the operator.** [The cost
   estimate](SUBCYCLING-COSTS.md#finite-difference-waves) shows that a
   fixed linear operator needs almost no extra work. Nonlinear equations
   cannot use this, and they are the goal.
-- **Coarse blocks beneath the refined region**, as in Berger–Oliger codes.
-  They would store data where the tree has no leaf, against the leaf-only
-  design, and the result would no longer converge to the global scheme's
-  semidiscrete solution on a fixed mesh.
+- **Coarse blocks beneath the refined region**, as in Berger–Oliger codes,
+  with the fast stages rebuilt as above. It needs data where the tree has
+  no leaf, and costs only a few percent less than rebuilding on the
+  leaves; see [the comparison](#three-couplings-compared).
 - **Recomputing whole blocks** instead of boxes: too much work, as
   [above](#launching-a-kernel-on-part-of-the-points).
+
+### Three couplings compared
+
+V1 is the overlap, V2 rebuilds the fast stages, V3 rebuilds them from a
+coarse layer under the fine mesh's edge. Prototypes in
+TreeGeneralizedHarmonic, 2027-01-02; `HISTORY.md`, M27, has the jobs. Errors
+are over global stepping's on the same mesh, and costs are counts.
+
+| | V1 | V2 | V3 |
+|---|---:|---:|---:|
+| Gauge wave, `N = 24`, `cfl` 1/2: error, L2 | 1.008 | 1.004 | 1.004 |
+| the same, Hamiltonian constraint, maximum | 1.00 | 1.59 | 1.59 |
+| `cfl` 1: error, L2 | 1.12 | 1.08 | 1.08 |
+| `cfl` 1: Hamiltonian constraint, maximum | 1.06 | 10.3 | 10.3 |
+| Moving hole, `cfl` 1/2: largest change near the change of clock, L2 | 2e-5 | 2e-4 | 9e-3 |
+| Two clocks, octant, `N = 16`: points evaluated | 0.70 | 0.66 | 0.65 |
+| A clock per level, 9 levels, `N = 8` | 0.36 | 0.26 | 0.24 |
+| the same, `N = 16` | 0.29 | 0.25 | 0.24 |
+| the same, `N = 32` | 0.26 | 0.24 | 0.24 |
+| State memory over one clock, a clock per level | 1.5–3.3 | 1.01–1.05 | 1.08–1.15 |
+
+- **Stability is the same** with dissipation: one limit, and no growth in
+  long runs. Without it V3 grows weakly on thin refined regions.
+- **V2 and V3 lose order in the constraint** at the change of clock, not
+  visibly in the solution. The excess falls about as `cfl⁴`: 4 % at `cfl`
+  1/4. It did not show on the hole.
+- **The stage corrections are needed.** Plain dense output at the stage's
+  time leaves a constraint error that does not converge.
+- **At `N = 8` V1's bands cross a whole level** two blocks thick, and the
+  recursion has to follow them. From `N = 16` on they barely meet.
+- V1's memory assumes whole vectors. Vectors of the bands alone would be
+  far smaller.
+
+Accuracy was measured with two clocks only.
 
 ## Milestones
 
@@ -566,6 +598,9 @@ the schedule, the clocks and the plan, then continue.
 ### FD7 — More than two clocks
 
 Design for eight or more step sizes from the start, not for three.
+**(proposed)** Couple them by rebuilding the fast stages (V2 in [the
+comparison](#three-couplings-compared)) and keep the overlap as the
+reference to test against.
 The same rule applied recursively, as in
 [SUBCYCLING.md](SUBCYCLING.md#one-coarse-step-on-the-leaves): each half of
 a fast step is itself a slow step of the next clock, and must also supply
