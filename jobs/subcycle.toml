@@ -1,0 +1,104 @@
+# What subcycling with two clocks costs and gains on one AMD node
+# (`bench/subcycle.jl`): a slow step, each stage on its part of the mesh,
+# against two steps of `H/2` on the whole mesh, on the nested mesh and the
+# one-box mesh, for a stand-in with the cost of an Einstein right-hand side
+# and for the wave equation, at `N = 16` and `32`, on 1 to 64 pinned threads
+# with pages placed by first touch; and the nested mesh again with the pages
+# interleaved, which global stepping does not need and subcycling does ("Two
+# clocks" in `CODE.md`). Every run compares its result with the reference step
+# before it times anything. `jobs/subcycle-gpu.toml` is the
+# same on an H200.
+#
+#     simlaunch snapshot . --study <study>
+#     simlaunch prepare <study> --site symmetry --spec jobs/subcycle.toml
+#     simlaunch submit <study> jobs/subcycle.toml --site symmetry
+name = "subcycle"
+env = "test"
+pin = true
+vars = { TREEAMR_BENCH_SECONDS = "15" }
+
+[site.symmetry]                     # 64 cores in 8 NUMA domains
+julia = "1.13"                      # the project's floor, on Symmetry only: an Alliance
+                                    # site's MPI recipe names its own patched Julia,
+                                    # which cannot be combined with `julia`
+time = "2:00:00"
+resources = { nodes = 1 }
+
+[after]
+cmd = "grep -h '^P' $SIMLAUNCH_JOBDIRS --include=output.log -r | cut -f2-"
+
+[[run]]
+label = "nested-einstein-n16"
+threads = [1, 4, 8, 16, 32, 64]
+vars = { TREEAMR_BENCH_MESH = "nested", TREEAMR_BENCH_KERNEL = "einstein", TREEAMR_BENCH_N = "16" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "nested-einstein-n32"
+threads = [1, 4, 8, 16, 32, 64]
+vars = { TREEAMR_BENCH_MESH = "nested", TREEAMR_BENCH_KERNEL = "einstein", TREEAMR_BENCH_N = "32" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "nested-wave-n16"
+threads = [1, 4, 8, 16, 32, 64]
+vars = { TREEAMR_BENCH_MESH = "nested", TREEAMR_BENCH_KERNEL = "wave", TREEAMR_BENCH_N = "16" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "nested-wave-n32"
+threads = [1, 4, 8, 16, 32, 64]
+vars = { TREEAMR_BENCH_MESH = "nested", TREEAMR_BENCH_KERNEL = "wave", TREEAMR_BENCH_N = "32" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "box-einstein-n16"
+threads = [1, 4, 8, 16, 32, 64]
+vars = { TREEAMR_BENCH_MESH = "box", TREEAMR_BENCH_KERNEL = "einstein", TREEAMR_BENCH_N = "16" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "box-einstein-n32"
+threads = [1, 4, 8, 16, 32, 64]
+vars = { TREEAMR_BENCH_MESH = "box", TREEAMR_BENCH_KERNEL = "einstein", TREEAMR_BENCH_N = "32" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "box-wave-n16"
+threads = [1, 4, 8, 16, 32, 64]
+vars = { TREEAMR_BENCH_MESH = "box", TREEAMR_BENCH_KERNEL = "wave", TREEAMR_BENCH_N = "16" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "box-wave-n32"
+threads = [1, 4, 8, 16, 32, 64]
+vars = { TREEAMR_BENCH_MESH = "box", TREEAMR_BENCH_KERNEL = "wave", TREEAMR_BENCH_N = "32" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "interleaved-nested-einstein-n16"
+threads = [8, 16, 32, 64]
+prefix = "numactl --interleave=all"
+vars = { TREEAMR_BENCH_MESH = "nested", TREEAMR_BENCH_KERNEL = "einstein", TREEAMR_BENCH_N = "16" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "interleaved-nested-einstein-n32"
+threads = [8, 16, 32, 64]
+prefix = "numactl --interleave=all"
+vars = { TREEAMR_BENCH_MESH = "nested", TREEAMR_BENCH_KERNEL = "einstein", TREEAMR_BENCH_N = "32" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "interleaved-nested-wave-n16"
+threads = [8, 16, 32, 64]
+prefix = "numactl --interleave=all"
+vars = { TREEAMR_BENCH_MESH = "nested", TREEAMR_BENCH_KERNEL = "wave", TREEAMR_BENCH_N = "16" }
+cmd = "bench/subcycle.jl"
+
+[[run]]
+label = "interleaved-nested-wave-n32"
+threads = [8, 16, 32, 64]
+prefix = "numactl --interleave=all"
+vars = { TREEAMR_BENCH_MESH = "nested", TREEAMR_BENCH_KERNEL = "wave", TREEAMR_BENCH_N = "32" }
+cmd = "bench/subcycle.jl"

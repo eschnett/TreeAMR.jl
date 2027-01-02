@@ -576,8 +576,11 @@ ownerblocks(group, ::PackedSlots) = group.sourceblocks
 ownercount(dest, src) = size(dest, ndims(dest))
 ownercount(::PackedSlots, src) = size(src, ndims(src))
 
+# `split`, where it is not empty, is another split of the blocks over the
+# threads: that of a fill of part of the ghosts, whose targets may belong to
+# few owners ("Two clocks" in CODE.md).
 function run_phase!(dest, src, groups, nvars::Integer, backend; tables=nothing,
-                    srcs=(src,), scale::Bool=true)
+                    srcs=(src,), scale::Bool=true, split::Vector{UnitRange{Int}}=BY_OWNER)
     for group in groups
         run_group!(dest, src, group, nvars, backend; tables=tables, srcs=srcs, scale=scale)
     end
@@ -585,16 +588,17 @@ function run_phase!(dest, src, groups, nvars::Integer, backend; tables=nothing,
 end
 
 function run_phase!(dest, src, groups, nvars::Integer, backend::CPU;
-                    tables=nothing, srcs=(src,), scale::Bool=true)
-    nb = ownercount(dest, src)
-    if length(threadchunks(nb)) <= 1
+                    tables=nothing, srcs=(src,), scale::Bool=true,
+                    split::Vector{UnitRange{Int}}=BY_OWNER)
+    chunks = isempty(split) ? threadchunks(ownercount(dest, src)) : split
+    if length(chunks) <= 1
         for group in groups
             run_group!(dest, src, group, nvars, backend; tables=tables, srcs=srcs,
                        scale=scale)
         end
         return nothing
     end
-    owner_foreach(nb) do _, owned
+    owner_foreach(chunks) do _, owned
         for group in groups
             owners = ownerblocks(group, dest)
             lo = searchsortedfirst(owners, first(owned))
@@ -1039,9 +1043,11 @@ Base.@nospecializeinfer function run_stages!(dest::AbstractArray, src::AbstractA
                                              range::UnitRange{Int},
                                              locals::Vector{<:TransferGroup},
                                              forest::Forest, backend, @nospecialize(sends),
-                                             srcs::Tuple)
+                                             srcs::Tuple,
+                                             split::Vector{UnitRange{Int}})
     if !anyremote(stages, range)
-        run_phase!(dest, src, locals, nvars, backend; tables=tables, srcs=srcs)
+        run_phase!(dest, src, locals, nvars, backend; tables=tables, srcs=srcs,
+                   split=split)
         synchronize(backend)
         return sends::Union{Nothing,Vector{Any}}
     end
@@ -1052,9 +1058,9 @@ Base.@nospecializeinfer function run_stages!(dest::AbstractArray, src::AbstractA
     return out
 end
 run_stages!(fs::FieldSet, stages, range::UnitRange{Int}, locals, forest::Forest, backend,
-            sends) =
+            sends, split::Vector{UnitRange{Int}}=BY_OWNER) =
     run_stages!(fs.work, fs.work, fs.nvars, fs.tables, stages, range, locals, forest,
-                backend, sends, (fs.work,))
+                backend, sends, (fs.work,), split)
 
 # The message steps of `run_stages!`, each a function of only what it
 # reads, so that the larger part of the driver is compiled once per
@@ -1166,12 +1172,14 @@ function exchange_ghosts!(fs::FieldSet, schedule::GhostSchedule, boundary, backe
     # reads a copy.
     sends = nothing
     for k in 1:(p1 - 1)
-        sends = run_stages!(fs, stages, groups[k], locals[k], forest, backend, sends)
+        sends = run_stages!(fs, stages, groups[k], locals[k], forest, backend, sends,
+                            phase_split(schedule, k))
     end
     # Phase 1: same-level copies and restrictions. Both read own points
     # only, which stage 0 has made final, so they cannot race with each
     # other.
-    sends = run_stages!(fs, stages, groups[p1], locals[p1], forest, backend, sends)
+    sends = run_stages!(fs, stages, groups[p1], locals[p1], forest, backend, sends,
+                        phase_split(schedule, p1))
 
     # Physical boundaries, before prolongation rather than after
     # everything: a block against the domain edge has prolongation
@@ -1194,7 +1202,8 @@ function exchange_ghosts!(fs::FieldSet, schedule::GhostSchedule, boundary, backe
     # that read prolongated ghosts run after the group whose stage fills
     # them (`boundary_after_stage!`), in level order.
     for k in (p1 + 1):length(groups)
-        sends = run_stages!(fs, stages, groups[k], locals[k], forest, backend, sends)
+        sends = run_stages!(fs, stages, groups[k], locals[k], forest, backend, sends,
+                            phase_split(schedule, k))
         boundary === nothing && continue
         for i in groups[k]
             boundary_after_stage!(fs, boundary, schedule, backend, stages[i].tag)
@@ -1203,6 +1212,10 @@ function exchange_ghosts!(fs::FieldSet, schedule::GhostSchedule, boundary, backe
     sends === nothing || waitall(forest.comm, sends)
     return fs
 end
+
+# The split over the threads of a schedule's `k`-th run of stages: by owner,
+# but for a part of a schedule on the CPU (`partial_schedule`).
+phase_split(s::GhostSchedule, k::Int) = isempty(s.splits) ? BY_OWNER : s.splits[k]
 
 # The part of a hook that runs after a phase-2 stage: nothing, but for the
 # relative hook, whose regions next to a coarser block read the ghosts
@@ -1968,16 +1981,16 @@ function unify_stage_0!(A, srcs::Tuple, fs::FieldSet, tables, schedule, backend;
         stages = schedule.stateunify
         isempty(stages) && return nothing
         sends = run_stages!(A, A, fs.nvars, tables, stages, 1:1, stages[1].locals, forest,
-                            backend, nothing, srcs)
+                            backend, nothing, srcs, BY_OWNER)
     elseif schedule isa GhostSchedule
         for k in 1:(schedule.phase1group - 1)
             sends = run_stages!(A, A, fs.nvars, tables, schedule.stages,
                                 schedule.stagegroups[k], schedule.grouplocals[k], forest,
-                                backend, sends, srcs)
+                                backend, sends, srcs, BY_OWNER)
         end
     else
         sends = run_stages!(A, A, fs.nvars, tables, schedule.stages, 1:1, schedule.unify,
-                            forest, backend, nothing, srcs)
+                            forest, backend, nothing, srcs, BY_OWNER)
     end
     sends === nothing || waitall(forest.comm, sends)
     return nothing
@@ -2371,7 +2384,7 @@ end
     i = findfirst(st -> st.tag == tag, s.stages)
     i === nothing && return sends
     return run_stages!(fs.work, fs.work, fs.nvars, group.tables[m], s.stages, i:i,
-                       s.stages[i].locals, s.forest, backend, sends, srcs)
+                       s.stages[i].locals, s.forest, backend, sends, srcs, BY_OWNER)
 end
 
 @noinline function member_hook!(group, schedules, hooks, m::Int, backend)

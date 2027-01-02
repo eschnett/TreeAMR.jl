@@ -899,6 +899,9 @@ struct GhostSchedule{T,D,R,BK<:Backend,GRP<:TransferGroup{<:Any,D},
     # Built for a set with a chart index (M25), whose ghosts beyond a kinked
     # entry are not interpolated, so that it has no glue plan.
     chart::Bool
+    # The split of the blocks over the threads for each run of stages; empty,
+    # by owner, but for a part of a schedule ("Two clocks" in CODE.md).
+    splits::Vector{Vector{UnitRange{Int}}}
 
     # The constructor the build calls, which derives `grouplocals`: inside
     # it every type is static, which the build's own body is not.
@@ -906,14 +909,16 @@ struct GhostSchedule{T,D,R,BK<:Backend,GRP<:TransferGroup{<:Any,D},
         forest, generation, G, centering, P, glue, operators, backend, unify,
         phase1, phase2, levels, boundaries, boundaryplan, stages, stagegroups,
         stateunify, glueplan::GP, selfimage, stateselfimage,
-        parities, axis, means, chart) where {T,D,R,BK,GRP,BP,ST,GP}
+        parities, axis, means, chart,
+        splits=Vector{UnitRange{Int}}[]) where {T,D,R,BK,GRP,BP,ST,GP}
         p1 = findfirst(r -> any(i -> stages[i].tag == PHASE1_TAG, r), stagegroups)::Int
         return new{T,D,R,BK,GRP,BP,ST,GP}(forest, generation, G, centering, P, glue,
                                           operators, backend, unify, phase1, phase2,
                                           levels, boundaries, boundaryplan, stages,
                                           stagegroups, group_locals(stages, stagegroups),
                                           p1, stateunify, glueplan, selfimage,
-                                          stateselfimage, parities, axis, means, chart)
+                                          stateselfimage, parities, axis, means, chart,
+                                          splits)
     end
 end
 

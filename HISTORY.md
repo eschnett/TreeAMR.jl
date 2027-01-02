@@ -74,6 +74,7 @@ of them. Each milestone's steps are listed in its record under
   - [M24 — Variables as tensor components](#m24--variables-as-tensor-components)
   - [M25 — Chart components across sets and glues](#m25--chart-components-across-sets-and-glues)
   - [M26 — Checkpoints back in TreeAMR](#m26--checkpoints-back-in-treeamr)
+  - [M27 — Time subcycling](#m27--time-subcycling)
   - [M28 — Complex and vector-valued fields](#m28--complex-and-vector-valued-fields)
 - [Downstream checks](#downstream-checks)
 - [Development environment and CI](#development-environment-and-ci)
@@ -9016,6 +9017,107 @@ own first, so that the next commit is the adaptation.
   against the registered 0.4.2. No package depended on TreeIOHDF5 any
   more, and Erik archived its repository the same day. Its releases stay
   in the registry, for TreeAMR 0.4 only.
+
+### M27 — Time subcycling
+
+Erik planned M27 in eschnett/TreeAMR.jl#111 (2026-12-31). On the same day
+he asked for a design for vertex-centered finite differences
+([SUBCYCLING-FD.md](SUBCYCLING-FD.md)) and then for its milestones, which
+Claude's agents built and Claude reviewed on 2026-12-31 and 2027-01-01.
+The design as it stands is "Two clocks" in [CODE.md](CODE.md#two-clocks).
+
+- **FD1 — the reference.** Both calculations on the whole mesh. The design
+  expected rates of 3.8 to 3.9 in time on a fixed mesh; at steps small
+  enough they are 3.89 to 4.06.
+- **FD2 — the plan.** Counts on TreeGeneralizedHarmonic's meshes decided to
+  go on: 0.65 to 0.70 of the evaluations with the finest level fast.
+- **FD3 — partial stages.** Equal to the reference bit for bit. Built by
+  owner first, one launch per box shape on a device; FD5 replaced both.
+- **FD4 — the range.** Symmetry, study `treeamr-subcycle-range-fd4b`, jobs
+  661216 and 661223. An earlier study with a wrong step limit for two levels
+  on one clock was cancelled and not used.
+- **FD5 — the cost.** Symmetry, final study `treeamr-fd5-subcycle`, jobs
+  661402 (two EPYC 7532) and 661404 (H200).
+
+- **FD6 — the applications** (2027-01-01), through exported names only, on
+  branches `two-clocks` of clones of TreeWave (da26e32) and
+  TreeGeneralizedHarmonic (ae9aab6), not pushed.
+  - *TreeWave.* Global runs bit for bit as before. An adaptive pulse and a
+    blast wave with regrids have global stepping's worst error within 1e-4 of
+    it; a restart from a checkpoint is bit for bit. One thread of an EPYC
+    node, job 662130: 1.57 to 1.59 on two nested cubes in 3D, 0.95 to 1.03 on
+    one. It asked for `plan.tableau`, `Inf` as an empty clock's spacing, and
+    `own_row`, without which a kernel in SIMD lanes left points out silently.
+  - *TreeGeneralizedHarmonic, gauge wave*, `q = 4`, one refined block in 3D,
+    Trillium job 3283801: order 3.97 and 4.06 (without and with dissipation)
+    at `cfl` up to 3/4. Error over global stepping's at `N = 24`: 1.0005 at
+    `cfl = 1/4`, 1.008 at 1/2, 1.04 at 3/4, 1.12 at 1. At equal error the
+    speedup is divided by that. The 1.33 to 1.37 of FD1's 2D wave does not
+    appear, probably because the spatial error is far the larger here. The
+    stability limit on noise is global stepping's, between 1.1 and 1.15.
+  - *Kerr–Schild hole* on the nested octant, `cfl = 1/2`, Trillium jobs
+    3283526 and 3283671: constraints, error and `M_irr` equal to six digits
+    at rest (24 M) and moving at `v = 1/5` at `h = 1/16` (8 M). At `h = 1/24`
+    the moving run's L2 norms differ by up to 0.13 % and the largest `ℋ` by
+    2 %: a jump of the core's target falls on a stage's time, and rounding
+    decides. Started off the grid the runs agree to six digits again, to
+    3 M (job 3283874).
+  - *Speed*, two EPYC 7543, Symmetry job 662234, each stepping on its better
+    pages: 1.54 at 8 threads, 1.39 and 1.41 at 32, 1.24 and 1.22 at 64 (`N =
+    16`, 32). By first touch it loses at 64 threads and `N = 32` (0.92). On an
+    H100, Trillium job 1746595, 1.33 and 1.36. The H200 job 662277 had not
+    run.
+  - *Not covered*: the ball, rotating seams and MPI, which a plan refuses;
+    several holes; a mesh that regrids often.
+  - *Where the step function lives.* Both ports, and Claude, recommended
+    moving it into TreeAMR. Erik decided against it for now (2027-01-01): it
+    is a temporary function, since in the end there may be deep hierarchies
+    with eight or more step sizes.
+
+- **Three couplings compared** (2027-01-01). Erik asked how the design
+  relates to the literature's coarse mesh under the fine one, then for the
+  comparison; the result is under "Three couplings compared" in
+  [SUBCYCLING-FD.md](SUBCYCLING-FD.md#three-couplings-compared). The design
+  had set a coarse layer aside without counting its cost, and said that it
+  would not converge to the global scheme's semidiscrete solution: it does,
+  at order one to two, with errors of 1e-9 and below. Code on a local branch
+  `clock-variants` of the TreeGeneralizedHarmonic clone; Trillium studies
+  `tgh-clock-variants` (job 3284479) and `tgh-clock-variants-2` (3284565,
+  3284745, 3284790, 3284821).
+
+*Set aside on 2026-12-31, proposed again on 2027-01-01 for many clocks:
+rebuilding the fast stages from the slow step's derivatives*,
+which saves the slow side of the overlap (0.66 of the evaluations for
+0.70). With the fourth-order Laplacian the maximum error of `v` converged
+at 3.1 in 1D and 3.2 in 2D, where the overlap keeps 4.0 (a prototype,
+2026-12-31).
+
+*Rejected ways to share a stage between threads*, job 661375, nested mesh,
+Einstein stand-in, two EPYC 7543; speedup against global stepping on the
+same pages, by first touch / interleaved:
+
+| | `N = 16`, 64 threads | `N = 32`, 64 | `N = 16`, 32 | `N = 32`, 32 |
+|---|---|---|---|---|
+| by owner | 0.92 / 0.91 | 0.83 / 0.92 | 0.78 / 0.78 | 0.80 / 0.83 |
+| even, fixed | 0.93 / 1.15 | 0.77 / 1.11 | 1.16 / 1.33 | 1.07 / 1.24 |
+| taking over, pieces of 1/8 share, by row length | 0.98 / 1.27 | 0.94 / 1.37 | 1.13 / 1.47 | 1.26 / 1.53 |
+| taking over, 1/8, by block | 1.01 / 1.27 | 0.91 / 1.41 | 1.23 / 1.50 | 1.16 / 1.52 |
+| taking over, 1/3, by block (kept) | 0.99 / 1.23 | 1.01 / 1.37 | 1.21 / 1.46 | 1.19 / 1.50 |
+
+Pieces of a third of a share were kept because they are close for the
+Einstein stand-in and better for the wave at 64 threads and `N = 16` (1.35
+against 1.12 by first touch). An ownership within each clock, with the
+pages placed by it, gave 0.97 and 1.24 at `N = 16` and 32 against 1.00 and
+1.34 (job 661367). The prototypes' code is in those studies' snapshots
+only.
+
+*Rejected on a device: one launch per box shape* (job 661345): the kernel
+took 1.62 and 0.81 of global stepping's time at `N = 16` and 32, over a list
+of points 0.57 and 0.59, and the step's speedup went from 1.02 and 1.27 to
+1.32 and 1.41.
+
+*Found in review*: pieces were first cut along the last dimension in 1D too,
+where that is the row, so that a workgroup followed the thread count.
 
 ### M28 — Complex and vector-valued fields
 

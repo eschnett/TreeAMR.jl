@@ -351,7 +351,9 @@ end
         @test turned("PS3e")[1] > 0
         # Every state printed after its steps is unified bit for bit ("Copies
         # in a state" in CODE.md).
-        @test count(l -> occursin(r" unified true$", l), lines) >= 10
+        @test count(l -> occursin(r" unified true$", l), lines) >= 12
         @test !any(l -> occursin(r" unified false$", l), lines)
+        @test count(contains(" clocks state "), lines) ==
+              count(contains(r" clocks state .* finite true "), lines) == 3
     end
 end

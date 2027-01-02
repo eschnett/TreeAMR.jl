@@ -31,6 +31,9 @@ TreeIOHDF5, which held them from 0.2.0 to 0.4.1, as TreeAMR's HDF5
 extension ([Checkpoint and restart](#checkpoint-and-restart)); what an
 application changes is in the [migration
 note](docs/src/migration-checkpoints.md).
+M27, time subcycling, has its finite-difference part on two clocks
+([Two clocks](#two-clocks)): experimental, unreleased, and not yet used by
+an application's released version; its conservative part is not begun.
 M28, complex and vector-valued field sets ([Precision](#precision)), is
 implemented and not yet released.
 Next is visualization export
@@ -69,6 +72,7 @@ below names a step of the milestone records there
   - [Checkpoint and restart](#checkpoint-and-restart)
 - [Application interface (sketch)](#application-interface-sketch)
 - [Time integration](#time-integration)
+  - [Two clocks](#two-clocks)
 - [Parallelism](#parallelism)
   - [The CPU backend](#the-cpu-backend)
   - [Distributed meshes](#distributed-meshes)
@@ -99,12 +103,14 @@ equation, simple hydro), the Einstein equations, relativistic GRMHD.
 - **No physics.** The package provides the AMR mesh and its operations.
   Applications supply the equations, fluxes, and any physics-specific
   interpolation operators (see [Operators](#operators)).
-- **No subcycling.** All cells advance with the same global
+- **No subcycling by default.** All cells advance with the same global
   timestep, set by the finest level. This removes time interpolation from ghost
   filling, makes the entire hierarchy a single state vector for standard
   ODE integrators, and reduces conservation at coarse-fine faces to a
-  purely spatial condition. The cost is wasted coarse-level work, which we
-  accept.
+  purely spatial condition. The cost is wasted coarse-level work. For
+  vertex-centered finite differences an application may use [two
+  clocks](#two-clocks) instead, which is experimental. Conservative schemes
+  cannot.
 - **Every centering.** The package does all `2^D` centerings
   at once — in 3D: cell, vertex, three faces, three edges — because once
   the storage and the one-dimensional stencil builders know about one
@@ -6967,6 +6973,348 @@ regrid unify after they write. The state is then unified at all times,
 and the integrator's output, a norm, a checkpoint or a limiter read it as
 it is ("Copies in a state" under [Closed blocks](#closed-blocks)).
 
+### Two clocks
+
+**(proposed)** [SUBCYCLING-FD.md](SUBCYCLING-FD.md) designs subcycling for
+vertex-centered finite differences: the slow blocks take one Runge–Kutta
+step of `H`, the fast ones two of `H/2`, as two complete calculations from
+one synchronized state that overlap at the change of clock. What exists is
+the plan of such a step (`src/clocks.jl`) and the operations that run a
+stage of it on its part of the mesh (`src/points.jl`). The loop over the
+stages is the application's, as every integrator's is; the one in
+`test/subcycle.jl` runs any explicit tableau. It is faster than global
+stepping where the slow levels hold much of the mesh ("Where it is faster",
+below). The names are experimental.
+
+**The clocks.** `BlockClocks(forest; fast)` asks a function of the key
+which blocks are fast. A block may not be slower than a coarser block it
+touches, across an edge, a corner or a periodic wrap too. Two things rest
+on that rule. The finest holder of a shared point, which has its primary,
+is then also one of its fastest. And whether a primary's point is held by
+a fast block is one bit per piece of its block's closed box, as whether it
+is a primary is: a finer block does not hold it, a coarser fast one makes
+its own block fast, and a neighbor of its level covers the whole piece.
+Only a slow block finer than some fast one can break the rule, so clocks
+chosen by level ask the tree nothing.
+
+**Which result a point keeps.** The fast one if *any* block holding it is
+fast. Asking the primary's own block is wrong where a slow and a fast block
+of one level meet: the primary is chosen by position and may lie on the
+slow one. Stage 0's transfers say who holds a copy of what, so the mask
+(`SubcyclePlan`'s `retained`) comes from the schedule without a search.
+
+**Which points a stage needs.** `SubcyclePlan` goes backwards. A stage
+evaluates the right-hand side where the step's result is needed, if its
+weight in the tableau is not zero, and where the state of a later stage is
+needed that uses its derivative. Its own state is needed at the primaries
+those evaluations read, and `reads` finds them by running the fill in
+reverse: widen the points by the stencil's reach inside each block's stored
+array, then go from the finest prolongation down through phase 1 to stage
+0, and wherever a transfer writes a marked point mark the window it reads.
+So corners, walls, several levels and a change of clock away from the
+change of spacing are nothing special, and no tree query is made. The plan
+keeps the tableau, so an integrator cannot run it with the coefficients of
+another one. Three choices in it matter:
+
+- *The whole window counts*, zero weights included. A device sums them all,
+  and `0 · NaN` is `NaN`.
+- *The widening is a full box of the declared reach*, and every variable is
+  read in all of it. A stencil that reaches one point less for its mixed
+  derivatives would need fewer corners, up to 0.7% of a step's
+  evaluations on the meshes below.
+- *Hook regions count as the relative hook reads them*, at the stage they
+  run after, and so do the walls a prescribing hook writes, since which
+  hook will run is not known. A hook in the region form that reads deeper
+  into its block is outside what a plan can see.
+
+The first stage of the two calculations is one evaluation where the
+tableau's first abscissa is zero, and covers the whole mesh. A stage that
+does is given the full schedule itself.
+
+**Sets are boxes.** A transfer maps a box to a box, so each block has a
+short list of them. While marks are collected they may overlap;
+`disjoint_boxes` then rewrites a set as boxes that depend on the set alone.
+That is what makes a plan independent of the thread count and of the
+dictionary order of a schedule's groups. A block with all its primaries in
+a set shares the list of its primaries with it, so that the test is `===`
+and a whole-mesh stage costs nothing. The boxes of a stage are batched by
+shape, `PointBatch`, as a boundary's regions are. Over the exact dependence
+set, found point by point, the plan evaluates at most 1.5% more
+(`clocks_tests.jl`): a restriction by injection reads every other fine
+point, and its box covers those between.
+
+**A partial schedule is a `GhostSchedule`** of the same concrete type:
+the full one's groups with shorter block lists, still sorted, sharing their
+stencils, and the hook regions of stages W, 1 and 2 and stage P's
+projections filtered alike. So whatever runs a schedule runs it, and
+nothing new is compiled. Empty groups and levels are dropped; the stage
+groups carry over, since fewer transfers cannot conflict where more did
+not. A kept transfer fills its whole target box, and may read a value the
+stage did not compute, but then only for ghosts nothing reads. `unify!` of
+a state through a partial schedule still unifies all of it.
+
+**What it costs, in counts.** `subcycle_work` counts the points evaluated,
+the points filled and a device's launches. On the mesh of
+`bench/nested.jl`, with RK4, reach 3 and order 6, relative to stepping
+everything at `H/2`:
+
+| `N` | fast levels | without overlap | evaluated | filled |
+|---:|---|---:|---:|---:|
+| 16 | finest | 0.639 | 0.698 | 0.754 |
+| 16 | two finest | 0.759 | 0.818 | 0.880 |
+| 16 | three finest | 0.880 | 0.938 | 1.006 |
+| 32 | finest | 0.638 | 0.665 | 0.734 |
+
+The launches hardly go down with the points, 4538 a step against 4688: the
+fills make nearly all of them, one per transfer group whatever its length.
+Building the plan of that mesh took 4.5 ms on the laptop at one thread,
+against 15 ms for its schedule.
+
+On the CPU the busiest thread counts, and the report has that too, for the
+thread count Julia runs with or any other (`threads`): what the busiest
+thread evaluates and fills, added up over the stages and the phases of their
+fills, against the same for global stepping. Those ratios predict the time
+below. Two things in it a total does not show. A launch over the whole mesh
+computes every copy of a shared point, and one on a stage's points primaries
+only, so at one thread the evaluations are 0.62 of global stepping's and not
+0.70. And global stepping's own fill is uneven, since a prolongation writes
+the blocks of one level, which few threads own.
+
+**Where it is faster.** `bench/subcycle.jl` times a slow step against two
+RK4 steps of `H/2` on the whole mesh, each right-hand side there ending with
+its `unify!`. The Einstein stand-in has 20 variables, reach 3 and `G = 3`,
+and costs what TreeGeneralizedHarmonic's kernel does, 0.52 µs a point on one
+core and 1.1 to 1.4 ns on the device. The wave has two variables and reach 2
+and is mostly ghost fill and copies. "Nested" is the mesh above with the finest
+level fast, "box" a periodic `4³` brick with its central `2³` roots refined,
+120 blocks of which 64 are fast. The speedup of a step (two EPYC 7532,
+pinned, `Float64`; one H200), with the one the counts predict in
+parentheses:
+
+| mesh, kernel, `N` | 1 thread | 8 | 16 | 32 | 64 | H200 |
+|---|---|---|---|---|---|---|
+| nested, Einstein, 16 | 1.47 (1.46) | 1.55 (1.51) | 1.61 (1.57) | 1.47 (1.60) | 1.33 (1.52) | 1.32 (1.40) |
+| nested, Einstein, 32 | 1.56 (1.52) | 1.56 (1.53) | 1.56 (1.55) | 1.47 (1.57) | 1.27 (1.50) | 1.41 (1.50) |
+| nested, wave, 16 | 1.51 (1.45) | 1.43 (1.54) | 1.25 (1.60) | 1.31 (1.63) | 1.22 (1.50) | 1.19 (1.40) |
+| nested, wave, 32 | 1.46 (1.46) | 1.54 (1.54) | 1.52 (1.56) | 1.42 (1.57) | 1.46 (1.49) | 1.23 (1.41) |
+| box, Einstein, 16 | 0.92 (0.95) | 1.00 (1.00) | 1.02 (1.02) | 0.94 (0.99) | 0.95 (0.94) | 0.96 (0.92) |
+| box, Einstein, 32 | 1.06 (1.09) | 1.11 (1.12) | 1.10 (1.14) | 0.95 (1.09) | 0.88 (1.04) | 1.02 (1.05) |
+| box, wave, 16 | 0.87 (0.97) | 0.91 (1.07) | 0.95 (1.11) | 0.98 (1.06) | 1.02 (0.97) | 0.98 (0.95) |
+| box, wave, 32 | 0.92 (1.00) | 1.11 (1.16) | 1.12 (1.17) | 0.90 (1.10) | 0.93 (0.99) | 0.99 (0.97) |
+
+The nested mesh has its pages interleaved from 16 threads on, global
+stepping's too; everything else is by first touch. The prediction takes
+global stepping's time apart, its fill by the ratio of points filled and the
+rest by that of points evaluated. So:
+
+- *Run it on a hierarchy whose slow levels hold most of the work*, with an
+  expensive kernel or a cheap one. On a small refined box it gains nothing
+  at `N = 16`, and a tenth at best at `N = 32`. Ask `subcycle_work` first.
+- *At a whole node the gain shrinks*: this mesh has 64 fast blocks, one a
+  thread. Against global stepping on its better pages, first touch, the
+  Einstein stand-in gains 1.17 (`N = 16`) and 1.14 (`N = 32`) at 64 threads,
+  not the 1.33 and 1.27 of the table.
+- *On a device the fill is the limit*, 0.84 of global stepping's time at
+  `N = 16` and 0.80 at 32 for 0.75 and 0.73 of its points, because it makes
+  nearly as many launches. At `N = 16` they are most of it: fitting the two
+  block sizes, a fill costs 8.7 µs a launch and 0.6 ns a point, so 0.83 of
+  global stepping's fill is launches. Merging transfer groups would help both
+  **(open)**.
+- *At equal error divide by the ratio of the errors* at fourth order in 3D,
+  where work and error both go with the fourth power of the resolution. The
+  subcycled step's maximum error over global stepping's, for the wave
+  equation with one refined box, is 1.00 with the second-order Laplacian, and
+  with the fourth-order one 1.04 to 1.09 in 1D and 1.33 to 1.37 in 2D, where
+  the box has corners. It is not measured in 3D or on the nested mesh.
+- *The overlap* is 7 % of a subcycled step at `N = 32` and 13 % at `N = 16`,
+  for the Einstein stand-in on the nested mesh, on the CPU up to 8 threads
+  and on the device alike, more than half of it in the fill.
+
+A step allocates on the host about what global stepping's does, 2.2 MB at one
+thread and 18 MB at 64.
+
+**Running a stage.** An application's right-hand side takes one more
+argument, `on`: a stage of the plan, or `nothing` for the whole mesh.
+`scatter!`, `fill_ghosts!` and `unify!` have a method with it, and
+`map_points!` launches a kernel on the points a stage evaluates, handing it
+`at` as its first argument, which `own_index` turns into the point. On
+`nothing` each is the ordinary function, so the global path runs and
+compiles what it did. `combine_points!` is the integrator's part, `y = x +
+Σ a k` on a set of points. Five rules:
+
+- *A kernel in SIMD lanes counts its groups from `own_row`.* It works at the
+  first point of each group of `W` along a row, and on a stage a row begins
+  wherever a box does. Counted from the block's first point, groups whose
+  first point is not in the box are left out, silently.
+- *The box list decides which points are computed*, not the kernel, so a
+  kernel never sees an input that its stage did not fill. Every other point
+  of the working array is stale.
+- *Only primaries are advanced.* `unify!` does nothing on a stage, and the
+  step unifies its result once: the state is unified at synchronized times
+  and no others.
+- *`on` must come from the schedule the fill is given*, and its points from
+  the forest's present leaves. Both are checked, the first by the state's
+  stage 0, which a partial schedule shares with the whole one.
+- *A stage on the whole mesh is one launch* over every own point,
+  secondaries included, as an ordinary right-hand side.
+
+**The launches.** On a device a stage's kernel is one launch over a list of
+its points, 4 bytes each, and so is each copy, over the list and the
+variables. A launch costs 3.3 µs to queue and 10 µs to wait for, and a launch
+per box shape, up to 87 a stage, cost more than it computed: on an H200 at
+`N = 16` the Einstein stand-in's kernel took 1.6 times as long as in global
+stepping, where over the list it takes 0.57 times.
+
+On the CPU a stage's boxes are cut into pieces along their last dimension,
+and a launch covers one piece (`BoxPoints`). Its block and first point are
+values in the kernel's argument: read from a list at every point, as a launch
+over many boxes has to, they kept PoCL from vectorizing the package's
+combinations, which then took four times as long. The workgroup is **one
+row of the box** along the first dimension, or a divisor of it
+(`launch_by_row!`): it tiles the box and is never two rows deep, as
+`launch_by_owner!`'s, but takes one row where that takes as many as fit.
+PoCL compiles a kernel again for every workgroup size, 0.16 s for a small
+one and minutes for a heavy one, and the 190 box shapes of the plan above at
+`N = 16` would take 54 sizes of slab, where they take 10 of row. Results do
+not depend on the thread count, since the pieces are whole rows.
+
+**Threads share a stage, and do not own it.** The blocks of one clock are
+consecutive on the curve, so by owner a fast stage's points belong to few
+threads: on that plan at four to 64 threads the busiest one has 1.2 to 1.3
+times the evaluations it has in global stepping, and subcycling loses
+whatever it saves in all. So the pieces of a stage, in the order of their
+blocks, are split evenly over the threads (`balanced_chunks`), each thread
+launches its share, and then takes over what is left of the others'
+(`share_pieces!`). A piece is at most a third of a thread's share. The
+phases of a stage's fill are split evenly too, by points written and in
+whole blocks (`GhostSchedule`'s `splits`, which only a partial schedule
+has). Everything over the whole mesh, global stepping with it, goes by owner
+as before. What decided it, the time of a step of global stepping over that
+of a subcycled one, for the Einstein stand-in below on the nested mesh (64
+pinned threads of two EPYC 7543, each ratio against global stepping on the
+same pages):
+
+| | `N = 16`, first touch | interleaved | `N = 32`, first touch | interleaved |
+|---|---:|---:|---:|---:|
+| by owner | 0.92 | 0.91 | 0.83 | 0.92 |
+| an even split, fixed | 0.93 | 1.15 | 0.77 | 1.11 |
+| an even split, then taking over | 0.99 | 1.23 | 1.01 | 1.37 |
+
+Taking over matters because threads are not equally fast: in a fixed split
+of whole boxes the mean thread was busy for 0.43 to 0.58 of a fast stage. An
+ownership within each clock, in which every thread owns a share of the slow
+blocks and one of the fast ones and the pages are placed by it, would keep
+first touch and balance the clocks. It was slower, 0.97 at `N = 16` and 1.24
+at `N = 32` where the even split with taking over gave 1.00 and 1.34 on the
+same pages, since the overlap's strips on slow blocks fall to few threads.
+
+**Interleave the pages from 16 threads on** (`numactl --interleave=all`). By
+first touch the fast blocks' pages lie on the NUMA domains of their owners,
+here two or three of eight, and all threads read them there. On the machine
+of the first table first touch gives the Einstein stand-in 1.44 and 1.32 at
+16 threads (`N = 16`, 32), 1.26 and 1.08 at 32, and 1.03 and 0.81 at 64. A
+cheap kernel at a node's full width is the exception to all of this: the
+wave equation's launches are so short that they contend for PoCL's lock
+("The CPU backend"), and by owner, with fewer threads busy, it ran faster
+still (1.9 against 1.3 at `N = 16` and 1.5 against 1.0 at `N = 32`, by first
+touch on the EPYC 7543s).
+
+**A limiter** has to act on each calculation apart: on a stage's state at
+`stage.value`, on the first fast step's result at `plan.half` before the
+second starts, and on the step's result, at that state's own time. That is
+sound if it changes a point by what the point holds and nothing else: each
+calculation is then the limited step of an integrator on one clock, bit for
+bit in TreeGeneralizedHarmonic's tests. One that reads a neighbor would have
+to be counted in the plan's reach.
+
+**Poisoning.** `poison!(du, fs)` before a stage fills the working array and
+the derivative with `NaN`. The stage then writes what it needs, and
+everything else stays `NaN`, the values a kept transfer reads for ghosts
+nobody needs included. So a reach declared too small, or a set that lacks a
+point, puts `NaN` into the result. It is a call the integrator makes or
+leaves out, and costs nothing when left out.
+
+**Storage.** RK4 takes six state vectors: `u`, the first derivative, which
+both calculations read, the current one, the stage value, and the results of
+the slow step and of the first fast one; the second fast step gathers its
+result in `u`. Another tableau takes one more for every further derivative
+it has to keep at once: SSPRK33 six, the 3/8 rule seven. With one clock RK4
+takes four.
+
+**The tested range.** `bench/subcycle_range.jl` compares the slow step with
+global stepping at `H/2` on the same mesh, for the wave equation with the
+second- and fourth-order Laplacian (prolongation orders 4 and 6) and RK4.
+Not with a spectral radius of one: global stepping itself grows at refined
+corners (below). `H` is given as a fraction of the uniform limit, which is
+`H/h` = 1.41, 1.00 and 0.82 in 1D, 2D and 3D at second order and 1.22, 0.87
+and 0.71 at fourth, with `h` the slow spacing, or twice the finest one where
+two levels share the fast clock. With that, **subcycling makes no mesh
+unstable up to the limit**, but for a growth too weak to matter that is
+described below, and `BlockClocks` refuses nothing for stability:
+
+| What | Where | Found |
+|---|---|---|
+| spectra of the whole step, twelve kinds of mesh, with and without dissipation, `H` from 0.05 to 1 | 2D, `N = 6` | no mode grows where global stepping has none; where both grow, by up to 2e-3 a step, subcycling is at most 2e-6 faster |
+| the same, `H` from 0.02 to 1 | 1D, `N = 8` | no mode grows under either |
+| random meshes of up to two levels of refinement, random clocks | 2D, 942 at `N = 4`, 151 at `N = 6` | with dissipation no mode grows; without, global stepping grows on 6 of 10, subcycling alone on 3, by 5e-6 a crossing or less (below) |
+| clocks that change every step, 320 random cycles of 2 to 16 | 2D, `N = 4` | as in the first row; with the clocks that raise the energy most picked at each of 4096 steps (64 cycles), at most 4% more than global stepping |
+| the step itself, from noise, for the time light takes to cross the box 20 times in 3D and 60 in 2D | 3D, `N = 6`; 2D, `N = 8, 16` | the same growth where global stepping grows; elsewhere the noise decays, and ends at most 1.3 times global's |
+
+The meshes include one refined root, slow regions one block wide between fast
+ones, refined roots that touch at corners, two levels on one clock, and a
+change of clock one or two blocks away from the change of spacing. Three
+qualifications:
+
+- *At 0.9 of the limit and above, short waves are amplified for a while*
+  where the clock changes on the coarse-fine face: 256 steps by up to 1.3
+  in the energy norm at 0.9 and 1.7 at the limit, against 1.0 to 1.1. At 0.8
+  the excess is 8%, at 0.65 2%. One block of slow spacing on the fast clock
+  between the two removes it. It is bounded, and does not accumulate.
+- *The time step's own error is that of `H` on the slow blocks*, as it
+  would be for a uniform mesh stepped by `H`. A packet of ten points a
+  wavelength, fourth-order Laplacian, through a refined stripe or box and out,
+  has the global run's error within 1% at a quarter of the limit, 1.2 times at
+  half and 1.4 to 2.7 times at 0.9, near the interface as in the whole. With
+  the second-order one the spatial error hides it (3%). What the change of
+  clock reflects falls as `H⁴`: 6e-6, 9e-5 and 9e-4 of the amplitude at 45° on
+  a uniform mesh, 5e-4 and 5e-3 at 75° for the larger two, where the
+  coarse-fine face reflects 6e-4 and 7e-3 under either stepping.
+- *Without dissipation the longest wave of a box can gain* up to 5e-6 of its
+  amplitude a crossing where global stepping at the same `H` loses 1e-6: on 3
+  of the random meshes at `N = 4`, with the fourth-order Laplacian, at 0.5 to
+  0.8 of the limit. On others both gain. The two of the three that were tried
+  at `N = 6` lose there. At smaller steps the modes below grow 1e4 times
+  faster on the same meshes, under either stepping.
+
+Untested are nonlinear equations, variable coefficients, other tableaus than
+RK4, boxes that are not periodic, several levels in 3D, and blocks of more
+than 6 points in 3D and 16 in 2D.
+
+**Refined corners grow without dissipation, whatever the clocks.** The
+semidiscrete wave equation has modes that grow there, near the shortest wave
+along a grid line (at second order `ω` is just above `2/h` of the fine mesh),
+and none at flat interfaces. Small steps do not damp them: RK4 hides them from
+a third to two thirds of the limit on. Their rate does not go away with
+resolution. Per crossing of the box, for the middle half refined (`0`: none
+grows):
+
+| Laplacian | 2D, `N` = 4 | 6 | 8 | 12 | 16 | 24 | 32 | 3D, `N` = 4 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| second order | 0.072 | 0.081 | 0.100 | 0.112 | 0.124 | 0.138 | 0.145 | 0.123 |
+| fourth order | 0.004 | 0 | 0 | | 0.019 | | | 0.043 |
+
+Other shapes have more: 0.22 for an inner corner (fourth order, `N = 8`),
+0.22 and 0.17 at `N = 16` for refined roots that touch at corners, 0.42 on a
+random mesh. **Kreiss–Oliger dissipation removes them**, in both variables and of order
+`q + 2` for a Laplacian of order `q`: `ε = 0.01`, the least tried on six
+shapes at `N = 4` to 8, leaves no growing mode, and 0.002 stops the fastest
+ones at `N = 16`. It damps short waves at a rate `ε/h`, which grows with
+resolution where the growth hardly does. Applications use 0.1 to 0.5.
+
+**Refused so far**, each with its reason: a set that is not vertex-centered
+in every dimension, element sets, rotating seams, forests of patches, pairs
+and groups of sets, and a distributed forest.
+
 ## Parallelism
 
 - **Multi-threading:** parallelize over blocks. Blocks are uniform-sized
@@ -9306,7 +9654,7 @@ built, is in [HISTORY.md](HISTORY.md#checkpoints-over-mpi).
 
 ## Code structure
 
-Twenty-two source files, included in dependency order from `src/TreeAMR.jl`, plus
+Twenty-four source files, included in dependency order from `src/TreeAMR.jl`, plus
 two package extensions in `ext/`; each layer uses only the ones before it:
 
 | layer | files | what |
@@ -9321,6 +9669,8 @@ two package extensions in `ext/`; each layer uses only the ones before it:
 | exchange | `schedule.jl`, `ghosts.jl` | `GhostSchedule` (built when the tree changes) and `fill_ghosts!` (replays it) |
 | conservation | `unify.jl` | `UnifySchedule`: stage 0 alone, `unify!` on a flux set as the flux fixup at coarse-fine faces, over the same `TransferGroup`/`run_phase!` machinery; `isunified` and `unified_deviation`, the read-only check that a state is unified (save the face planes, unify in place, compare, restore) |
 | ODE | `state.jl` | flat interior-only state vector, `scatter!`/`gather!`, `map_blocks!`, the reductions `block_mapreduce` (per block) and `mesh_mapreduce` (one number; its cross-rank step is the rank-order fold of gathered partials in `combine_blocks`), `volume_weighted_norm`; the folds over points `block_fold` and `mesh_fold` with `FoldPoint`, `Sum`/`Max`/`Min`, `combine` and `addto` |
+| clocks | `clocks.jl` | M27, experimental: `BlockClocks`, which blocks step fast and which slow; `SubcyclePlan`, the points and the partial `GhostSchedule` of every stage of a step with two clocks, found backwards through a schedule's transfers; `subcycle_work`, what that costs. Runs nothing ([Two clocks](#two-clocks)) |
+| points | `points.jl` | M27, experimental: a stage of such a step on its part of the mesh: `scatter!`, `fill_ghosts!`, `unify!` and `map_points!` with a stage or `nothing`, `own_index` for their kernels, `combine_points!` for the integrator, `poison!`; how the threads share a stage ([Two clocks](#two-clocks)) |
 | regrid | `regrid.jl` | flags → `buffered_flags` → `complete_marks` → rebuild → transfer; `adapt_to_initial_data!` |
 | interpolation | `interpolate.jl` | `locate_point` (one binary search) and `interpolate`: a batch of arbitrary points, tensor-product `Lagrange(n)` over one block's stored array, first and second derivatives, periodic wrap and reflecting fold, `exclude` region flags |
 | checkpoints | `checkpoint.jl`; `ext/TreeAMRHDF5Ext.jl` | M9a, back in M26: the five checkpoint functions declared with their docstrings and a fallback that says to load HDF5; the HDF5 extension (weak dependency HDF5.jl) implements them — the file format of [Checkpoint and restart](#checkpoint-and-restart), and over a distributed forest the I/O groups, part files and index of [Checkpoints over MPI](#checkpoints-over-mpi), every message through the communicator's verbs |
@@ -9407,7 +9757,10 @@ The ideas that span several files and are easy to violate:
 - **A kernel that calls an application's function is launched through
   `launch_by_owner!`**, never by a bare `kernel(backend)(…)`, and without
   `whole = false`: PoCL's `cos` depends in its last bit on the workgroup,
-  and the bare launch's follows the thread count ("The CPU backend").
+  and the bare launch's follows the thread count ("The CPU backend"). The
+  boxes of a subcycled stage go through `launch_by_row!` instead, whose
+  workgroup tiles a box as well (*The launches* in [Two
+  clocks](#two-clocks)).
 - **What a method passes on, it is specialized on.** Julia does not
   specialize a method on a plain `args...`, or on a function argument
   it does not call, and the call it makes with them is then dispatched,
@@ -9556,7 +9909,9 @@ The ideas that span several files and are easy to violate:
   `map_blocks!`, with kernels writing `du` in state layout via `statearray`.
   `u` is never mutated; the working array is scratch. There is deliberately
   no `semidiscretize`-style wrapper.
-- **No subcycling.** One global `dt` from `minimum_spacing`.
+- **One global `dt`** from `minimum_spacing`, except in a step on [two
+  clocks](#two-clocks), which every function enters through a method of its
+  own: nothing on the global path asks about clocks.
 - **A regrid moves a block by at most one level**, which is what makes
   parent/child-only transfer sufficient; the transfer asserts it. After
   `regrid!` the schedule is stale and the state vector has a new length, so
@@ -9607,6 +9962,8 @@ The ideas that span several files and are easy to violate:
   blocks through `threaded_chunks`. A bare `kernel(backend)(…)` or
   `Threads.@spawn` puts blocks on arbitrary cores and costs up to 2.4x
   on a many-core node (see "What one process loses").
+  The exception is a stage on part of the mesh, whose blocks belong to
+  few threads and are shared instead (["Two clocks"](#two-clocks)).
 
 - **Point interpolation reads one block** (M11, see "Point
   interpolation"). A query's *stencil* is `n^D` consecutive stored
@@ -9804,7 +10161,12 @@ M7 files `partition_tests.jl`, `exchange_tests.jl`,
 `regrid_tests.jl`, `bounded_tests.jl` (the bounded prolongation),
 `staggered_conservative_tests.jl`,
 `relative_tests.jl` (the relative boundary hook), `wave_tests.jl`,
-`wave_cell_tests.jl`, `unified_tests.jl` (every stored state unified:
+`wave_cell_tests.jl`, `subcycle_tests.jl` (two clocks on one mesh),
+`clocks_tests.jl` (M27: the clocks, and the plan of
+a step with two of them against a forward replay of the fill on sets of
+points; every partial schedule filled from the planned values alone, with
+every other one `NaN`; the design's work table),
+`unified_tests.jl` (every stored state unified:
 `unify!` idempotent on every kind of shared point, `isunified` against
 `isequal(v, unify!(copy(v)))`, a state unified bit for bit after every
 RK4 step on refined bricks, walls, glues, a mirror at a glue, a seam's
@@ -9970,6 +10332,50 @@ never reaches the state (the drift of a conserved total is the step
 limiter's injection) and that OrdinaryDiffEq's Shu–Osher SSPRK33 is
 different there. Its names clash with OrdinaryDiffEq's (`RK4`,
 `SSPRK33`), so it uses `import IMEXRungeKutta as IRK`.
+
+`subcycle_tests.jl` holds the reference step of time subcycling
+([SUBCYCLING-FD.md](SUBCYCLING-FD.md)), which `subcycle.jl` below
+defines, and the step on parts of the mesh that has to reproduce it. Of the
+reference: the points
+that keep the fast calculation, against masks written out in 1D and
+counts in closed form in 1D to 3D, where the primary of a shared point
+lies on the slow block included, and against `SubcyclePlan`'s mask; the step bit for bit the fast or the
+slow calculation at every copy; the time each stage's right-hand side
+gets; one clock equal to global stepping, bit for bit with the same stage
+arithmetic and to `1e-13` with OrdinaryDiffEq's `RK4` for a source that
+depends on time; fourth order in time on a fixed mesh against an accurate
+solution of the same semidiscrete equations (and the 3/8 rule's and
+SSPRK33's orders), apart for `u` and `v` and for the points of either
+clock; orders 2 and 4 under joint refinement with the two Laplacians, in
+1D and 2D, for waves crossing the change of clock both ways, with the
+error at the finest resolution within 1.01 and 1.5 times global
+stepping's; each on a refined mesh and on a uniform one; and `isunified`
+after every slow step. The control holds the slow points still during
+the fast steps, which leaves first order in time and no convergence
+under joint refinement.
+Of the step on parts of the mesh (`partial_step`), poisoned throughout: two
+steps of a forced wave against the reference's, to `450 eps` of each
+variable's maximum at every copy (on the laptop they are the same bits), in
+1D, 2D and 3D, on periodic, reflecting and outflow faces and on outer ones
+with a hook that depends on time, one that prescribes the walls and the
+relative one, on one refined region, three levels, a change of clock a
+block away from the change of spacing and a uniform mesh, with both
+Laplacians; RK4, the 3/8 rule, SSPRK33, the midpoint rule and Euler's
+method, with the state vectors each takes; a reach one too small, which gives `NaN` with poisoning and a wrong
+finite number without; a right-hand side given the wrong time, which is
+seen; one clock bit for bit global stepping; the rates over many steps;
+each operation writing its points and no others, each box launched once, by
+its owner, in whole rows; and the refusals. `gpu_tests.jl` makes the
+comparison on every backend, and `thread_workload.jl` prints a few steps'
+digest. Of the step's stability, by its matrix made column by column from
+`partial_step!`, against global stepping's: no faster growth, and no larger
+product of 256 steps, at a refined root's corners with both Laplacians and
+with dissipation, in 1D for nine ways two clocks can lie, and over a cycle of
+four clocks; and in 3D the growth rate a long run finds
+([the tested range](#two-clocks) is a study's, not the suite's).
+The quick tier runs the 2D cases with the fourth-order Laplacian,
+one dimension each claim being enough and 2D the cheapest, since the
+package image holds part of its code; the others run in the gate tier.
 
 `position_tests.jl` holds the positions from integer coordinates (M22
 step 1, *Positions* under [Centerings](#centerings)): every stored point
@@ -10206,10 +10612,28 @@ These files are not tests:
   `undefined_patch_ghosts` (the `NaN`-prefill check).
 - `wave.jl` — the scalar wave equation as an application of the mesh
   (`WaveProblem`, `wave_rhs!`, `wave_errors`, `track_pulse`,
-  `uniform_pulse`). It lives in the tests because the package has no physics.
+  `uniform_pulse`). It lives in the tests because the package has no
+  physics.
   Every entry point takes `centering`, defaulting to `vertexcentered(D)`;
   `wave_forest` does not, because a centering does not change how space is
   cut into blocks.
+- `subcycle.jl` — time subcycling on two clocks as an application of the
+  mesh, on the wave problems of `wave.jl`: `reference_step` computes one
+  step of `H` and two of `H/2` on the whole mesh, for any
+  `ExplicitTableau`, and keeps the second at every point that a fast
+  block holds (`retained_fast`, found from the points' exact integer
+  places without the package's search, so that it can serve as an oracle).
+  `two_clock_step` takes the two calculations as functions and `evolve`
+  the step. `partial_step!` is the step an application would run: the loop
+  over a `SubcyclePlan`'s stages, for any explicit tableau. The right-hand
+  side, `clocked_wave!`, serves both, with the second-order Laplacian and
+  with the fourth-order one (`G = 2`, prolongation order 6).
+- `helpers/range.jl` — what the step's stability is measured with, for
+  `subcycle_tests.jl` and `bench/subcycle_range.jl`: the wave equation with
+  Kreiss–Oliger dissipation (`damped_clocks`), the meshes (`range_case`), RK4's
+  limit on a uniform mesh, the wave's energy, a step's matrix on the
+  primaries (`step_matrix`) and the fastest-growing mode without one
+  (`growth`).
 - `burgers.jl` — Burgers' equation as a **conservative** application
   (`BurgersProblem`, `burgers_rhs!`, `burgers_errors`, `track_shock`,
   `uniform_shock`), the M8b counterpart of `wave.jl`: the three-step
@@ -10253,7 +10677,8 @@ These files are not tests:
   runs `mpi_tests.jl`.
 - `helpers/` — the definitions of several test files (`ghost`, `centering`,
   `reflect`, `rotate`, `interpolate`, `partition`, `exchange`,
-  `regrid_exchange`, `state`, `walls`, `patch`, `seam`, `payload`), split off from their tests so
+  `regrid_exchange`, `state`, `walls`, `patch`, `seam`, `payload`) and the
+  meshes of two clocks (`clocks`), split off from their tests so
   that every test file runs on its own: the simulated communicators,
   the lockstep fills, the rotating-wave problem, the interpolation
   polynomials and the rest. A file keeps its tests and says where its

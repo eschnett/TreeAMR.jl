@@ -125,8 +125,8 @@ needs to define. The dimension `D`
 is a type parameter, and the same code runs in 1D, 2D, and 3D, and the
 tests cover all three.
 
-**Global time stepping.** There is no subcycling. Every block advances
-with the same global `dt`, set by the finest level. Ghost filling does
+**Global time stepping.** Every block advances with the same global
+`dt`, set by the finest level. Ghost filling does
 not need to interpolate in time. The whole hierarchy is one flat state
 vector, so any time integrator from OrdinaryDiffEq.jl (or your own)
 can drive an adaptive run exactly as it would a uniform one.
@@ -134,7 +134,10 @@ Conservation at coarse-fine faces reduces to a purely spatial
 condition: the fine fluxes are averaged onto the coarse face within
 each right-hand-side evaluation, with no flux registers necessary and
 no corrections accumulated over time. The disadvantage is that coarse
-levels take more steps than they need.
+levels take more steps than they need. For vertex-centered finite
+differences there is an experimental alternative, in which the coarse
+levels take one step for the finest level's two ("Two clocks" in
+[CODE.md](CODE.md#two-clocks)).
 
 **Numerics.** Inter-level transfer comes in two families since
 finite-difference and finite-volume codes require different

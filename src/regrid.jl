@@ -1504,7 +1504,8 @@ function regrid!(forest::Forest{D}, pairs;
             # repartitioning: a kept block whose owner changes is a copy
             # between ranks.
             sends = run_stages!(fresh, fs.work, fs.nvars, nothing, [stage], 1:1,
-                                stage.locals, forest, backend, nothing, (fs.work,))
+                                stage.locals, forest, backend, nothing, (fs.work,),
+                                BY_OWNER)
             sends === nothing || waitall(comm, sends)
             # The stage lives for this call, so its buffers go back to the
             # forest's pool now that nothing is in flight, for the next
@@ -1550,7 +1551,8 @@ function regrid!(forest::Forest{D}, pairs;
                                        newrange=newrange, nnew=nnew, newowner=newowner)
             settables, srcs = get(tables, fs, (fs.tables, (fs.work,)))
             sends = run_stages!(fs.work, fs.work, fs.nvars, settables, [second], 1:1,
-                                second.locals, forest, backend, nothing, srcs)
+                                second.locals, forest, backend, nothing, srcs,
+                                BY_OWNER)
             sends === nothing || waitall(comm, sends)
             second.remote === nothing || release_stage!(forest, second.remote)
         end

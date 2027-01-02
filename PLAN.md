@@ -660,6 +660,15 @@ interface. Use temporary overlap on the existing leaves so that each
 Runge–Kutta stage has all its inputs. See the [numerical proposal](SUBCYCLING.md)
 and [boundary cost estimates](SUBCYCLING-COSTS.md).
 
+**Steps 1, 2 and 5 are done for vertex-centered finite differences**, on
+two clocks and any number of levels: FD1 to FD5 of
+[SUBCYCLING-FD.md](SUBCYCLING-FD.md). The result is in
+[CODE.md](CODE.md#two-clocks) and the record in
+[HISTORY.md](HISTORY.md#m27--time-subcycling). FD6, the nonlinear
+applications, is done on local branches and waits for the names and a
+release. Open there are more clocks (FD7) and MPI (FD8); open here, hydro
+(steps 3 and 4).
+
 TreeAMR schedules the work, transfers data, resolves shared vertices
 and accounts for shared face integrals. Applications supply the time
 integrator, spatial operator and physics, including admissibility checks,
